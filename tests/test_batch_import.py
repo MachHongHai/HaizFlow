@@ -33,9 +33,9 @@ class BatchImportTests(unittest.TestCase):
 
             self.assertEqual(
                 [os.path.basename(path) for path in valid_paths],
-                ["a.mp4", "b.MOV", "c.mkv"],
+                ["a.mp4", "audio.wav", "b.MOV", "c.mkv"],
             )
-            self.assertEqual(invalid_names, ["audio.wav", "notes.txt", "missing.mp4"])
+            self.assertEqual(invalid_names, ["notes.txt", "missing.mp4"])
 
     def test_rejected_file_report_lists_items_in_current_language(self):
         controller = SimpleNamespace(_settings_language="vi")

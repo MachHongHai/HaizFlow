@@ -8,6 +8,35 @@ from haizflow.services import social_publish as tiktok_publish
 
 
 class SocialPublishStateTests(unittest.TestCase):
+    def test_restart_recovers_uploads_but_does_not_retry_unconfirmed_submissions(self):
+        with tempfile.TemporaryDirectory() as project_root:
+            source = Path(project_root, "clip.mp4")
+            source.touch()
+            items = []
+            for status, stage, post_id in [
+                ("uploading", "upload", ""),
+                ("uploading", "", ""),  # Existing 1.0.6 row stuck at 100%.
+                ("publishing", "submit", ""),
+                ("publishing", "submit", "remote-1"),
+            ]:
+                item = tiktok_publish.new_item(str(source), "", len(items), "", "")
+                item.update(status=status, attempt_stage=stage, zernio_post_id=post_id, upload_progress=100)
+                items.append(item)
+            tiktok_publish.append_items(project_root, items)
+
+            self.assertEqual(tiktok_publish.recover_interrupted_posts(project_root), 3)
+            self.assertEqual(tiktok_publish.recover_interrupted_posts(project_root), 0)
+            restored = tiktok_publish.load_state(project_root)["items"]
+            self.assertEqual([item["status"] for item in restored], ["ready", "verify_post", "verify_post", "publishing"])
+            self.assertEqual([item["upload_progress"] for item in restored], [0, 0, 0, 100])
+            self.assertEqual([item["request_id"] for item in restored], [item["request_id"] for item in items])
+            self.assertEqual(restored[-1]["zernio_post_id"], "remote-1")
+
+            tiktok_publish.update_defaults(project_root, "New defaults", "#new", apply_to_ready_items=True)
+            updated = tiktok_publish.load_state(project_root)["items"]
+            self.assertEqual(updated[1]["request_id"], items[1]["request_id"])
+            self.assertEqual(updated[1]["status"], "verify_post")
+
     def test_initialize_project_replaces_inherited_defaults_and_settings(self):
         with tempfile.TemporaryDirectory() as project_root:
             tiktok_publish.update_defaults(

@@ -12,6 +12,13 @@
 
 Bạn không phải chạy đủ các công cụ. Chỉ chỉnh phụ đề hoặc nhạc nền cũng có thể xuất video.
 
+## Định dạng tệp nguồn
+
+- **Video:** MP4, MOV, MKV, WebM, M4V, AVI, MPEG/MPG, TS/MTS/M2TS và WMV.
+- **Âm thanh:** M4A, MP3, WAV, FLAC, AAC, OGG, Opus và WMA.
+
+Bạn có thể chọn, kéo thả hoặc thay nguồn bằng các tệp này. Với tệp chỉ có âm thanh, HaizFlow tạo bản làm việc có nền đen và giữ nguyên tệp gốc. Trong **Thủ công**, bạn có thể nhận dạng, dịch và **Xuất SRT** mà không cần xuất video.
+
 ## Chọn cách làm việc
 
 - **Thủ công:** chỉnh từng công cụ độc lập; phù hợp khi bạn cần kiểm tra và sửa chi tiết.

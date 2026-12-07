@@ -23,6 +23,8 @@ _STATE_LOCK = threading.RLock()
 _HASHTAG_SEPARATOR = re.compile(r"[\s,;]+", re.UNICODE)
 _HASHTAG_CLEANUP = re.compile(r"[^\w]", re.UNICODE)
 _CAPTION_HASHTAG = re.compile(r"(?<!\w)#([\w]+)", re.UNICODE)
+VERIFY_POST_STATUS = "verify_post"
+VERIFY_POST_MESSAGE = "Check whether this video was already posted before trying again."
 
 
 def _now() -> str:
@@ -200,6 +202,8 @@ def load_state(project_root: str) -> dict[str, Any]:
                 "status": str(item.get("status") or "ready"),
                 "error": str(item.get("error") or ""),
                 "request_id": str(item.get("request_id") or uuid.uuid4()),
+                "attempt_stage": str(item.get("attempt_stage") or ""),
+                "submission_fingerprint": str(item.get("submission_fingerprint") or ""),
                 "zernio_post_id": str(item.get("zernio_post_id") or ""),
                 "platform_post_url": stored_url,
                 "platform_post_url_verified": url_verified,
@@ -215,7 +219,8 @@ def load_state(project_root: str) -> dict[str, Any]:
     normalized_items.sort(key=lambda item: (item["order"], item["created_at"]))
     for order, item in enumerate(normalized_items):
         item["order"] = order
-        if item["file_path"] and not os.path.isfile(item["file_path"]):
+        if (item["file_path"] and not os.path.isfile(item["file_path"])
+                and item["status"] not in {"uploading", "publishing", VERIFY_POST_STATUS}):
             item["status"] = "missing"
             item["error"] = "Video file is unavailable."
     return {
@@ -292,11 +297,13 @@ def append_items(project_root: str, items: list[dict[str, Any]]) -> dict[str, An
         return state
 
 
-def update_item(project_root: str, item_id: str, **changes: Any) -> dict[str, Any] | None:
+def update_item(
+    project_root: str, item_id: str, *, expected: dict[str, Any] | None = None, **changes: Any,
+) -> dict[str, Any] | None:
     with _STATE_LOCK:
         state = load_state(project_root)
         item = next((candidate for candidate in state["items"] if candidate["id"] == item_id), None)
-        if item is None:
+        if item is None or any(item.get(key) != value for key, value in (expected or {}).items()):
             return None
         content_changed = False
         if "caption" in changes:
@@ -310,6 +317,8 @@ def update_item(project_root: str, item_id: str, **changes: Any) -> dict[str, An
             # for an unchanged retry so an ambiguous network failure cannot
             # duplicate a post, but rotate it when the content itself changes.
             changes["request_id"] = str(uuid.uuid4())
+            changes["attempt_stage"] = ""
+            changes["submission_fingerprint"] = ""
             changes["zernio_post_id"] = ""
             changes["platform_post_url"] = ""
             changes["platform_post_url_verified"] = False
@@ -318,6 +327,32 @@ def update_item(project_root: str, item_id: str, **changes: Any) -> dict[str, An
         item["updated_at"] = _now()
         save_state(project_root, state)
         return item
+
+
+def recover_interrupted_posts(project_root: str) -> int:
+    """Run when there is no local publish worker; never infer a remote failure."""
+    with _STATE_LOCK:
+        state = load_state(project_root)
+        count = 0
+        for item in state["items"]:
+            if item.get("zernio_post_id") or item["status"] not in {"uploading", "publishing"}:
+                continue
+            # Only the new, durable upload checkpoint proves that POST /posts
+            # did not start. Older builds could persist 100% yet lose the
+            # publishing event before it reached disk.
+            not_submitted = item["status"] == "uploading" and item.get("attempt_stage") == "upload"
+            item.update(
+                status="ready" if not_submitted else VERIFY_POST_STATUS,
+                error="" if not_submitted else VERIFY_POST_MESSAGE,
+                upload_progress=0,
+                updated_at=_now(),
+            )
+            if not_submitted:
+                item.update(attempt_stage="", submission_fingerprint="")
+            count += 1
+        if count:
+            save_state(project_root, state)
+        return count
 
 
 def remove_item(project_root: str, item_id: str) -> dict[str, Any] | None:
@@ -346,7 +381,7 @@ def update_defaults(
         state["default_caption"] = normalize_caption(caption)
         state["default_hashtags"] = normalize_hashtags(hashtags)
         for item in state["items"]:
-            if item["status"] in {"uploading", "publishing", "published", "posted", "scheduled"}:
+            if item["status"] in {"uploading", "publishing", "published", "posted", "scheduled", VERIFY_POST_STATUS}:
                 continue
             item_is_empty = not item.get("caption") and not item.get("hashtags")
             if apply_to_ready_items or (apply_to_empty_items and item_is_empty):
@@ -355,6 +390,8 @@ def update_defaults(
                 item["status"] = "ready"
                 item["error"] = ""
                 item["request_id"] = str(uuid.uuid4())
+                item["attempt_stage"] = ""
+                item["submission_fingerprint"] = ""
                 item["zernio_post_id"] = ""
                 item["platform_post_url"] = ""
                 item["platform_post_url_verified"] = False
@@ -406,6 +443,8 @@ def new_item(file_path: str, thumbnail_path: str, order: int, caption: str, hash
         "status": "ready",
         "error": "",
         "request_id": str(uuid.uuid4()),
+        "attempt_stage": "",
+        "submission_fingerprint": "",
         "zernio_post_id": "",
         "platform_post_url": "",
         "platform_post_url_verified": False,
@@ -429,7 +468,7 @@ def summarize(project_root: str) -> dict[str, Any]:
         status = "done"
     elif any(item["status"] in {"uploading", "publishing", "scheduled", "draft"} for item in items):
         status = "processing"
-    elif any(item["status"] in {"failed", "missing", "partial"} for item in items):
+    elif any(item["status"] in {"failed", "missing", "partial", VERIFY_POST_STATUS} for item in items):
         status = "failed"
     else:
         status = "ready"

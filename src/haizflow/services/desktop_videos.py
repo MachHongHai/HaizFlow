@@ -9,10 +9,13 @@ from pathlib import Path
 
 from haizflow.schemas.video import VideoConfig, MediaSource
 from haizflow.services import video_store, project_store
+from haizflow.services.source_media import (
+    SOURCE_MEDIA_EXTENSIONS,
+    UNSUPPORTED_SOURCE,
+    is_audio_source,
+    make_audio_source_video,
+)
 from haizflow.utils.ffmpeg import _binary, get_video_dimensions
-
-
-SUPPORTED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv"}
 
 
 def analyze_voice_reference(source_path: str, bucket_count: int = 48) -> dict[str, object]:
@@ -388,11 +391,12 @@ def create_desktop_video(
     *,
     move_input: bool = False,
     project_key_value: str = "",
+    cancel_event=None,
 ):
     ext = os.path.splitext(video_path)[1].lower()
-    if ext not in SUPPORTED_VIDEO_EXTENSIONS:
-        supported = ", ".join(sorted(SUPPORTED_VIDEO_EXTENSIONS))
-        raise ValueError(f"Unsupported video extension '{ext}'. Supported: {supported}.")
+    if ext not in SOURCE_MEDIA_EXTENSIONS:
+        raise ValueError(UNSUPPORTED_SOURCE)
+    audio_only = is_audio_source(video_path)
     if config.mode not in {"A", "review"}:
         raise ValueError(f"Unsupported workflow: {config.mode}")
 
@@ -413,13 +417,18 @@ def create_desktop_video(
         )
         config.project_id = str(project["project_id"])
         config.project_key = str(project["key"])
-    video_info = video_store.create_video(video_id, os.path.basename(video_path), config, video_ext=ext)
+    video_info = video_store.create_video(
+        video_id, os.path.basename(video_path), config, video_ext=".mp4" if audio_only else ext,
+    )
     try:
         video_info.media_source = MediaSource.model_validate(media_source or {"type": "local_file"})
         input_path = (video_info.files or {}).get("video_input")
         if not isinstance(input_path, str) or not input_path.strip():
             raise RuntimeError("New video metadata did not provide an input-video path.")
-        _copy_file_atomically(video_path, input_path, link_source=move_input)
+        if audio_only:
+            make_audio_source_video(video_path, input_path, cancel_event=cancel_event)
+        else:
+            _copy_file_atomically(video_path, input_path, link_source=move_input)
 
         if config.background_music_path.strip():
             set_desktop_background_music(video_info, config.background_music_path)
@@ -444,7 +453,8 @@ def create_desktop_video(
                 video_info.video_width, video_info.video_height)
 
         video_store.save_video(video_info)
-        video_store.log_to_video(video_id, f"Imported input video: {video_path}")
+        source_kind = "audio with a static background" if audio_only else "video"
+        video_store.log_to_video(video_id, f"Imported input {source_kind}: {video_path}")
         if move_input and not _same_path(video_path, input_path):
             try:
                 os.remove(video_path)

@@ -12,6 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 from haizflow.core.translation_models import is_cloud_model
 from haizflow.schemas.video import VideoConfig
 from haizflow.services import video_store
+from haizflow.services.source_media import SOURCE_MEDIA_EXTENSIONS
 
 EDITABLE_FIELDS = frozenset(
     {
@@ -572,7 +573,7 @@ class McpCommands:
             self.host._video_project_key(v) == project_id for v in self.host._catalog_videos.values()
         ):
             raise ValueError("Source replacement is not implicit. Create a new project instead.")
-        source = self._local_file(path, {".mp4", ".mov", ".mkv"})
+        source = self._local_file(path, SOURCE_MEDIA_EXTENSIONS)
         return self._accepted(self.host._project_import.import_video(str(source)))
 
     @staticmethod
@@ -908,7 +909,7 @@ class McpCommands:
         video = self._selected(video_id)
         if video.project_type not in {"manual", "single", "batch"}:
             raise ValueError("Source replacement requires an Auto, Manual or Batch video.")
-        source = self._local_file(path, {".mp4", ".mov", ".mkv"})
+        source = self._local_file(path, SOURCE_MEDIA_EXTENSIONS)
         return self._accepted(self.host._project_import.replace_video(video_id, str(source)))
 
     def _replace_url_inspect(self, video_id: str, url: str) -> dict:
@@ -1143,7 +1144,7 @@ class McpCommands:
         self._current_project(project_id, "batch")
         if not 1 <= len(paths) <= 100:
             raise ValueError("Import 1–100 videos at a time.")
-        sources = [str(self._local_file(path, {".mp4", ".mov", ".mkv"})) for path in paths]
+        sources = [str(self._local_file(path, SOURCE_MEDIA_EXTENSIONS)) for path in paths]
         return self._accepted(self.host._project_import.import_batch_videos(sources))
 
     def _batch_results(self, project_id: str) -> dict:

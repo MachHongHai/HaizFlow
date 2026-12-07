@@ -66,7 +66,7 @@ AppSurface {
 
             Text {
                 width: parent.width
-                text: root.dropActive ? qsTr("Thả video để nhập") : qsTr("Chọn video nguồn")
+                text: root.dropActive ? qsTr("Thả tệp để nhập") : qsTr("Chọn tệp nguồn")
                 color: Theme.text
                 font.pixelSize: Theme.bodyLarge
                 font.weight: Font.DemiBold
@@ -76,7 +76,7 @@ AppSurface {
 
             Text {
                 width: parent.width
-                text: root.dropActive ? qsTr("Thả để thêm video nguồn") : qsTr("MP4, MOV or MKV")
+                text: root.dropActive ? qsTr("Thêm vào dự án") : qsTr("MP4, WebM, M4A, MP3…")
                 color: Theme.textMuted
                 font.pixelSize: Theme.caption
                 horizontalAlignment: Text.AlignHCenter

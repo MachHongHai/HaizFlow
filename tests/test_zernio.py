@@ -1,5 +1,6 @@
 import json
 import tempfile
+import threading
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -122,6 +123,35 @@ class ZernioClientTests(unittest.TestCase):
         self.assertEqual(bytes(connection.body), b"video-bytes")
         self.assertEqual(progress[-1], (11, 11))
         self.assertTrue(connection.closed)
+
+    def test_cancellation_interrupts_upload_while_waiting_for_the_server_response(self):
+        cancelled = threading.Event()
+        socket_aborted = threading.Event()
+
+        class WaitingConnection(_Connection):
+            @property
+            def sock(self):
+                return self
+
+            def shutdown(self, _direction):
+                socket_aborted.set()
+
+            def getresponse(self):
+                cancelled.set()
+                if not socket_aborted.wait(2):
+                    raise AssertionError("Cancellation did not interrupt the socket")
+                raise ConnectionResetError("request interrupted")
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "clip.mp4")
+            source.write_bytes(b"video-bytes")
+            with patch("haizflow.services.zernio.http.client.HTTPConnection", WaitingConnection):
+                with self.assertRaises(zernio.ZernioCancelled):
+                    zernio.ZernioClient(self.key).upload_file(
+                        "http://upload.example/media", str(source), cancelled=cancelled.is_set,
+                    )
+        self.assertTrue(socket_aborted.is_set())
+        self.assertTrue(WaitingConnection.instances[-1].closed)
 
     def test_instagram_reel_uses_platform_specific_payload(self):
         captured = {}

@@ -27,14 +27,18 @@ from haizflow.services.desktop_videos import (
     set_desktop_watermark_video,
     set_desktop_voice_reference,
 )
+from haizflow.services.source_media import (
+    SOURCE_MEDIA_EXTENSIONS,
+    SOURCE_MEDIA_FILTER,
+    UNSUPPORTED_SOURCE,
+    is_audio_source,
+)
 from haizflow.services.video_download import DownloadCancelled, download_audio, validate_video_url
 from haizflow.utils.ffmpeg import validate_video_integrity
 
 
 class ProjectImportController:
     """Owns media acquisition without exposing another QML API surface."""
-
-    _VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv"}
 
     def __init__(self, host, *, create_video=None):
         self._host = host
@@ -172,21 +176,24 @@ class ProjectImportController:
                 # Full packet validation is intentionally kept on this import worker,
                 # never on the QML thread. It catches truncated downloads before they
                 # enter a project while leaving storage helpers cheap and composable.
-                validate_video_integrity(job["path"])
+                audio_only = is_audio_source(job["path"])
+                if not audio_only:
+                    validate_video_integrity(job["path"])
+                conversion_options = {"cancel_event": self._shutdown_event} if audio_only else {}
                 with self._storage_lock:
                     if job["operation"] == "replace":
                         subtitles = getattr(self._host, "_manual_subtitles", None)
                         if subtitles is not None:
                             subtitles.wait_for_saves()
                         video = video_store.replace_video_input(
-                            job["video_id"], job["path"], media_source=job.get("media_source")
+                            job["video_id"], job["path"], media_source=job.get("media_source"), **conversion_options,
                         )
                         if video is None:
                             raise RuntimeError("The video was removed before its replacement completed.")
                         video.video_width, video.video_height = 0, 0
                     else:
                         kwargs = dict(job.get("create_kwargs") or {})
-                        video = self._create_video(job["path"], job["config"], **kwargs)
+                        video = self._create_video(job["path"], job["config"], **kwargs, **conversion_options)
                     if video is None:
                         raise RuntimeError("The imported video could not be loaded from storage.")
                     self._assign_thumbnail_in_worker(video)
@@ -220,6 +227,7 @@ class ProjectImportController:
             input_path,
             os.path.join(video_store.get_video_dir(video.video_id), "thumbnail.jpg"),
             cancel_event=self._shutdown_event,
+            **({"seek_seconds": 0} if is_audio_source(getattr(video, "original_filename", "")) else {}),
         )
         if thumbnail:
             video.files["thumbnail"] = thumbnail
@@ -839,9 +847,9 @@ class ProjectImportController:
     def browse_video(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             None,
-            "Choose input video",
+            "Choose a video or audio source",
             self._media_dialog_directory(),
-            "Video files (*.mp4 *.mov *.mkv);;All files (*.*)",
+            SOURCE_MEDIA_FILTER,
         )
         if path:
             self.import_video(path, replace_selected=True)
@@ -1383,8 +1391,8 @@ class ProjectImportController:
         if not os.path.isfile(normalized):
             QMessageBox.warning(None, "Invalid video", "The dropped file is unavailable.")
             return False
-        if os.path.splitext(normalized)[1].lower() not in self._VIDEO_EXTENSIONS:
-            QMessageBox.warning(None, "Unsupported file", "Choose an MP4, MOV, or MKV video file.")
+        if os.path.splitext(normalized)[1].lower() not in SOURCE_MEDIA_EXTENSIONS:
+            QMessageBox.warning(None, "Unsupported file", UNSUPPORTED_SOURCE)
             return False
         if not host.hasOpenProject:
             host._selected_video_id = None
@@ -1487,8 +1495,8 @@ class ProjectImportController:
         if video.status == "processing" or host._processing_queue.active_video_id == video.video_id:
             QMessageBox.information(None, "Replace video", "Pause or finish this video before replacing it.")
             return False
-        if not os.path.isfile(normalized) or os.path.splitext(normalized)[1].lower() not in self._VIDEO_EXTENSIONS:
-            QMessageBox.warning(None, "Invalid video", "Choose an MP4, MOV, or MKV video file.")
+        if not os.path.isfile(normalized) or os.path.splitext(normalized)[1].lower() not in SOURCE_MEDIA_EXTENSIONS:
+            QMessageBox.warning(None, "Unsupported file", UNSUPPORTED_SOURCE)
             return False
         if host._processing_queue.discard(video.video_id):
             host._update_queue_positions()
@@ -1528,9 +1536,9 @@ class ProjectImportController:
     def browse_batch_videos(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
             None,
-            "Choose videos for batch processing",
+            "Choose videos or audio files for batch processing",
             self._media_dialog_directory(),
-            "Video files (*.mp4 *.mov *.mkv);;All files (*.*)",
+            SOURCE_MEDIA_FILTER,
         )
         if paths:
             self.import_batch_videos(paths)
@@ -1538,7 +1546,7 @@ class ProjectImportController:
     def browse_batch_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(
             None,
-            "Choose a folder of videos for batch processing",
+            "Choose a folder of videos or audio files for batch processing",
             self._media_dialog_directory(),
             QFileDialog.Option.ShowDirsOnly,
         )
@@ -1552,7 +1560,7 @@ class ProjectImportController:
             if invalid_names:
                 QMessageBox.warning(None, "Some videos were skipped", self.batch_rejection_message(invalid_names))
             else:
-                QMessageBox.warning(None, "No supported videos", "Choose MP4, MOV, or MKV video files.")
+                QMessageBox.warning(None, "No supported files", UNSUPPORTED_SOURCE)
             return False
         if self._can_import_in_background():
             return self._queue_batch_paths(valid_paths, invalid_names=invalid_names)

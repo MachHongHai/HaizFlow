@@ -12,6 +12,13 @@
 
 You do not need to run every tool. Caption-only or audio-only edits can also be exported.
 
+## Source file formats
+
+- **Video:** MP4, MOV, MKV, WebM, M4V, AVI, MPEG/MPG, TS/MTS/M2TS, and WMV.
+- **Audio:** M4A, MP3, WAV, FLAC, AAC, OGG, Opus, and WMA.
+
+Select, drop, or replace a source with any of these files. For audio-only input, HaizFlow creates a working copy with a black background and leaves the original file unchanged. In **Manual**, you can recognize and translate speech and export SRT without exporting a video.
+
 ## Choose a project type
 
 - **Manual:** work on each tool independently and review detailed edits.

@@ -14,6 +14,7 @@ from haizflow.desktop.social_publish_controller import (
     ZERNIO_POSTING_DOCS_URL,
     SocialPublishController,
     _create_post_idempotently,
+    _submission_fingerprint,
 )
 
 
@@ -1258,6 +1259,110 @@ class SocialPublishControllerTests(unittest.TestCase):
         self.assertEqual(event["status"], "failed")
         self.assertEqual(event["item_id"], "item-1")
         self.assertNotIn("list", event["error"])
+
+    def test_cancelled_upload_never_submits_and_becomes_retryable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "clip.mp4")
+            source.touch()
+            item = tiktok_publish.new_item(str(source), "", 0, "", "")
+            item.update(status="uploading", attempt_stage="upload")
+            tiktok_publish.append_items(directory, [item])
+            self.controller._project_key = "social"
+            self.controller._project_root = directory
+            self.controller._reload()
+            self.controller._busy = True
+            client = MagicMock()
+            client.presign_video.return_value = {"uploadUrl": "https://media.test/put", "publicUrl": "https://media.test/v"}
+
+            def cancel_after_sending(*_args, progress, cancelled):
+                progress(20, 20)
+                self.controller._cancel.set()
+                self.assertTrue(cancelled())
+                raise zernio.ZernioCancelled("Upload cancelled.")
+
+            client.upload_file.side_effect = cancel_after_sending
+            with patch("haizflow.desktop.social_publish_controller.zernio.ZernioClient", return_value=client):
+                self.controller._publish_worker("key", "social", item, {"project_root": directory})
+            first = self.controller._events.queue[0]
+            self.assertEqual((first["type"], first["progress"]), ("upload_progress", 99))
+            client.create_video_post.assert_not_called()
+            self.controller.drain_events()
+            restored = tiktok_publish.load_state(directory)["items"][0]
+            self.assertEqual((restored["status"], restored["upload_progress"], restored["error"]), ("ready", 0, ""))
+            self.assertFalse(self.controller.busy)
+
+    def test_submission_checkpoint_exists_before_post_and_lost_response_cannot_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "clip.mp4")
+            source.touch()
+            item = tiktok_publish.new_item(str(source), "", 0, "Caption", "")
+            item.update(status="uploading", attempt_stage="upload")
+            tiktok_publish.append_items(directory, [item])
+            self.controller._project_key = "social"
+            self.controller._project_root = directory
+            self.controller._reload()
+            self.controller._busy = True
+            client = MagicMock()
+            media = "https://media.test/video?signature=not-on-disk"
+            client.presign_video.return_value = {"uploadUrl": "https://media.test/put", "publicUrl": media}
+            settings = dict(project_root=directory, platform="tiktok", account_id="account", publish_now=True,
+                            privacy_level="", allow_comment=True, allow_duet=True, allow_stitch=True,
+                            share_to_feed=True, ai_generated=False, first_comment="")
+
+            def lose_response(*args, **kwargs):
+                stored = tiktok_publish.load_state(directory)["items"][0]
+                self.assertEqual((stored["status"], stored["attempt_stage"]), ("publishing", "submit"))
+                self.assertEqual(stored["submission_fingerprint"],
+                                 _submission_fingerprint("tiktok", "account", "Caption", media))
+                self.assertNotIn(media, Path(tiktok_publish.state_path(directory)).read_text("utf-8"))
+                raise zernio.ZernioError("Lost response", status=503)
+
+            with (patch("haizflow.desktop.social_publish_controller.zernio.ZernioClient", return_value=client),
+                  patch("haizflow.desktop.social_publish_controller._create_post_idempotently", side_effect=lose_response)):
+                self.controller._publish_worker("key", "social", item, settings)
+            self.controller.drain_events()
+            self.assertEqual(self.controller._state["items"][0]["status"], "verify_post")
+            self.assertEqual(self.controller.waiting_count, 0)
+            self.assertFalse(self.controller.publish_item(0))
+
+            client.list_posts.return_value = []
+            with patch("haizflow.desktop.social_publish_controller.zernio.ZernioClient", return_value=client):
+                self.controller._status_worker("key", "social", [], self.controller._state["items"])
+            self.controller.drain_events()
+            self.assertEqual(self.controller._state["items"][0]["status"], "verify_post")
+
+            client.list_posts.return_value = [{
+                "_id": "remote-1", "content": "Caption", "mediaItems": [{"url": media}],
+                "platforms": [{"platform": "tiktok", "accountId": "account"}], "status": "published",
+            }]
+            with patch("haizflow.desktop.social_publish_controller.zernio.ZernioClient", return_value=client):
+                self.controller._status_worker("key", "social", [], self.controller._state["items"])
+            self.controller.drain_events()
+            restored = tiktok_publish.load_state(directory)["items"][0]
+            self.assertEqual((restored["status"], restored["zernio_post_id"]), ("published", "remote-1"))
+            self.assertFalse(self.controller.publish_item(0))
+
+    def test_explicit_confirmation_only_unlocks_the_same_unconfirmed_row(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "clip.mp4")
+            source.touch()
+            item = tiktok_publish.new_item(str(source), "", 0, "", "")
+            item["status"] = "verify_post"
+            tiktok_publish.append_items(directory, [item])
+            self.host._project_type = "publish"
+            self.controller._project_key = "social"
+            self.controller._project_root = directory
+            self.controller._reload()
+            dialog = "haizflow.desktop.social_publish_controller.QMessageBox.question"
+            with patch(dialog, return_value=QMessageBox.StandardButton.No):
+                self.assertFalse(self.controller.confirm_interrupted_post_missing(0))
+            with (patch(dialog, return_value=QMessageBox.StandardButton.Yes),
+                  patch.object(self.controller, "_publish_worker") as worker):
+                self.assertTrue(self.controller.confirm_interrupted_post_missing(0))
+                worker.assert_not_called()
+            restored = tiktok_publish.load_state(directory)["items"][0]
+            self.assertEqual(restored["status"], "ready")
+            self.assertEqual(restored["request_id"], item["request_id"])
 
     def test_connection_refreshes_only_when_the_cached_profile_was_deleted(self):
         client = MagicMock()

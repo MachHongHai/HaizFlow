@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QFileDialog as QtFileDialog, QMessageBox as QtMess
 
 from haizflow.config import NATIVE_WINDOWS_USERPROFILE
 from haizflow.core.paths import app_data_dir
+from haizflow.services.source_media import SOURCE_MEDIA_FILTER
 
 _UI_LANGUAGE = "en"
 
@@ -26,16 +27,36 @@ def _ui_text(value) -> str:
     if _UI_LANGUAGE != "vi":
         return text
 
+    if text == SOURCE_MEDIA_FILTER:
+        return (text.replace("Supported media (", "Tệp video và âm thanh (")
+                .replace("Video files (", "Tệp video (")
+                .replace("Audio files (", "Tệp âm thanh (")
+                .replace("All files (", "Tất cả tệp ("))
+
     translations = {
         "Replace video": "Thay video",
         "Invalid video": "Video không hợp lệ",
         "Unsupported file": "Tệp không được hỗ trợ",
+        "No supported files": "Không có tệp được hỗ trợ",
+        "Choose a supported video or audio file.": "Hãy chọn tệp video hoặc âm thanh được hỗ trợ.",
+        "Choose a video or audio source": "Chọn video hoặc âm thanh nguồn",
+        "Choose videos or audio files for batch processing": "Chọn video hoặc âm thanh để xử lý hàng loạt",
+        "Choose a folder of videos or audio files for batch processing": "Chọn thư mục video hoặc âm thanh",
+        "The audio file could not be decoded or converted.": "Không đọc được tệp âm thanh. Hãy thử tệp khác.",
+        "The audio file has no playable duration.": "Tệp âm thanh không có nội dung phát được.",
+        "Audio import timed out. Try a shorter file.": "Nhập âm thanh quá lâu. Hãy thử tệp ngắn hơn.",
         "Project name": "Tên dự án",
         "Project storage location": "Vị trí lưu dự án",
         "Processing device": "Thiết bị xử lý",
         "Settings": "Cài đặt",
         "Cannot open the file picker. Please try again.": "Không thể mở bộ chọn tệp. Hãy thử lại.",
         "Import video": "Nhập video",
+        "Confirm no post": "Xác nhận chưa đăng",
+        "Checking Zernio. Try again in a moment.": "Đang kiểm tra Zernio. Hãy thử lại sau giây lát.",
+        "Only continue if you checked Zernio and the social account and found no post or draft for this video. "
+        "This unlocks the video without posting it.":
+            "Chỉ xác nhận nếu đã kiểm tra Zernio và tài khoản mạng xã hội, không thấy bài đăng hay bản nháp cho video này. "
+            "Thao tác này chỉ mở khóa, không đăng video.",
         "Channel import": "Nhập video từ kênh",
         "Some videos were skipped": "Một số video đã bị bỏ qua",
         "Batch delete incomplete": "Chưa xóa hết dự án hàng loạt",

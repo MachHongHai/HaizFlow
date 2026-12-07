@@ -4318,6 +4318,22 @@ Author and owner of HaizFlow.</translation>
 <context>
     <name>SocialPublishRow</name>
     <message>
+        <source>Chưa xác nhận</source>
+        <translation>Not confirmed</translation>
+    </message>
+    <message>
+        <source>Chờ xác nhận tải lên</source>
+        <translation>Confirming upload</translation>
+    </message>
+    <message>
+        <source>Kiểm tra trên Zernio và tài khoản đã chọn</source>
+        <translation>Check Zernio and the selected account</translation>
+    </message>
+    <message>
+        <source>Xác nhận chưa đăng</source>
+        <translation>Confirm no post</translation>
+    </message>
+    <message>
         <location filename="../qml/SocialPublishRow.qml" line="+133"/>
         <source>Đang hoàn tất</source>
         <translation>Finalizing</translation>
@@ -4432,23 +4448,23 @@ Author and owner of HaizFlow.</translation>
     </message>
     <message>
         <location line="+50"/>
-        <source>Thả video để nhập</source>
-        <translation>Drop video to import</translation>
+        <source>Thả tệp để nhập</source>
+        <translation>Drop file to import</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>Chọn video nguồn</source>
-        <translation>Select a source video</translation>
+        <source>Chọn tệp nguồn</source>
+        <translation>Choose a source file</translation>
     </message>
     <message>
         <location line="+10"/>
-        <source>MP4, MOV or MKV</source>
-        <translation>MP4, MOV or MKV</translation>
+        <source>MP4, WebM, M4A, MP3…</source>
+        <translation>MP4, WebM, M4A, MP3…</translation>
     </message>
     <message>
         <location line="+0"/>
-        <source>Thả để thêm video nguồn</source>
-        <translation>Release to add the source file</translation>
+        <source>Thêm vào dự án</source>
+        <translation>Add to project</translation>
     </message>
     <message>
         <location line="+61"/>

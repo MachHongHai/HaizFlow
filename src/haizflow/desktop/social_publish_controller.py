@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import logging
 import os
 import queue
@@ -69,6 +71,40 @@ def _remote_account_id(value) -> str:
     return str(value or "")
 
 
+def _submission_fingerprint(platform: str, account: str, content: str, media_url: str) -> str:
+    """Keep reply recovery identity without persisting a signed media URL."""
+    if not all((platform, account, media_url)):
+        return ""
+    return hashlib.sha256(json.dumps([platform.casefold(), account, content, media_url]).encode()).hexdigest()
+
+
+def _match_interrupted_post(client_posts: list[dict], attempt: dict) -> dict | None:
+    exact, matching = {}, {}
+    for post in client_posts:
+        post_id = str(post.get("_id") or post.get("id") or "")
+        if not post_id:
+            continue
+        request = str(post.get("requestId") or post.get("request_id") or post.get("idempotencyKey") or "")
+        if request and request == attempt["request_id"]:
+            exact[post_id] = post
+        fingerprint = attempt.get("submission_fingerprint")
+        if not fingerprint:
+            continue
+        platforms = post.get("platforms") or []
+        media = post.get("mediaItems") or post.get("media_items") or []
+        for entry in (platforms.values() if isinstance(platforms, dict) else platforms):
+            if not isinstance(entry, dict):
+                continue
+            for asset in (media.values() if isinstance(media, dict) else media):
+                if isinstance(asset, dict) and _submission_fingerprint(
+                    str(entry.get("platform") or ""), _remote_account_id(entry.get("accountId") or entry.get("account_id")),
+                    str(post.get("content") or ""), str(asset.get("url") or asset.get("mediaUrl") or ""),
+                ) == fingerprint:
+                    matching[post_id] = post
+    candidates = exact or matching
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
 def _post_matches_create_arguments(post: dict, arguments: dict) -> bool:
     """Match a recent post without relying on response-only request metadata.
 
@@ -102,10 +138,12 @@ def _post_matches_create_arguments(post: dict, arguments: dict) -> bool:
     )
 
 
-def _create_post_idempotently(client, create_arguments: dict):
+def _create_post_idempotently(client, create_arguments: dict, *, cancelled=None):
     """Recover a lost create response without ever changing the logical request ID."""
     last_error = None
     for attempt in range(3):
+        if last_error is not None and cancelled is not None and cancelled():
+            raise last_error
         try:
             return client.create_video_post(**create_arguments)
         except zernio.ZernioError as exc:
@@ -403,6 +441,7 @@ class SocialPublishController:
         self._project_root = next_root
         if not self.busy and self._project_root:
             tiktok_publish.migrate_project_layout(self._project_root)
+            tiktok_publish.recover_interrupted_posts(self._project_root)
             tiktok_publish.cleanup_orphaned_media(self._project_root)
         self._reload()
         if self._pending_post_ids():
@@ -412,6 +451,8 @@ class SocialPublishController:
         # press Refresh on every app launch just to make the page usable.
         if self.api_key_configured and not self.busy:
             self.reconcile_accounts()
+            if any(item["status"] == tiktok_publish.VERIFY_POST_STATUS for item in self._state["items"]):
+                self._start_status_worker(only_pending=True, include_recovery=True)
 
     def detach_project(self) -> None:
         # Navigating to Manual/Auto/Batch is not cancellation. Workers and
@@ -1611,7 +1652,8 @@ class SocialPublishController:
         item_values = dict(snapshot.get("items") or {})
         for item in state.get("items", []):
             values = item_values.get(str(item.get("id")))
-            if values:
+            if (values and item["status"] != tiktok_publish.VERIFY_POST_STATUS
+                    and values.get("status") != tiktok_publish.VERIFY_POST_STATUS):
                 item.update(copy.deepcopy(values))
         tiktok_publish.save_state(self._project_root, state)
         self._reload()
@@ -1703,9 +1745,40 @@ class SocialPublishController:
                      if token == f"{self._project_key}:{item['id']}"), None)
         return self._publish_item(item, continue_queue=False)
 
+    def confirm_interrupted_post_missing(self, row: int) -> bool:
+        item = self._host.tiktok_publish_items.item_at(row)
+        if (not item or self.busy
+                or not self._ensure_publish_project()
+                or item["status"] != tiktok_publish.VERIFY_POST_STATUS or item.get("zernio_post_id")):
+            return False
+        if self._post_status_refreshing:
+            QMessageBox.information(None, "Confirm no post", "Checking Zernio. Try again in a moment.")
+            return False
+        root = self._project_root
+        if QMessageBox.question(
+            None, "Confirm no post",
+            "Only continue if you checked Zernio and the social account and found no post or draft for this video. "
+            "This unlocks the video without posting it.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return False
+        if root != self._project_root or self.busy or self._post_status_refreshing:
+            return False
+        updated = tiktok_publish.update_item(
+            root, item["id"],
+            expected={"status": tiktok_publish.VERIFY_POST_STATUS, "request_id": item["request_id"], "zernio_post_id": ""},
+            status="ready", error="", upload_progress=0, attempt_stage="", submission_fingerprint="",
+        )
+        if not updated:
+            return False
+        self._reload()
+        self._host.refreshVideos()
+        return True
+
     def _publish_item(self, item: dict | None, *, continue_queue: bool, background: bool = False,
                       queued: bool = False) -> bool:
-        if item and (item.get("status") in {"uploading", "publishing", "pending", "processing", "queued", "queued_local"}
+        if item and (item.get("status") in _POLLABLE_POST_STATUSES | {"queued_local", tiktok_publish.VERIFY_POST_STATUS}
                      or any(post["id"] == item["id"] for post in self._pending_posts)):
             return False
         if item and (item.get("status") in {"published", "posted", "scheduled"}
@@ -1724,14 +1797,21 @@ class SocialPublishController:
             self._sync_model()
             self._emit_changed()
             return True
+        if not tiktok_publish.update_item(
+            self._project_root, item["id"], status="uploading", error="", upload_progress=0,
+            attempt_stage="upload", submission_fingerprint="",
+            expected={"status": item["status"], "request_id": item["request_id"]},
+        ):
+            self._reload()
+            return False
         if not queued:
             self._auto_continue = bool(continue_queue)
         self._busy = True
         self._cancel.clear()
         self._status = f"Uploading {item['file_name']}"
-        tiktok_publish.update_item(self._project_root, item["id"], status="uploading", error="", upload_progress=0)
         self._reload()
         settings = {
+            "project_root": self._project_root,
             "account_id": self._state["selected_account_id"],
             "platform": self.selected_platform,
             "privacy_level": self._state["privacy_level"],
@@ -1819,6 +1899,7 @@ class SocialPublishController:
         return False
 
     def _publish_worker(self, key: str, project_key: str, item: dict, settings: dict) -> None:
+        submission_started = False
         try:
             client = zernio.ZernioClient(key)
             presigned = client.presign_video(item["file_path"])
@@ -1830,8 +1911,8 @@ class SocialPublishController:
 
             def report(done: int, total: int) -> None:
                 nonlocal last_progress
-                percent = round(done * 100 / total) if total else 0
-                if percent >= last_progress + 2 or percent == 100:
+                percent = min(99 if done >= total else 98, done * 100 // total) if total else 0
+                if percent != last_progress and (percent >= last_progress + 2 or percent == 99):
                     last_progress = percent
                     self._events.put(
                         {
@@ -1845,9 +1926,25 @@ class SocialPublishController:
             client.upload_file(upload_url, item["file_path"], progress=report, cancelled=self._cancel.is_set)
             if self._cancel.is_set():
                 raise zernio.ZernioCancelled("Upload cancelled.")
-            self._events.put({"type": "publishing", "project_key": project_key, "item_id": item["id"]})
             content = tiktok_publish.compose_post_text(item["caption"], item["hashtags"])
             title = next((line.strip() for line in content.splitlines() if line.strip()), Path(item["file_path"]).stem)
+            # Save this boundary BEFORE creating the post. The GUI may close
+            # before it consumes an event from this daemon worker.
+            if not tiktok_publish.update_item(
+                settings.get("project_root") or self._project_root, item["id"],
+                expected={"status": "uploading", "request_id": item["request_id"]},
+                status="publishing", upload_progress=100, attempt_stage="submit",
+                target_platform=settings["platform"],
+                submission_fingerprint=_submission_fingerprint(
+                    settings["platform"], settings["account_id"], content, public_url,
+                ),
+            ):
+                self._events.put({"type": "publish_abandoned", "project_key": project_key})
+                return
+            if self._cancel.is_set():
+                raise zernio.ZernioCancelled("Upload cancelled.")
+            self._events.put({"type": "publishing", "project_key": project_key, "item_id": item["id"]})
+            submission_started = True
             result = _create_post_idempotently(
                 client,
                 {
@@ -1866,6 +1963,7 @@ class SocialPublishController:
                     "ai_generated": settings["ai_generated"],
                     "first_comment": settings["first_comment"],
                 },
+                cancelled=self._cancel.is_set,
             )
             post = result.get("post") if isinstance(result.get("post"), dict) else result.get("existingPost")
             if not isinstance(post, dict):
@@ -1873,6 +1971,8 @@ class SocialPublishController:
             post_id = self._object_id(post)
             post_result = zernio.post_result(post, settings["platform"])
             status = post_result["status"] or ("publishing" if settings["publish_now"] else "draft")
+            if not post_id:
+                status = tiktok_publish.VERIFY_POST_STATUS
             # The create response may briefly expose an internal/legacy status
             # even though Zernio already accepted this logical post. Do not
             # make the card publishable again while that remote post exists.
@@ -1891,7 +1991,7 @@ class SocialPublishController:
                     "post_id": post_id,
                     "status": status,
                     "url": post_result["url"],
-                    "error": post_result["error"],
+                    "error": tiktok_publish.VERIFY_POST_MESSAGE if not post_id else post_result["error"],
                     "platform": settings["platform"],
                 }
             )
@@ -1935,13 +2035,14 @@ class SocialPublishController:
                     }
                 )
             else:
+                ambiguous = submission_started and (exc.status == 409 or exc.status in _CREATE_POST_TRANSIENT_STATUSES)
                 self._events.put(
                     {
                         "type": "publish_finished",
                         "project_key": project_key,
                         "item_id": item["id"],
-                        "status": "failed",
-                        "error": str(exc),
+                        "status": tiktok_publish.VERIFY_POST_STATUS if ambiguous else "failed",
+                        "error": tiktok_publish.VERIFY_POST_MESSAGE if ambiguous else str(exc),
                     }
                 )
         except (OSError, ValueError) as exc:
@@ -1950,8 +2051,8 @@ class SocialPublishController:
                     "type": "publish_finished",
                     "project_key": project_key,
                     "item_id": item["id"],
-                    "status": "failed",
-                    "error": str(exc),
+                    "status": tiktok_publish.VERIFY_POST_STATUS if submission_started else "failed",
+                    "error": tiktok_publish.VERIFY_POST_MESSAGE if submission_started else str(exc),
                 }
             )
         except Exception:
@@ -1961,15 +2062,20 @@ class SocialPublishController:
                     "type": "publish_finished",
                     "project_key": project_key,
                     "item_id": item.get("id", ""),
-                    "status": "failed",
-                    "error": "Publishing stopped because of an unexpected response. Try again.",
+                    "status": tiktok_publish.VERIFY_POST_STATUS if submission_started else "failed",
+                    "error": (tiktok_publish.VERIFY_POST_MESSAGE if submission_started else
+                              "Publishing stopped because of an unexpected response. Try again."),
                 }
             )
 
     def refresh_post_statuses(self) -> bool:
         return self._start_status_worker(only_pending=False)
 
-    def _start_status_worker(self, *, only_pending: bool) -> bool:
+    def _start_status_worker(self, *, only_pending: bool, include_recovery: bool = False) -> bool:
+        attempts = [
+            dict(item) for item in self._state.get("items") or []
+            if item["status"] == tiktok_publish.VERIFY_POST_STATUS and not item.get("zernio_post_id")
+        ] if include_recovery or not only_pending else []
         posts = [
             (item["id"], item.get("zernio_post_id") or "", item.get("target_platform") or "tiktok")
             for item in self._state.get("items") or []
@@ -1982,7 +2088,7 @@ class SocialPublishController:
                 if self._item_needs_status_poll(item)
             ]
         posts = [(item_id, post_id, platform) for item_id, post_id, platform in posts if post_id]
-        if self._post_status_refreshing or not posts or not self._api_key():
+        if self._post_status_refreshing or (not posts and not attempts) or not self._api_key():
             return False
         self._post_status_refreshing = True
         if not only_pending:
@@ -1990,17 +2096,32 @@ class SocialPublishController:
             self._emit_changed()
         worker = threading.Thread(
             target=self._status_worker,
-            args=(self._api_key(), self._project_key, posts),
+            args=(self._api_key(), self._project_key, posts, attempts),
             name="haizflow-zernio-status",
             daemon=True,
         )
         worker.start()
         return True
 
-    def _status_worker(self, key: str, project_key: str, posts: list[tuple[str, str, str]]) -> None:
+    def _status_worker(self, key: str, project_key: str, posts: list[tuple[str, str, str]], attempts=()) -> None:
         updates = []
         try:
             client = zernio.ZernioClient(key)
+            if attempts:
+                try:
+                    recent = client.list_posts()
+                except (OSError, ValueError, zernio.ZernioError):
+                    recent = []
+                for attempt in attempts:
+                    match = _match_interrupted_post(recent, attempt)
+                    if not match:
+                        continue
+                    result = zernio.post_result(match, attempt["target_platform"])
+                    updates.append({
+                        "item_id": attempt["id"], "request_id": attempt["request_id"],
+                        "post_id": self._object_id(match), "status": result["status"] or "publishing",
+                        "url": result["url"], "error": result["error"],
+                    })
             for item_id, post_id, platform in posts:
                 post = client.get_post(post_id)
                 result = zernio.post_result(post, platform)
@@ -2254,6 +2375,13 @@ class SocialPublishController:
             elif kind == "publishing":
                 self._update_item_state(event["item_id"], status="publishing", upload_progress=100)
                 self._status = "Video uploaded; creating the social post"
+            elif kind == "publish_abandoned":
+                self._busy = False
+                self._worker = None
+                self._auto_continue = False
+                self._status = "Upload cancelled."
+                self._reload()
+                continue_queue = bool(self._pending_posts) and not self._cancel.is_set()
             elif kind == "publish_finished":
                 self._busy = False
                 self._worker = None
@@ -2268,12 +2396,14 @@ class SocialPublishController:
                 self._update_item_state(
                     event["item_id"],
                     status=status,
-                    error="" if post_id else str(event.get("error") or ""),
+                    error="" if post_id or status == "ready" else str(event.get("error") or ""),
                     zernio_post_id=post_id,
                     platform_post_url=str(event.get("url") or ""),
                     platform_post_url_verified=bool(event.get("url")),
                     target_platform=str(event.get("platform") or self.selected_platform),
-                    upload_progress=100 if status != "ready" else 0,
+                    upload_progress=0 if status in {"ready", tiktok_publish.VERIFY_POST_STATUS} else 100,
+                    **({} if status == tiktok_publish.VERIFY_POST_STATUS else
+                       {"attempt_stage": "", "submission_fingerprint": ""}),
                 )
                 if status in _SUCCESS_POST_STATUSES:
                     platform_label = PLATFORM_LABELS.get(str(event.get("platform") or ""), "The platform")
@@ -2289,7 +2419,7 @@ class SocialPublishController:
                     self._schedule_post_status_poll(immediate=True)
                 refresh_projects = True
                 continue_queue = (self._auto_continue or bool(self._pending_posts)) and status != "ready"
-                if status == "failed":
+                if status in {"failed", tiktok_publish.VERIFY_POST_STATUS}:
                     self._auto_continue = False
             elif kind == "statuses":
                 self._post_status_refreshing = False
@@ -2306,6 +2436,14 @@ class SocialPublishController:
                         "platform_post_url": update.get("url") or "",
                         "platform_post_url_verified": bool(update.get("url")),
                     }
+                    if update.get("post_id"):
+                        if (current.get("status") != tiktok_publish.VERIFY_POST_STATUS
+                                or current.get("request_id") != update["request_id"] or current.get("zernio_post_id")):
+                            continue
+                        changes.update(
+                            zernio_post_id=update["post_id"], upload_progress=100,
+                            attempt_stage="", submission_fingerprint="",
+                        )
                     if any(current.get(key) != value for key, value in changes.items()):
                         status_changed = True
                     self._update_item_state(
@@ -2327,7 +2465,11 @@ class SocialPublishController:
                     )
                 else:
                     self._stop_post_status_poll()
-                    self._status = "Social post statuses are up to date."
+                    self._status = (
+                        tiktok_publish.VERIFY_POST_MESSAGE
+                        if any(item["status"] == tiktok_publish.VERIFY_POST_STATUS for item in self._state["items"])
+                        else "Social post statuses are up to date."
+                    )
                 refresh_projects = refresh_projects or status_changed
                 event_changed = status_changed or self._status != previous_status_text
             elif kind == "status_error":
@@ -2434,7 +2576,7 @@ class SocialPublishController:
         status = str(item.get("status") or "")
         if any(post["id"] == item.get("id") for post in self._pending_posts):
             return True
-        return status == "queued_local" or status in _POLLABLE_POST_STATUSES or bool(
+        return status in {"queued_local", tiktok_publish.VERIFY_POST_STATUS} or status in _POLLABLE_POST_STATUSES or bool(
             item.get("zernio_post_id") and status not in {
                 "published", "posted", "failed", "partial", "cancelled", "deleted", "draft", "scheduled",
             }

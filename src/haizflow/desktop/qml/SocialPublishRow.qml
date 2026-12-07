@@ -30,17 +30,20 @@ Rectangle {
     readonly property bool remoteInFlight: hasRemotePost && !published
         && !["failed", "partial", "cancelled", "deleted", "draft", "scheduled"].includes(publishStatus)
     readonly property bool locallyQueued: publishStatus === "queued_local"
+    readonly property bool needsVerification: publishStatus === "verify_post"
     readonly property bool working: locallyQueued || ["uploading", "publishing", "pending", "processing", "queued"].includes(publishStatus) || remoteInFlight
     readonly property bool awaitingUrl: published && hasRemotePost
         && (!platformPostUrlVerified || platformPostUrl.length === 0)
-    readonly property bool canPublish: !published && !working && publishStatus !== "missing"
+    readonly property bool canPublish: !published && !working && !needsVerification && publishStatus !== "missing"
         && publishStatus !== "scheduled"
         && (!hasRemotePost || ["failed", "partial", "draft"].includes(publishStatus))
         && !AppController.zernioAccountSyncing
         && AppController.zernioApiKeyVerified && AppController.zernioAccountReady
         && !AppController.zernioCredentialBusy
     readonly property string statusLabel: published ? (awaitingUrl ? qsTr("Đang lấy liên kết") : "")
-        : working ? (publishStatus === "uploading" && uploadProgress > 0
+        : needsVerification ? qsTr("Chưa xác nhận")
+        : working ? (publishStatus === "uploading" && uploadProgress === 99 ? qsTr("Chờ xác nhận tải lên")
+            : publishStatus === "uploading" && uploadProgress > 0
             ? qsTr("Đang tải lên %1%").arg(uploadProgress)
             : publishStatus === "uploading" ? qsTr("Đang bắt đầu tải lên")
             : locallyQueued || publishStatus === "queued" || publishStatus === "pending" ? qsTr("Đang chờ lượt đăng")
@@ -79,9 +82,9 @@ Rectangle {
             }
             Text {
                 Layout.fillWidth: true
-                text: root.publishError.length > 0
+                text: root.needsVerification ? qsTr("Kiểm tra trên Zernio và tài khoản đã chọn") : root.publishError.length > 0
                     ? qsTr("Đăng thất bại · Xem chi tiết lỗi") : root.postText
-                color: root.publishError.length > 0 ? Theme.danger : Theme.textMuted
+                color: root.publishError.length > 0 && !root.needsVerification ? Theme.danger : Theme.textMuted
                 font.pixelSize: TypeScale.metadata
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
@@ -120,7 +123,7 @@ Rectangle {
         }
 
         StudioIconButton {
-            visible: root.publishError.length > 0
+            visible: root.publishError.length > 0 && !root.needsVerification
             iconName: "info"
             toolTipText: qsTr("Xem chi tiết lỗi")
             onClicked: AppController.showAppAlert(qsTr("Lỗi đăng bài"), root.publishError, "warning")
@@ -131,21 +134,24 @@ Rectangle {
             iconName: "delete"
             toolTipText: qsTr("Xóa khỏi danh sách (không xóa bài trên mạng xã hội)")
             showToolTip: true
-            enabled: !root.working
+            enabled: !root.working && !root.needsVerification
             onClicked: AppController.removeTikTokPublishItem(root.index)
         }
 
         StudioButton {
             objectName: "socialPostButton"
             text: root.published ? (root.awaitingUrl ? qsTr("Đang hoàn tất") : qsTr("Mở bài đăng"))
+                : root.needsVerification ? qsTr("Xác nhận chưa đăng")
                 : root.publishStatus === "failed" || root.publishStatus === "partial" ? qsTr("Đăng lại") : qsTr("Đăng")
-            variant: root.published ? "secondary" : "primary"
+            variant: root.published || root.needsVerification ? "secondary" : "primary"
             enabled: root.published
                 ? root.platformPostUrlVerified && root.platformPostUrl.length > 0
-                : root.canPublish
+                : root.needsVerification ? !AppController.tiktokPublishBusy : root.canPublish
             onClicked: {
                 if (root.published)
                     AppController.openTikTokPublishedPost(root.index)
+                else if (root.needsVerification)
+                    AppController.confirmInterruptedSocialPostMissing(root.index)
                 else
                     root.publishRequested()
             }
@@ -195,7 +201,7 @@ Rectangle {
             text: qsTr("Chỉnh nội dung")
             iconGlyph: IconCatalog.glyph("edit")
             collapsed: root.published || root.publishStatus === "scheduled"
-            enabled: !root.working
+            enabled: !root.working && !root.needsVerification
             onTriggered: root.editRequested()
         }
         AppMenuItem {

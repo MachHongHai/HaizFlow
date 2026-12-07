@@ -822,8 +822,30 @@ def replace_video_input(
     video_id: str,
     source_path: str,
     media_source: MediaSource | dict | None = None,
+    *,
+    cancel_event=None,
 ) -> Optional[VideoInfo]:
     """Replace a completed/pending video's source and discard its old artifacts."""
+    from haizflow.services.source_media import is_audio_source, make_audio_source_video
+
+    if is_audio_source(source_path):
+        video = get_video(video_id)
+        if not video:
+            return None
+        if video.status == "processing":
+            raise RuntimeError("Cannot replace a video while it is processing.")
+        # Conversion must finish before acquiring the shared storage guard.
+        # If decoding fails, none of the old project's files are moved.
+        with tempfile.TemporaryDirectory(prefix="haizflow-audio-source-") as work:
+            prepared = os.path.join(work, "source.mp4")
+            make_audio_source_video(source_path, prepared, cancel_event=cancel_event)
+            return _replace_video_input(video_id, prepared, media_source, source_name=os.path.basename(source_path))
+    return _replace_video_input(video_id, source_path, media_source)
+
+
+def _replace_video_input(
+    video_id: str, source_path: str, media_source: MediaSource | dict | None, *, source_name: str = "",
+) -> Optional[VideoInfo]:
     source_path = os.path.abspath(source_path)
     with managed_storage_guard, _video_lock(video_id):
         video = _get_video_unlocked(video_id)
@@ -900,7 +922,7 @@ def replace_video_input(
             video.files["transcript_json"] = os.path.join(video_dir, "temp", "vi_segments.json")
             video.files["thumbnail"] = os.path.join(video_dir, "thumbnail.jpg")
             if not same_input_path:
-                video.original_filename = os.path.basename(source_path)
+                video.original_filename = source_name or os.path.basename(source_path)
             video.media_source = MediaSource.model_validate(media_source or {"type": "local_file"})
             video.video_width = 0
             video.video_height = 0

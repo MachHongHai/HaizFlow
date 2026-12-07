@@ -295,7 +295,7 @@ def create_server(client: DesktopClient, *, tool_profile: Literal["full", "compa
 
     @server.tool(annotations=write)
     def haizflow_import_video(project_id: str, path: str) -> dict:
-        """Import an existing local MP4/MOV/MKV asynchronously. Never replaces existing sources."""
+        """Import a supported local video or audio file asynchronously. Never replaces existing sources."""
         return call("import_video", {"project_id": project_id, "path": path})
 
     @server.tool(annotations=write)

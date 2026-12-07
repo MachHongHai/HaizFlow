@@ -8,7 +8,7 @@ import time
 from PySide6.QtCore import QUrl
 
 from haizflow.services import video_store
-from haizflow.services.desktop_videos import SUPPORTED_VIDEO_EXTENSIONS
+from haizflow.services.source_media import SOURCE_MEDIA_EXTENSIONS, SOURCE_VIDEO_EXTENSIONS
 from haizflow.utils.ffmpeg import _binary
 
 
@@ -30,8 +30,9 @@ def collect_batch_video_paths(paths):
     def add_if_supported(path):
         normalized_path = os.path.abspath(path)
         extension = os.path.splitext(normalized_path)[1].lower()
-        if extension in SUPPORTED_VIDEO_EXTENSIONS and normalized_path not in seen_paths:
-            seen_paths.add(normalized_path)
+        identity = os.path.normcase(normalized_path)
+        if extension in SOURCE_MEDIA_EXTENSIONS and identity not in seen_paths:
+            seen_paths.add(identity)
             valid_paths.append(normalized_path)
 
     for value in paths:
@@ -41,14 +42,14 @@ def collect_batch_video_paths(paths):
                 with os.scandir(path) as entries:
                     for entry in sorted(entries, key=lambda item: item.name.lower()):
                         if entry.is_file():
-                            if os.path.splitext(entry.name)[1].lower() in SUPPORTED_VIDEO_EXTENSIONS:
+                            if os.path.splitext(entry.name)[1].lower() in SOURCE_MEDIA_EXTENSIONS:
                                 add_if_supported(entry.path)
                             else:
                                 invalid_names.append(entry.name)
             except OSError as exc:
                 invalid_names.append(f"{os.path.basename(path) or path}: {exc}")
         elif os.path.isfile(path):
-            if os.path.splitext(path)[1].lower() in SUPPORTED_VIDEO_EXTENSIONS:
+            if os.path.splitext(path)[1].lower() in SOURCE_MEDIA_EXTENSIONS:
                 add_if_supported(path)
             else:
                 invalid_names.append(os.path.basename(path) or path)
@@ -73,7 +74,7 @@ def resolve_video_file(video, keys, fallback_parts):
         if os.path.isdir(input_dir):
             for name in os.listdir(input_dir):
                 path = os.path.join(input_dir, name)
-                if os.path.isfile(path) and os.path.splitext(name)[1].lower() in {".mp4", ".mov", ".mkv", ".webm"}:
+                if os.path.isfile(path) and os.path.splitext(name)[1].lower() in SOURCE_VIDEO_EXTENSIONS:
                     return path
     return video.files.get(keys[0]) or fallback
 

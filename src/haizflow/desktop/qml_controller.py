@@ -7438,6 +7438,10 @@ class HaizFlowController(QObject):
     def publishTikTokItem(self, row: int):
         return self._tiktok_publisher.publish_item(row)
 
+    @Slot(int, result=bool)
+    def confirmInterruptedSocialPostMissing(self, row: int):
+        return self._tiktok_publisher.confirm_interrupted_post_missing(row)
+
     @Slot(int, result=str)
     def socialPublishItemToken(self, row: int):
         return self._tiktok_publisher.item_token(row)

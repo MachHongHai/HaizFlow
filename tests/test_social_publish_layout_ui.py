@@ -198,6 +198,17 @@ class SocialPublishLayoutUiTests(unittest.TestCase):
         QTest.qWait(30)
         self.assertTrue(post.isEnabled())
 
+        item["status"] = "verify_post"
+        model.update_item(item["id"], item)
+        QTest.qWait(30)
+        self.assertFalse(post.isEnabled())
+        self.assertFalse(remove.isEnabled())
+        state.insert("tiktokPublishBusy", False)
+        QTest.qWait(30)
+        self.assertTrue(post.isEnabled())
+        self.assertEqual(post.property("text"), "Xác nhận chưa đăng")
+        self.assertFalse(remove.isEnabled())
+
 
 def test_social_publish_queue_layout_in_isolated_qt_process():
     completed = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--run-qt-tests"],

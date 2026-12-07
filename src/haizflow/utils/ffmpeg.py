@@ -251,7 +251,9 @@ def get_video_dimensions(video_path: str, *, timeout_seconds: float = 15.0) -> t
             timeout=max(1.0, float(timeout_seconds)),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        width, height = result.stdout.strip().split(",")
+        # MPEG-TS may list the same stream once in its program and once in
+        # the global stream table; MPEG side data can add a trailing comma.
+        width, height = result.stdout.strip().splitlines()[0].split(",")[:2]
         dimensions = int(width), int(height)
         if observations is not None and min(dimensions) > 0:
             observations[key] = dimensions

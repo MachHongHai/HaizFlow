@@ -8,6 +8,7 @@ import mimetypes
 import os
 import re
 import socket
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -159,15 +160,39 @@ class ZernioClient:
             target = f"{target}?{parsed.query}"
         media_type = content_type or mimetypes.guess_type(source)[0] or "application/octet-stream"
         sent = 0
+        upload_finished = threading.Event()
+        cancel_watcher = None
+
+        def check_cancelled():
+            if cancelled is not None and cancelled():
+                raise ZernioCancelled("Upload cancelled.")
+
+        def stop_socket_on_cancel(upload_socket):
+            while not upload_finished.wait(.1):
+                if cancelled():
+                    try:
+                        upload_socket.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    return
+
         try:
+            check_cancelled()
             connection.putrequest("PUT", target)
             connection.putheader("Content-Type", media_type)
             connection.putheader("Content-Length", str(total))
             connection.endheaders()
+            upload_socket = getattr(connection, "sock", None)
+            if cancelled is not None and upload_socket is not None:
+                # A cancellation must interrupt an outstanding send or wait
+                # for PUT acknowledgement as well as the file-read loop.
+                cancel_watcher = threading.Thread(
+                    target=stop_socket_on_cancel, args=(upload_socket,), name="haizflow-stop-upload", daemon=True,
+                )
+                cancel_watcher.start()
             with open(source, "rb") as handle:
                 while True:
-                    if cancelled and cancelled():
-                        raise ZernioCancelled("Upload cancelled.")
+                    check_cancelled()
                     chunk = handle.read(UPLOAD_CHUNK_BYTES)
                     if not chunk:
                         break
@@ -175,14 +200,23 @@ class ZernioClient:
                     sent += len(chunk)
                     if progress:
                         progress(sent, total)
+            check_cancelled()
             response = connection.getresponse()
             response.read()
+            check_cancelled()
             if not 200 <= response.status < 300:
                 raise ZernioError(f"Media upload failed (HTTP {response.status}).")
         except (OSError, http.client.HTTPException, socket.timeout) as exc:
+            if cancelled is not None and cancelled():
+                raise ZernioCancelled("Upload cancelled.") from None
             raise ZernioError(f"Could not upload the video: {exc}") from exc
         finally:
-            connection.close()
+            upload_finished.set()
+            try:
+                connection.close()
+            finally:
+                if cancel_watcher is not None:
+                    cancel_watcher.join(timeout=.2)
 
     def create_tiktok_post(
         self,

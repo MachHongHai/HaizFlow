@@ -2444,6 +2444,7 @@ Module {
             name: "setZernioPublishConsent"
             Parameter { name: "a1"; type: "bool" }
         }
+        Method { name: "confirmInterruptedSocialPostMissing"; type: "bool"; Parameter { name: "row"; type: "int" } }
         Method {
             name: "publishTikTokItem"
             type: "bool"
