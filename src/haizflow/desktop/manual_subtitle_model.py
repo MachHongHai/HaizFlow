@@ -11,6 +11,17 @@ from pathlib import Path
 from PySide6.QtCore import Property, QAbstractListModel, QModelIndex, Qt, Signal, Slot
 
 from haizflow.services import video_store
+
+
+def _working_subtitle_path(video_id, video=None):
+    from haizflow.services.manual_artifacts import cache_root
+
+    current = video if video is not None else video_store.get_video(video_id)
+    identifier = str(getattr(current, "manual_assembly_id", "") or "")
+    root = cache_root(video_id) / "working"
+    if identifier:
+        root = root / identifier
+    return root / "document.json"
 from haizflow.services.subtitle_identity import legacy_segment_id
 
 
@@ -179,9 +190,7 @@ class ManualSubtitleModel(QAbstractListModel):
         def persist():
             try:
                 from haizflow.pipeline.manual_tools import publish_edited_subtitles
-                from haizflow.services.manual_artifacts import cache_root
-
-                path = cache_root(video_id) / "working" / "document.json"
+                path = _working_subtitle_path(video_id)
                 write_document(path, snapshot, revision)
                 publish_edited_subtitles(video_id, snapshot)
                 return (video_id, revision, "")
@@ -260,9 +269,8 @@ class ManualSubtitleModel(QAbstractListModel):
         def persist():
             try:
                 from haizflow.pipeline.manual_tools import publish_edited_subtitles
-                from haizflow.services.manual_artifacts import cache_root
-                path = cache_root(video_id) / "working" / "document.json"
                 video = video_store.get_video(video_id)
+                path = _working_subtitle_path(video_id, video)
                 old_path = Path(str((video.files or {}).get("transcript_json", ""))) if video else None
                 if not path.exists() and old_path and old_path.is_file():
                     backup = path.parent / "pre-migration-segments.json"

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -171,10 +171,11 @@ def legacy_render_owned(video, path) -> bool:
         return False
 
 
-def validate_export_destination(destination) -> Path:
+def validate_export_destination(destination, *, audio_only=False) -> Path:
     target = Path(str(destination))
-    if not target.is_absolute() or target.suffix.casefold() != ".mp4":
-        raise ValueError("Choose an absolute MP4 destination.")
+    extension = ".wav" if audio_only else ".mp4"
+    if not target.is_absolute() or target.suffix.casefold() != extension:
+        raise ValueError(f"Choose an absolute {extension[1:].upper()} destination.")
     project_store.validate_new_project_name(target.name)
     if not target.parent.is_dir():
         raise FileNotFoundError("Export folder or drive is unavailable.")
@@ -243,15 +244,23 @@ def _export_digest(path: Path, cancel: threading.Event, progress=None) -> str:
 
 
 def export_video(video, destination, *, overwrite: bool = False, cancel: threading.Event | None = None,
-                 progress=None, expected_target=None, range_ms=None) -> str:
+                 progress=None, expected_target=None, range_ms=None, ranges_ms=None, audio_only=False) -> str:
     """Verified, durable copy and same-filesystem atomic publication.
 
     Failure never changes pipeline status, checkpoints, or the internal render.
     A no-overwrite Windows rename also protects against a file created after
     the confirmation dialog. Existing output survives every pre-publication error.
     """
-    if range_ms is not None and getattr(video, "project_type", "") == "manual":
-        return _export_editor_range(video, destination, range_ms, overwrite=overwrite,
+    if ranges_ms is not None and (range_ms is not None or getattr(video, "project_type", "") != "manual"):
+        raise ValueError("Multiple result ranges require a Manual project.")
+    if audio_only:
+        if getattr(video, "project_type", "") != "manual":
+            raise ValueError("Audio export requires a Manual project.")
+        windows = ranges_ms if ranges_ms is not None else (range_ms,) if range_ms is not None else None
+        return _export_editor_ranges(video, destination, windows, overwrite=overwrite, cancel=cancel,
+                                    progress=progress, expected_target=expected_target, audio_only=True)
+    if (range_ms is not None or ranges_ms is not None) and getattr(video, "project_type", "") == "manual":
+        return _export_editor_ranges(video, destination, ranges_ms if ranges_ms is not None else (range_ms,), overwrite=overwrite,
                                     cancel=cancel, progress=progress, expected_target=expected_target)
     target = validate_export_destination(destination)
     if target.exists() and not overwrite:
@@ -346,12 +355,11 @@ def export_video(video, destination, *, overwrite: bool = False, cancel: threadi
     return str(target)
 
 
-def _export_editor_range(video, destination, range_ms, *, overwrite, cancel, progress, expected_target):
+def _export_editor_ranges(video, destination, windows, *, overwrite, cancel, progress, expected_target, audio_only=False):
     """Bounded composition with the same atomic user-output contract as full export."""
-    from haizflow.pipeline.segment_export import render_segment
-    from haizflow.services import editor_documents
+    from haizflow.services import editor_documents, result_segments
 
-    target = validate_export_destination(destination)
+    target = validate_export_destination(destination, audio_only=True) if audio_only else validate_export_destination(destination)
     if target.exists() and not overwrite:
         raise FileExistsError(str(target))
     confirmed = expected_target if expected_target is not None else destination_identity(target)
@@ -359,10 +367,9 @@ def _export_editor_range(video, destination, range_ms, *, overwrite, cancel, pro
     document = editor_documents.load(video.video_id)
     if document is None:
         raise ValueError("Editor document is unavailable.")
-    start, end = range_ms
-    if (not isinstance(start, int) or not isinstance(end, int) or start < 0
-            or end - start < 80 or end > document.sequence.duration_ms):
-        raise ValueError("Invalid result segment boundaries.")
+    if windows is None and audio_only:
+        windows = ((0, document.sequence.duration_ms),)
+    windows = result_segments.validate_export_ranges(windows, document.sequence.duration_ms)
     if token.is_set():
         raise ExportCancelled("Export cancelled.")
     owner = "segment-export-" + uuid.uuid4().hex
@@ -377,21 +384,26 @@ def _export_editor_range(video, destination, range_ms, *, overwrite, cancel, pro
                 dependency_owner = owner + ":" + kind
                 manual_artifacts.pin(video.video_id, kind, signature, dependency_owner)
                 owners.append(dependency_owner)
-        revision = render_revision(video)
+        revision_for = render_revision
+        if audio_only:
+            from haizflow.pipeline.manual_tools import audio_signature
+
+            def revision_for(snapshot):
+                return audio_signature(snapshot, validate=False), snapshot.output_speed
+
+        revision = revision_for(video)
         directory = tempfile.mkdtemp(prefix=".haizflow-segment-", dir=target.parent)
         try:
-            output = Path(directory) / "segment.mp4"
-            record = current_render(video, verify=False)
-            if record:
-                with render_lease(video) as verified:
-                    _render_range(Path(verified["resolved_outputs"]["video"]), output,
-                                  range_ms, video.export_preset, token, progress,
-                                  timeline_speed=getattr(video, "output_speed", 1.0))
+            output = Path(directory) / ("mix.wav" if audio_only else "segment.mp4")
+            if audio_only:
+                from haizflow.pipeline.segment_export import render_audio_windows
+
+                render_audio_windows(video, document, windows, output, token, progress)
             else:
-                render_segment(video, document.model_copy(deep=True), range_ms, output, token, progress)
+                _render_video_windows(video, document, windows, output, token, progress)
             if token.is_set():
                 raise ExportCancelled("Export cancelled.")
-            if render_revision(video_store.get_video(video.video_id) or video) != revision:
+            if revision_for(video_store.get_video(video.video_id) or video) != revision:
                 raise RuntimeError("Editor changed during export. Export the updated segment again.")
             size = output.stat().st_size
             digest = _export_digest(output, token)
@@ -399,7 +411,10 @@ def _export_editor_range(video, destination, range_ms, *, overwrite, cancel, pro
                 os.fsync(stream.fileno())
             if token.is_set():
                 raise ExportCancelled("Export cancelled.")
-            validate_export_destination(target)
+            if audio_only:
+                validate_export_destination(target, audio_only=True)
+            else:
+                validate_export_destination(target)
             if overwrite:
                 if destination_identity(target) != confirmed:
                     raise FileExistsError("Destination changed since replacement was confirmed.")
@@ -420,11 +435,146 @@ def _export_editor_range(video, destination, range_ms, *, overwrite, cancel, pro
         progress(100)
     try:
         history = {"path": str(target), "size": size, "sha256": digest,
-                   "range_ms": list(range_ms), "exported_at": datetime.now(UTC).isoformat()}
+                   "exported_at": datetime.now(UTC).isoformat()}
+        history.update({"range_ms": list(windows[0])} if len(windows) == 1 else
+                       {"ranges_ms": [list(window) for window in windows]})
+        if audio_only:
+            history["format"] = "wav"
         video_store.update_video(video.video_id, export_history=[*video.export_history[-19:], history])
     except (OSError, RuntimeError, ValueError):
         pass
     return str(target)
+
+
+def _render_video_windows(video, document, windows, output, token, progress):
+    from haizflow.pipeline.segment_export import render_segment
+
+    lease = render_lease(video) if current_render(video, verify=False) else nullcontext(None)
+    total = sum(end - start for start, end in windows)
+    completed = 0
+    parts = []
+    join = len(windows) > 1
+    with lease as verified:
+        for index, window in enumerate(windows):
+            part = output.parent / f"part-{index:02}.mp4" if join else output
+            length = window[1] - window[0]
+            callback = progress
+            if progress and join:
+                callback = lambda value, offset=completed, span=length: progress(
+                    round(92 * (offset + span * min(100, value) / 100) / total)
+                )
+            if verified:
+                _render_range(Path(verified["resolved_outputs"]["video"]), part, window,
+                              video.export_preset, token, callback, timeline_speed=getattr(video, "output_speed", 1.0))
+            else:
+                # The compiler writes fixed-name audio, subtitle and source
+                # intermediates. Shared staging would risk reusing stale files.
+                destination = part
+                if join:
+                    work = output.parent / f"window-{index:02}"
+                    work.mkdir()
+                    destination = work / "segment.mp4"
+                render_segment(video, document.model_copy(deep=True), window, destination, token, callback)
+                if join:
+                    os.replace(destination, part)
+            parts.append(part)
+            completed += length
+    if join:
+        if progress:
+            progress(93)
+        _join_result_parts(parts, output, token, video.export_preset)
+
+
+def _join_result_parts(parts, output, token, preset):
+    """Copy picture packets; encode one continuous audio track across the cuts."""
+    from haizflow.utils.ffmpeg import _binary, validate_video_integrity
+
+    manifest = output.with_suffix(".ffconcat")
+    entries, durations, audio_present, video_formats = [], [], [], set()
+    for part in parts:
+        if token.is_set():
+            raise ExportCancelled("Export cancelled.")
+        metadata = subprocess.run([
+            _binary("ffprobe"), "-v", "error", "-show_entries",
+            "stream=codec_type,codec_name,duration,time_base,width,height,pix_fmt", "-of", "json", str(part),
+        ], capture_output=True, check=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        streams = json.loads(metadata.stdout)["streams"]
+        picture = next(stream for stream in streams if stream["codec_type"] == "video")
+        duration = float(picture["duration"])
+        if not math.isfinite(duration) or duration <= 0:
+            raise RuntimeError("Result segment has no valid picture duration.")
+        entries.append(f"file '{part.name}'\nduration {duration:.6f}\n")
+        durations.append(duration)
+        video_formats.add(tuple(picture.get(key) for key in ("codec_name", "time_base", "width", "height", "pix_fmt")))
+        audio_present.append(any(stream["codec_type"] == "audio" for stream in streams))
+
+    def command(copy_picture):
+        inputs = ["-f", "concat", "-safe", "1", "-i", str(manifest)] if copy_picture else []
+        filters, picture_labels, audio_labels = [], [], []
+        input_index = int(copy_picture)
+        for idx, (part, duration, has_audio) in enumerate(zip(parts, durations, audio_present)):
+            if has_audio or not copy_picture:
+                inputs.extend(["-i", str(part)])
+                item_index = input_index
+                input_index += 1
+            if not copy_picture:
+                picture_labels.append(f"[v{idx}]")
+                filters.append(f"[{item_index}:v:0]format=yuv420p,setsar=1,settb=AVTB,setpts=PTS-STARTPTS[v{idx}]")
+            if any(audio_present):
+                audio_labels.append(f"[a{idx}]")
+                if has_audio:
+                    # Separate inputs respect AAC priming. Align to the picture
+                    # duration rather than the padded MP4 container duration.
+                    filters.append(f"[{item_index}:a:0]aresample=48000,aformat=channel_layouts=stereo,"
+                                   f"apad,atrim=duration={duration:.6f},asetpts=PTS-STARTPTS[a{idx}]")
+                else:
+                    filters.append(f"anullsrc=r=48000:cl=stereo:d={duration:.6f}[a{idx}]")
+        picture = ["-map", "0:v:0", "-c:v", "copy"]
+        if not copy_picture:
+            filters.append("".join(picture_labels) + f"concat=n={len(parts)}:v=1:a=0[picture]")
+            picture = ["-map", "[picture]", "-c:v", "libx264", "-preset", "fast", "-crf",
+                       str(preset_settings(preset)["crf"]), "-fps_mode", "vfr"]
+        mix = []
+        if audio_labels:
+            filters.append("".join(audio_labels) + f"concat=n={len(parts)}:v=0:a=1[mix]")
+            mix = ["-map", "[mix]", "-c:a", "aac", "-b:a", "192k"]
+        return [_binary("ffmpeg"), "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-xerror",
+                *inputs, *(["-filter_complex", ";".join(filters)] if filters else []), *picture, *mix,
+                "-movflags", "+faststart", str(output)]
+
+    error = ""
+    if len(video_formats) == 1:
+        manifest.write_text("ffconcat version 1.0\n" + "".join(entries), encoding="ascii")
+        error = _run_join(command(True), token)
+    if len(video_formats) != 1 or "non-monotonic dts" in error.lower():
+        # Different encoders may reorder frames differently. Re-encode only the
+        # already selected fragments, never the omitted footage or AI stages.
+        error = _run_join(command(False), token)
+    if error:
+        raise RuntimeError(f"Could not join the kept segments: {error[-700:]}")
+    if token.is_set():
+        raise ExportCancelled("Export cancelled.")
+    validate_video_integrity(str(output))
+
+
+def _run_join(command, token):
+    if token.is_set():
+        raise ExportCancelled("Export cancelled.")
+    with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+        try:
+            while not token.is_set():
+                try:
+                    _, error = process.communicate(timeout=.15)
+                    return (error or f"FFmpeg exited with status {process.returncode}") if process.returncode else ""
+                except subprocess.TimeoutExpired:
+                    continue
+            else:
+                raise ExportCancelled("Export cancelled.")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
 
 
 def _render_range(source, output, range_ms, preset, token, progress, *, timeline_speed: float = 1.0):
@@ -448,7 +598,7 @@ def _render_range(source, output, range_ms, preset, token, progress, *, timeline
     # composed render is already sped up/slowed down, including its audio.
     rendered_start = start / (1000 * speed)
     duration = (end - start) / (1000 * speed)
-    meter = output.with_suffix(".progress")
+    meter = output.with_name("segment.progress")
     process = None
     encoder, encoder_args = preferred_export_encoder(preset_settings(preset)["crf"],
         dimensions=get_video_dimensions(str(source)), duration=duration)

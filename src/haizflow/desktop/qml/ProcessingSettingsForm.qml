@@ -68,6 +68,7 @@ GridLayout {
     signal audioSeparationEdited(bool value)
     signal audioMixRequested()
     signal backgroundMusicFileRequested()
+    signal backgroundMusicLibraryChosen(string path)
     signal backgroundMusicLinkRequested()
     signal backgroundMusicClearRequested()
     signal backgroundMusicLoopEdited(bool value)
@@ -356,6 +357,7 @@ GridLayout {
                     text: qsTr("Nhạc nền")
                 }
                 StudioButton { text: qsTr("Tệp"); enabled: root.editable; onClicked: root.backgroundMusicFileRequested() }
+                MediaLibraryButton { usage: "audio"; enabled: root.editable; onMediaChosen: path => root.backgroundMusicLibraryChosen(path) }
                 StudioButton { text: qsTr("Liên kết"); enabled: root.editable; onClicked: root.backgroundMusicLinkRequested() }
                 StudioIconButton {
                     visible: root.backgroundMusicPath.length > 0

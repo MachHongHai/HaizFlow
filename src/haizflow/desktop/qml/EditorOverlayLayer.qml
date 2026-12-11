@@ -13,15 +13,23 @@ Item {
     property var selectedClipIds: []
     property real timeSeconds: 0
     property bool playing: false
+    property real playbackRate: 1
     property bool interactive: true
+    property bool imageEditingEnabled: false
+    property bool centerGuidesEnabled: false
+    property bool guideX: false
+    property bool guideY: false
     // Only the currently visible result surface may own video decoders.  The
     // compare view and fullscreen view both instantiate this component, so
     // using visibility alone would leave duplicate MediaPlayer instances
     // alive underneath a popup.
     property bool mediaActive: true
     readonly property bool liveMediaActive: mediaActive && visible
+    readonly property bool hasManualImages: overlays.some(clip => /^manual-(image|video)-/.test(String(clip.track_id || "")))
 
     signal clipSelected(string clipId)
+    signal imagePositionEdited(string clipId, real xPercent, real yPercent)
+    signal imageTransformEdited(string clipId, var patch)
 
     function syncOverlays() {
         const entries = [];
@@ -42,7 +50,26 @@ Item {
         y: root.videoRect.y
         width: root.videoRect.width
         height: root.videoRect.height
+        clip: root.hasManualImages
 
+        Rectangle {
+            visible: root.guideX
+            x: Math.round(parent.width / 2)
+            width: 1
+            height: parent.height
+            color: Theme.focus
+            z: 5
+            Accessible.ignored: true
+        }
+        Rectangle {
+            visible: root.guideY
+            y: Math.round(parent.height / 2)
+            width: parent.width
+            height: 1
+            color: Theme.focus
+            z: 5
+            Accessible.ignored: true
+        }
         Repeater {
             model: visibleOverlays
 
@@ -51,9 +78,19 @@ Item {
                 required property int entryIndex
                 readonly property var modelData: root.overlays[entryIndex] || ({})
                 readonly property string clipId: String(modelData.clip_id || "")
+                readonly property bool manualImage: /^manual-(image|video)-/.test(String(modelData.track_id || ""))
                 objectName: "editorOverlay-" + clipId
                 readonly property var transformData: modelData.transform || ({})
                 readonly property bool selected: root.selectedClipIds.indexOf(clipId) >= 0
+                readonly property bool handlesVisible: root.selectedClipIds[0] === clipId && manualImage && root.interactive
+                    && root.imageEditingEnabled && !root.playing && width > 0 && height > 0
+                property var handleDraft: null
+                readonly property var pose: handleDraft || ({})
+                readonly property real ratioX: Math.max(0.01, Number(
+                    pose.scale_x_percent ?? transformData.scale_x_percent ?? 100) / 100)
+                readonly property real ratioY: Math.max(0.01, Number(
+                    pose.scale_x_percent ?? transformData.scale_y_percent ?? 100) / 100)
+                onHandlesVisibleChanged: if (!handlesVisible) handleDraft = null
                 readonly property Item loadedItem: contentLoader.item as Item
                 readonly property real cropLeft: Math.max(0, Math.min(95,
                     Number(transformData.crop_left_percent || 0)))
@@ -67,27 +104,28 @@ Item {
                     (100 - cropLeft - cropRight) / 100)
                 readonly property real cropHeightRatio: Math.max(0.05,
                     (100 - cropTop - cropBottom) / 100)
-                width: Math.max(28, loadedItem ? loadedItem.implicitWidth : 120)
-                height: Math.max(24, loadedItem ? loadedItem.implicitHeight : 68)
-                x: canvas.width * Number(transformData.position_x_percent || 50) / 100 - width / 2
-                y: canvas.height * Number(transformData.position_y_percent || 50) / 100 - height / 2
-                rotation: Number(transformData.rotation_degrees || 0)
-                opacity: Math.max(0, Math.min(1, Number(
-                    transformData.opacity_percent === undefined
-                        ? 100 : transformData.opacity_percent) / 100))
+                width: manualImage ? (loadedItem ? loadedItem.implicitWidth : 0)
+                    : Math.max(28, loadedItem ? loadedItem.implicitWidth : 120)
+                height: manualImage ? (loadedItem ? loadedItem.implicitHeight : 0)
+                    : Math.max(24, loadedItem ? loadedItem.implicitHeight : 68)
+                x: canvas.width * (hitArea.moved ? hitArea.draftX
+                    : Number(pose.position_x_percent ?? transformData.position_x_percent ?? 50)) / 100 - width / 2
+                y: canvas.height * (hitArea.moved ? hitArea.draftY
+                    : Number(pose.position_y_percent ?? transformData.position_y_percent ?? 50)) / 100 - height / 2
+                z: entryIndex
+                rotation: Number(pose.rotation_degrees ?? transformData.rotation_degrees ?? 0)
                 transformOrigin: Item.Center
                 transform: Scale {
                     origin.x: overlay.width / 2
                     origin.y: overlay.height / 2
-                    xScale: Math.max(0.01,
-                        Number(overlay.transformData.scale_x_percent || 100) / 100)
-                    yScale: Math.max(0.01,
-                        Number(overlay.transformData.scale_y_percent || 100) / 100)
+                    xScale: overlay.ratioX
+                    yScale: overlay.ratioY
                 }
 
                 Loader {
                     id: contentLoader
                     anchors.centerIn: parent
+                    opacity: Math.max(0, Math.min(1, Number(overlay.transformData.opacity_percent ?? 100) / 100))
                     sourceComponent: String(overlay.modelData.kind || "") === "text"
                         ? textComponent : String(overlay.modelData.kind || "") === "image"
                             ? imageComponent : videoComponent
@@ -190,8 +228,11 @@ Item {
                     id: imageComponent
                     Item {
                         id: imageOverlay
-                        implicitWidth: Math.max(80, canvas.width * 0.2)
-                        implicitHeight: implicitWidth * (overlayImage.sourceSize.height > 0
+                        readonly property var asset: overlay.modelData.asset || ({})
+                        implicitWidth: overlay.manualImage ? canvas.width * 0.20 : Math.max(80, canvas.width * 0.2)
+                        implicitHeight: implicitWidth * (overlay.manualImage
+                            ? Math.max(1, Number(asset.height || 1)) / Math.max(1, Number(asset.width || 1))
+                            : overlayImage.sourceSize.height > 0
                             ? overlayImage.sourceSize.height
                                 / Math.max(1, overlayImage.sourceSize.width)
                                 * overlay.cropHeightRatio / overlay.cropWidthRatio
@@ -226,7 +267,7 @@ Item {
                         readonly property real sourceAspect: Number(assetData.width || 0) > 0
                             && Number(assetData.height || 0) > 0
                             ? Number(assetData.height) / Number(assetData.width) : 9 / 16
-                        implicitWidth: Math.max(120, canvas.width * 0.28)
+                        implicitWidth: overlay.manualImage ? canvas.width * 0.28 : Math.max(120, canvas.width * 0.28)
                         implicitHeight: implicitWidth * sourceAspect
                             * overlay.cropHeightRatio / overlay.cropWidthRatio
                         width: implicitWidth
@@ -235,33 +276,40 @@ Item {
 
                         readonly property int sourceInMs: Number(
                             overlay.modelData.source_in_ms || 0)
+                        readonly property int timelineStartMs: Number(overlay.modelData.start_ms || 0)
                         readonly property int sourceOutMs: Number(
                             overlay.modelData.source_out_ms || 0)
                         readonly property int sourceDurationMs: Math.max(0,
                             sourceOutMs - sourceInMs)
+                        property bool priming: false
+                        onTimelineStartMsChanged: Qt.callLater(() => videoOverlay.synchronize(true))
+                        onSourceInMsChanged: Qt.callLater(() => videoOverlay.synchronize(true))
 
                         function desiredPositionMs() {
                             let localMs = Math.max(0,
                                 root.timeSeconds * 1000
-                                - Number(overlay.modelData.start_ms || 0));
+                                - timelineStartMs);
                             if (Boolean(overlay.modelData.loop)
                                     && sourceDurationMs > 0)
                                 localMs %= sourceDurationMs;
                             else if (sourceDurationMs > 0)
                                 localMs = Math.min(localMs, sourceDurationMs);
-                            return sourceInMs + localMs;
+                            return Math.round(sourceInMs + localMs);
                         }
 
                         function synchronize(force) {
                             if (!root.liveMediaActive || !overlayVideoPlayer.seekable)
                                 return;
                             const desired = desiredPositionMs();
-                            if (force || Math.abs(overlayVideoPlayer.position - desired) > 140)
+                            // The two Qt players report position at different times. Keep
+                            // playback continuous through small clock differences.
+                            if (Math.abs(overlayVideoPlayer.position - desired) > (force ? 0 : 450))
                                 overlayVideoPlayer.position = desired;
                         }
 
                         VideoOutput {
                             id: overlayVideoOutput
+                            objectName: "timelineOverlayVideoOutput"
                             x: -videoOverlay.width * overlay.cropLeft
                                 / 100 / overlay.cropWidthRatio
                             y: -videoOverlay.height * overlay.cropTop
@@ -270,19 +318,42 @@ Item {
                             height: videoOverlay.height / overlay.cropHeightRatio
                             fillMode: VideoOutput.PreserveAspectFit
                         }
+                        Connections {
+                            target: overlayVideoOutput.videoSink
+                            enabled: videoOverlay.priming
+                            function onVideoFrameChanged() { videoOverlay.finishPriming(); }
+                        }
+                        Timer {
+                            id: primeTimeout
+                            interval: 600
+                            onTriggered: videoOverlay.finishPriming()
+                        }
+                        function finishPriming() {
+                            priming = false;
+                            primeTimeout.stop();
+                            if (!root.playing && root.liveMediaActive)
+                                overlayVideoPlayer.pause();
+                        }
                         MediaPlayer {
                             id: overlayVideoPlayer
                             source: root.liveMediaActive && overlay.modelData.asset
                                 ? overlay.modelData.asset.sourceUrl : ""
                             videoOutput: overlayVideoOutput
                             audioOutput: null
+                            playbackRate: root.playbackRate
                             loops: overlay.modelData.loop ? MediaPlayer.Infinite : 1
                             onMediaStatusChanged: {
-                                if (mediaStatus === MediaPlayer.LoadedMedia
-                                        || mediaStatus === MediaPlayer.BufferedMedia) {
+                                // BufferedMedia can follow play() or a seek. Seeking again
+                                // here restarts buffering before the next frame can arrive.
+                                if (mediaStatus === MediaPlayer.LoadedMedia) {
                                     videoOverlay.synchronize(true);
-                                    if (root.liveMediaActive && root.playing)
+                                    if (root.liveMediaActive && root.playing) {
                                         play();
+                                    } else if (overlay.manualImage && root.liveMediaActive) {
+                                        videoOverlay.priming = true;
+                                        primeTimeout.restart();
+                                        play();
+                                    }
                                 }
                             }
                         }
@@ -314,23 +385,90 @@ Item {
                 }
 
                 Rectangle {
+                    visible: overlay.selected && !overlay.handlesVisible && (!overlay.manualImage || !root.playing)
                     anchors.fill: parent
                     anchors.margins: -5
                     color: "transparent"
-                    border.width: overlay.selected ? 1 : 0
+                    border.width: 1
                     border.color: Theme.focus
                     radius: Theme.radiusTiny
                 }
 
                 MouseArea {
+                    id: hitArea
                     anchors.fill: parent
                     anchors.margins: -8
                     enabled: root.interactive
                     hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
+                    cursorShape: overlay.manualImage && root.imageEditingEnabled ? Qt.SizeAllCursor : Qt.PointingHandCursor
                     preventStealing: true
+                    property point pressPoint
+                    property real initialX
+                    property real initialY
+                    property real draftX
+                    property real draftY
+                    property bool moved: false
                     onPressed: function(mouse) {
+                        pressPoint = mapToItem(canvas, mouse.x, mouse.y);
+                        initialX = Number(overlay.transformData.position_x_percent ?? 50);
+                        initialY = Number(overlay.transformData.position_y_percent ?? 50);
                         root.clipSelected(overlay.clipId);
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (!pressed || !overlay.manualImage || !root.imageEditingEnabled
+                                || canvas.width <= 0 || canvas.height <= 0)
+                            return;
+                        const point = mapToItem(canvas, mouse.x, mouse.y);
+                        const dx = point.x - pressPoint.x;
+                        const dy = point.y - pressPoint.y;
+                        if (!moved && Math.abs(dx) + Math.abs(dy) < 4)
+                            return;
+                        draftX = Math.max(0, Math.min(100, initialX + dx * 100 / canvas.width));
+                        draftY = Math.max(0, Math.min(100, initialY + dy * 100 / canvas.height));
+                        const snap = root.centerGuidesEnabled && (mouse.modifiers & Qt.AltModifier) === 0;
+                        root.guideX = snap && Math.abs(draftX - 50) * canvas.width / 100 <= 6;
+                        root.guideY = snap && Math.abs(draftY - 50) * canvas.height / 100 <= 6;
+                        if (root.guideX)
+                            draftX = 50;
+                        if (root.guideY)
+                            draftY = 50;
+                        moved = true;
+                    }
+                    onReleased: {
+                        if (moved && root.imageEditingEnabled)
+                            root.imagePositionEdited(overlay.clipId, draftX, draftY);
+                        moved = false;
+                        root.guideX = false;
+                        root.guideY = false;
+                    }
+                    onCanceled: {
+                        moved = false;
+                        root.guideX = false;
+                        root.guideY = false;
+                    }
+                }
+
+                Loader {
+                    parent: root
+                    objectName: "editorTransformFrame-" + overlay.clipId
+                    active: overlay.handlesVisible
+                    visible: active
+                    width: overlay.width * overlay.ratioX
+                    height: overlay.height * overlay.ratioY
+                    x: canvas.x + overlay.x + (overlay.width - width) / 2
+                    y: canvas.y + overlay.y + (overlay.height - height) / 2
+                    rotation: overlay.rotation
+                    z: 2
+                    sourceComponent: ManualVisualTransformFrame {
+                        coordinateSpace: canvas
+                        centerInCanvas: Qt.point(overlay.x + overlay.width / 2, overlay.y + overlay.height / 2)
+                        angle: Number(overlay.transformData.rotation_degrees ?? 0)
+                        sizePercent: Number(overlay.transformData.scale_x_percent ?? 100)
+                        onDraftChanged: patch => { overlay.handleDraft = patch; }
+                        onCommitted: patch => {
+                            if (overlay.handlesVisible)
+                                root.imageTransformEdited(overlay.clipId, patch);
+                        }
                     }
                 }
             }

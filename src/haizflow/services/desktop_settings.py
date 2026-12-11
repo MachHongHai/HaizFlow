@@ -24,7 +24,7 @@ DEFAULT_SETTINGS = {
     "manual_editor_compare": False,
     "manual_editor_workspace": {
         "placements": {
-            "tools": "left",
+            "tools": "left", "media": "left",
             "properties": "right", "tasks": "right",
         },
         "leftActive": "tools", "rightActive": "tasks",
@@ -43,10 +43,12 @@ def _normalize_manual_workspace(value) -> dict:
         left_width = 240
     return {
         "placements": placements,
-        "leftActive": "tools",
+        "leftActive": "media" if workspace.get("leftActive") == "media" else "tools",
         "rightActive": workspace.get("rightActive")
         if workspace.get("rightActive") in {"properties", "tasks"} else "tasks",
         "leftWidth": max(180, min(480, left_width)),
+        "leftCollapsed": workspace.get("leftCollapsed") is True,
+        "rightCollapsed": workspace.get("rightCollapsed") is True,
         "monitor": workspace.get("monitor")
         if workspace.get("monitor") in {"source", "result"} else "result",
     }

@@ -818,6 +818,42 @@ def _is_inside(path: str, root: str) -> bool:
         return False
 
 
+def activate_manual_assembly(video_id, expected_id, expected_generation, expected_revision, fields,
+                             *, expected_snapshot=None):
+    """Switch source, result pointers, and the prepared editor document atomically."""
+    from haizflow.services.manual_assembly import ASSET_FILES, SOURCE_FIELDS, source_snapshot
+
+    with managed_storage_guard, _video_lock(video_id):
+        video = _get_video_unlocked(video_id)
+        if (not video or video.project_type != "manual" or video.status == "processing"
+                or video.manual_assembly_id != expected_id
+                or int((video.manual_tool_generations or {}).get("source", 0)) != expected_generation
+                or (expected_revision is not None and video.editor_document_revision != expected_revision)):
+            return None
+        current = source_snapshot(video)
+        if expected_snapshot is not None and current != expected_snapshot:
+            return None
+        candidate = {key: value for key, value in fields.items() if key in SOURCE_FIELDS}
+        files = dict(candidate.get("files") or {})
+        folder = get_video_dir(video_id)
+        input_path = str(files.get("video_input") or "")
+        document_path = str(candidate.get("editor_document_path") or "")
+        if (not input_path or not document_path or not _is_inside(input_path, folder)
+                or not _is_inside(document_path, folder) or not os.path.isfile(input_path)
+                or not os.path.isfile(document_path)):
+            return None
+        for field in ASSET_FILES:
+            if field in (video.files or {}):
+                files[field] = video.files[field]
+            else:
+                files.pop(field, None)
+        candidate["files"] = files
+        replacement = VideoInfo.model_validate({**video.model_dump(), **candidate,
+            "updated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
+        _save_video_unlocked(replacement)
+        return current, replacement
+
+
 def replace_video_input(
     video_id: str,
     source_path: str,
@@ -968,6 +1004,7 @@ def _replace_video_input(
             video.editor_document_schema_version = 0
             video.editor_document_revision = 0
             video.editor_document_path = ""
+            video.manual_assembly_id = ""
             video.manual_target_tool = ""
             video.manual_target_stage = ""
             video.manual_completed_stage = ""

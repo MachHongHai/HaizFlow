@@ -7,10 +7,12 @@ import "."
 IconButton {
     id: root
     property real speed: 1.0
+    property bool showSpeedLabel: false
     signal edited(real value)
     readonly property string speedLabel: speed.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "×"
-    implicitWidth: 42
-    toolTipText: qsTr("Chỉnh tốc độ phát preview")
+    implicitWidth: root.showSpeedLabel ? Math.max(42, speedLabelMetrics.width + 12) : 42
+    toolTipText: qsTr("Tốc độ xem")
+    showToolTip: true
     Accessible.name: qsTr("Tốc độ phát %1").arg(root.speedLabel)
     onVisibleChanged: if (!visible) speedPopup.close()
     onEnabledChanged: if (!enabled) speedPopup.close()
@@ -18,8 +20,14 @@ IconButton {
         if (speedPopup.opened) speedPopup.close();
         else speedPopup.open();
     }
+    TextMetrics {
+        id: speedLabelMetrics
+        font: speedText.font
+        text: qsTr("Tốc độ xem %1").arg("3.00×")
+    }
     contentItem: Text {
-        text: root.speedLabel
+        id: speedText
+        text: root.showSpeedLabel ? qsTr("Tốc độ xem %1").arg(root.speedLabel) : root.speedLabel
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         color: root.enabled ? Theme.textMuted : Theme.textSubtle
@@ -49,7 +57,7 @@ IconButton {
         contentItem: ColumnLayout {
             spacing: Theme.space4
             Text {
-                text: qsTr("Tốc độ preview")
+                text: qsTr("Tốc độ xem")
                 color: Theme.textMuted
                 font.family: Theme.fontFamily
                 font.pixelSize: TypeScale.metadata
@@ -66,7 +74,7 @@ IconButton {
                     to: 3.0
                     stepSize: 0.05
                     value: root.speed
-                    Accessible.name: qsTr("Tốc độ preview")
+                    Accessible.name: qsTr("Tốc độ xem")
                     onMoved: {
                         if (!pressed && root.enabled && speedPopup.opened)
                             root.edited(Math.round(value * 100) / 100);

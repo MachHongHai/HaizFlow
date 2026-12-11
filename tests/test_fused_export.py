@@ -136,6 +136,59 @@ def test_fused_caption_clock_is_changed_only_after_drawing(media, tmp_path):
     assert white_pixels(.8) < 5
 
 
+def test_fused_visual_transform_is_evaluated_before_output_speed(media, tmp_path):
+    from haizflow.services import manual_images, manual_position
+
+    source, voice, subtitles = media
+    asset = tmp_path / "shape.png"
+    ffmpeg("-f", "lavfi", "-i", "color=red:s=48x32", "-frames:v", "1", str(asset))
+    doc = EditorDocument(video_id="transform-fused", sequence=EditorSequence(duration_ms=2000))
+    manual_images.add_visual(doc, EditorAsset(asset_id="shape", kind="image", path=str(asset),
+                                             width=48, height=32), 100)
+    clip = doc.clips[0]
+    manual_position.set_point(clip, 200, {"rotation_degrees": 0, "scale_x_percent": 65, "opacity_percent": 100})
+    manual_position.set_point(clip, 1400, {"rotation_degrees": 90, "scale_x_percent": 150, "opacity_percent": 30})
+    output = tmp_path / "transform-fused.mp4"
+    render.render_video(str(source), str(voice), str(subtitles), str(output), "keep_ratio", SubtitleStyle(),
+                        CropSettings(), "transform-fused", editor_document=doc, output_speed=2)
+
+    def frame(at):
+        return np.frombuffer(ffmpeg("-ss", str(at), "-i", str(output), "-frames:v", "1",
+                             "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"), np.uint8).reshape(108, 192, 3)
+
+    first, last = frame(.1), frame(.75)
+    assert first[54, 96, 0] > 210
+    assert int(last[54, 96, 0]) == pytest.approx(76, abs=20)
+    y, x = np.where(last[:, :, 0] > 45)
+    assert np.ptp(y) > np.ptp(x) + 8
+
+
+def test_fused_portrait_title_uses_output_canvas_and_original_clock(media, tmp_path):
+    from haizflow.schemas.editor import EditorDocument, EditorSequence
+    from haizflow.services import manual_titles
+
+    source, voice, subtitles = media
+    doc = EditorDocument(video_id="title-fused", sequence=EditorSequence(duration_ms=2000))
+    manual_titles.put_title(doc, {"text": "PHẦN 2", "start_ms": 400, "end_ms": 1100,
+                                  "x": 42, "y": 18, "size": 65, "color": "#F000E0"})
+    output = tmp_path / "portrait-title.mp4"
+    render.render_video(str(source), str(voice), str(subtitles), str(output), "blur_background_9_16",
+        SubtitleStyle(), CropSettings(), "title-fused", export_preset="720p", output_speed=2,
+        editor_document=doc)
+
+    def title_pixels(at):
+        frame = np.frombuffer(ffmpeg("-ss", str(at), "-i", str(output), "-frames:v", "1",
+                                    "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"), np.uint8).reshape(1280, 720, 3)
+        return np.where((frame[:, :, 0] > 160) & (frame[:, :, 1] < 70) & (frame[:, :, 2] > 140))
+
+    assert len(title_pixels(.1)[0]) < 5
+    y, x = title_pixels(.35)
+    assert len(x) > 100
+    assert x.mean() == pytest.approx(720 * .42, abs=22)
+    assert y.mean() == pytest.approx(1280 * .18, abs=30)
+    assert len(title_pixels(.8)[0]) < 5
+
+
 @pytest.mark.parametrize("mode", ["blur_background_9_16", "tiktok_9_16_crop"])
 def test_portrait_patch_and_image_watermark_fuse_final_size_speed_in_one_pass(media, tmp_path, monkeypatch, mode):
     source, voice, subtitles = media

@@ -1,0 +1,76 @@
+import json
+import subprocess
+
+import numpy as np
+
+from haizflow.pipeline.audio_timeline import build_audio_timeline
+from haizflow.pipeline.process_registry import clean_video, start_video
+from haizflow.pipeline.sequence_compiler import apply_overlays
+from haizflow.schemas.editor import EditorDocument, EditorSequence
+from haizflow.services import manual_images, manual_media_layers, video_store
+from haizflow.utils.ffmpeg import _binary, get_media_stream_types
+
+
+def _run(*args):
+    return subprocess.check_output([_binary("ffmpeg"), "-nostdin", "-y", "-v", "error", *map(str, args)])
+
+
+def test_picture_in_picture_and_two_independent_sound_layers(tmp_path, monkeypatch):
+    monkeypatch.setattr(video_store, "get_video_dir", lambda _: str(tmp_path / "project"))
+    monkeypatch.setattr("haizflow.pipeline.audio_timeline.log_to_video", lambda *_: None)
+    source = tmp_path / "main.mp4"
+    insert = tmp_path / "insert.mp4"
+    sound = tmp_path / "sound.wav"
+    _run("-f", "lavfi", "-i", "color=black:s=320x180:r=25:d=2", "-c:v", "libx264", source)
+    _run("-f", "lavfi", "-i", "color=red:s=160x90:r=25:d=1.2",
+         "-f", "lavfi", "-i", "sine=frequency=800:duration=1.2",
+         "-shortest", "-c:v", "libx264", "-c:a", "aac", insert)
+    _run("-f", "lavfi", "-i", "sine=frequency=400:duration=1.35", sound)
+    doc = EditorDocument(video_id="manual", sequence=EditorSequence(duration_ms=2000))
+    vid_asset, sound_present = manual_media_layers.import_media("manual", str(insert), "video")
+    assert sound_present and (vid_asset.width, vid_asset.height) == (160, 90)
+    pic_id = manual_images.add_visual(doc, vid_asset, 400, audio=sound_present)
+    pic = next(clip for clip in doc.clips if clip.clip_id == pic_id)
+    assert pic.muted and not manual_media_layers.audio_layers(doc)
+    pic.muted = False
+    pic.source_in_ms, pic.source_out_ms, pic.duration_ms = 125, 1025, 900
+    audio_asset, _ = manual_media_layers.import_media("manual", str(sound), "audio")
+    audio_id = manual_media_layers.add_audio(doc, audio_asset, 200)
+    audio = next(clip for clip in doc.clips if clip.clip_id == audio_id)
+    audio.volume_percent, audio.fade_in_ms, audio.fade_out_ms = 50, 400, 400
+    assert [clip.kind for clip, _ in manual_media_layers.audio_layers(doc)] == ["video", "audio"]
+    segments = tmp_path / "empty.json"
+    segments.write_text(json.dumps([]), encoding="utf-8")
+    token = "manual-layer-test"
+    mix = tmp_path / "mix.wav"
+    selected = tmp_path / "window.wav"
+    start_video(token)
+    try:
+        for path, window in ((mix, None), (selected, (250, 1450))):
+            build_audio_timeline(str(segments), str(tmp_path), str(source), str(path), token,
+                require_voice_parts=False, timeline_duration_ms=2000, range_ms=window,
+                added_audio_layers=manual_media_layers.audio_layers(doc))
+        picture = tmp_path / "picture.mp4"
+        apply_overlays(str(source), str(picture), doc, token)
+        assert "audio" not in get_media_stream_types(str(picture))
+    finally:
+        clean_video(token)
+
+    def signal(path):
+        return np.frombuffer(_run("-i", path, "-ac", 1, "-ar", 48000, "-f", "f32le", "-"), dtype=np.float32)
+
+    def amplitude(samples, frequency, at):
+        points = np.arange(2400)
+        return abs(np.dot(samples[int(at * 48000):int(at * 48000) + len(points)],
+                          np.exp(2j * np.pi * frequency * points / 48000))) / len(points)
+
+    whole, section = signal(mix), signal(selected)
+    assert amplitude(whole, 400, .65) > 4 * amplitude(whole, 400, .23)
+    assert amplitude(whole, 400, 1.47) < amplitude(whole, 400, .65) / 4
+    assert amplitude(whole, 800, .65) > .02
+    assert amplitude(whole, 800, 1.36) < .001
+    assert abs(amplitude(section, 400, .08) - amplitude(whole, 400, .33)) < .004
+    assert abs(amplitude(section, 800, .55) - amplitude(whole, 800, .8)) < .004
+    frame = _run("-ss", "0.6", "-i", picture, "-frames:v", 1, "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+    offset = (40 * 320 + 262) * 3
+    assert frame[offset] > 200

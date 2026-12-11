@@ -16,6 +16,9 @@ RowLayout {
     property bool technicalLogEnabled: true
     property bool setupVisible: false
     property bool setupEnabled: true
+    property bool showManualLayout: false
+    property bool manualLayoutEnabled: true
+    property bool showPreviousMainSubtitles: false
     property string deleteText: qsTr("Xóa dự án")
     property bool deleteEnabled: true
     property string menuProjectKey: ""
@@ -26,6 +29,8 @@ RowLayout {
     signal videoFolderRequested()
     signal technicalLogRequested()
     signal setupRequested()
+    signal manualLayoutRequested()
+    signal previousMainSubtitlesRequested()
     signal deleteRequested()
 
     spacing: Theme.space8
@@ -103,6 +108,19 @@ RowLayout {
                 collapsed: !root.setupVisible
                 enabled: root.setupEnabled
                 onTriggered: root.setupRequested()
+            }
+
+            AppMenuItem {
+                text: qsTr("Bố cục video…")
+                collapsed: !root.showManualLayout
+                enabled: root.manualLayoutEnabled
+                onTriggered: root.manualLayoutRequested()
+            }
+
+            AppMenuItem {
+                text: qsTr("Mở phụ đề bản trước")
+                collapsed: !root.showPreviousMainSubtitles
+                onTriggered: root.previousMainSubtitlesRequested()
             }
 
             AppMenuItem {

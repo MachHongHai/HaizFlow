@@ -99,6 +99,12 @@ You can queue another supported project while one is processing. Queued does not
 
 ## Audio and background music
 
+### Shared library
+
+Open **Library** from the sidebar and choose **Add files** to save local images, videos or audio. Search by name or filter by media type. Select an image to preview it, or press play to watch a video or listen to audio.
+
+Select **Library** when choosing a project source, image/video watermark, or background music. The picker only shows compatible files. Projects keep their own copies, so removing an item from the library does not remove the original or affect projects that already imported it.
+
 Vocal separation uses Demucs according to the app's CPU/GPU mode. Install its matching pack before running it.
 
 Check the source, voice and music tracks on the timeline. Adjust levels and mute tracks as needed to avoid hearing both original and replacement speech.
@@ -115,7 +121,45 @@ Video-processing status appears in the app status strip. Resource download/insta
 
 ## Preview and export
 
-Seek using the timeline or preview controls. Use **Compare** to view the source alongside your edited result. **Undo/Redo** lets you review edits in the editor.
+### Assemble multiple clips on Main video
+
+In a **Manual** project with a source, choose **+ → Append to Main video** or **Insert into Main video**, then select a file or Library item. The insertion line shows where a dragged clip will land; release to reorder or press **Esc** to cancel. Drag an edge to trim, or right-click to split, duplicate, or delete. Use **Up/Down** to jump between cuts and **Alt + Left/Right** to move the selected clip. Main clips stay contiguous; overlays, music and handwritten captions keep their timeline positions.
+
+The assembly uses the first source's aspect ratio at 30 FPS and supplies silence for clips without audio. The previous version stays available while the new source is being prepared, and you can cancel preparation. Splitting without changing the content keeps the current source and caches.
+
+Appending at the end preserves compatible caption masking, subtitles, and voice on the unchanged opening section. The new section is unprocessed. When inserting, reordering, or trimming changes timing, earlier results are not applied to the wrong clips. Choose **… → Open previous captions** to compare the earlier text. Run **Recognize & translate** and then **Generate voice** to process the full assembly. Editing does not call models automatically, and single-source projects keep their existing workflow.
+
+### Titles and video layouts
+
+In **Manual**, use **+ → Add subtitle** on the editor toolbar to insert dialogue in a gap at the playhead. Drag the clip edges to change its duration. Use the subtitle editor's **…** menu to split or merge cues, or choose **This line** when generating voice for a single cue.
+
+Use **+ → Add image**, then choose **From file** or **From Library**, to add an independent image layer without replacing the watermark. Drag the image in the preview to move it. Drag the clip or its edges on the timeline to change its timing. Select the clip to adjust scale, transparency or stacking order.
+
+Use the same **+** menu to insert a picture-in-picture video or an audio clip from a file or the library. Inserted video starts muted; enable its audio in the right panel if needed. Drag the clip edges to trim. For music and sound effects, set each clip's level, fade-in and fade-out independently. Timeline audio is included in both video and WAV exports.
+
+Drag the dotted handle at the left of an image or video layer to reorder it. Higher visual rows appear in front in the preview and export. Reordering doesn't move or trim clips.
+
+Click an image or overlay video in the preview to show its transform frame. Drag the layer to move it, a corner to resize it while keeping the opposite corner fixed, or the round handle above it to rotate. Hold **Alt** when starting a corner drag to resize around the center. The **Transform** panel is available for exact values and transparency.
+
+To animate the layer, seek to the starting time and click the diamond **Add motion keyframe**. Change a value at a different time to add another keyframe; the editor animates between them. Click a diamond on the clip to jump to it, drag left or right, or right-click to enter the exact time. Press **Esc** to cancel a drag. Delete a point with **Delete** while it has focus, from its right-click menu, or with the toolbar diamond when it shows a minus. **Undo** restores a moved or deleted point.
+
+Open **Media** to find the project's inserted clips or add files from **Library**. Select a clip whose file is missing and choose **Locate file…** to link it again. Collapse either side panel when you need more preview space.
+
+- Press **M** to add a named note marker to the ruler. Click it to seek or right-click to edit or delete it. Notes are not keyframes and do not appear in exports.
+- Use **Ctrl+click** to select multiple inserted clips, **Ctrl+C / Ctrl+V** to copy and paste, **Ctrl+D** to duplicate, or **S** to split at the playhead. Drag a clip to a compatible row with room. Pasting onto occupied space creates a new row instead of overwriting. **Delete and close gap** only shifts clips on the chosen secondary row.
+- Select an audio clip to drag its fade handles. Under **Subtitles → Content**, select **Only cues to review** to filter the list without affecting the timeline or export.
+
+Choose **+ → Add title** for a title rather than dialogue. Enter your text and choose a style in the right panel, then click **Add to timeline**. A range marked with **I** and **O** sets when the title is visible; otherwise it starts at the playhead and lasts up to three seconds. Select a clip on the **Titles** track to edit it.
+
+Open **… → Video layout…** to save the frame format, project subtitle style and titles. Apply the layout in another project without changing its caption text, voice or watermark. It replaces only titles from a previously applied layout and clips or skips titles that fall beyond the new video's end. You can undo the application.
+
+Use **Result**, **Source** and **Compare** above the preview to switch views. **Preview speed**, below it, doesn't change the output speed on the project toolbar. Use **Subtitle files** in the left panel to import, export or remove SRT subtitles.
+
+The timeline groups the main video, visuals and titles, dialogue, and audio. Click a group heading to collapse it without hiding any content in the video. The subtitle masking group opens when you use the masking tool. Use **In / Out** or **I / O** to mark a range. Loop it from the toolbar, or use the **…** menu beside it to clear, export or exclude it. Click the time display on the right to jump to a specific time, or click the zoom percentage to fit the timeline.
+
+Use **Exclude range from export** to cut a section from the **Result** track. The next export joins the kept sections in order. The source file, subtitles and voice stay unchanged on the editing timeline. You can still choose the full video in the export dialog.
+
+To save only the finished audio, choose **Audio mix · WAV** in the Manual export dialog. It follows the selected export range and uses your current audio and speed settings without rendering video.
 
 Review the first caption, speaker changes, music sections and the end of the video. Check fonts, caption placement, watermark and audio levels.
 

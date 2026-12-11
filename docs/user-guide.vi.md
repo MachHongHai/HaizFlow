@@ -101,6 +101,12 @@ Bạn có thể đưa dự án khác được hỗ trợ vào hàng đợi khi m
 
 ## Âm thanh và nhạc nền
 
+### Thư viện dùng chung
+
+Mở **Thư viện** ở thanh bên, chọn **Thêm tệp** để thêm ảnh, video hoặc âm thanh từ máy. Tìm theo tên, lọc theo loại và chọn một mục để xem ảnh, phát video hoặc nghe nhạc. Video và âm thanh không tự phát khi bạn chọn mục.
+
+Trong dự án, chọn **Thư viện** ở phần nhập nguồn, watermark ảnh/video hoặc nhạc nền. Bộ chọn chỉ hiện những tệp phù hợp. Mỗi dự án giữ bản sao của tài nguyên đã nhập; xóa một mục khỏi Thư viện không xóa tệp gốc hoặc bản đã nhập vào dự án.
+
 **Tách giọng** dùng Demucs theo chế độ CPU/GPU của ứng dụng. Cài gói tương ứng trước khi chạy.
 
 Trong timeline, kiểm tra track âm thanh nguồn, giọng đọc và nhạc nền. Chỉnh âm lượng và tắt tiếng theo nhu cầu để tránh nghe đồng thời lời gốc và lời mới.
@@ -117,7 +123,48 @@ Tiến trình video hiển thị trên thanh trạng thái của ứng dụng. T
 
 ## Xem trước và xuất
 
-Dùng timeline hoặc thanh dưới preview để tua. Chọn **So sánh** để đối chiếu video gốc và kết quả chỉnh sửa. **Hoàn tác/Làm lại** giúp xem lại các thay đổi trong trình sửa.
+### Thêm phụ đề và lớp ảnh
+
+Nút **+** nằm trên thanh công cụ phía trên khung xem.
+
+- **Phụ đề:** Đặt con trỏ vào một khoảng trống trên timeline, bấm **+ → Thêm phụ đề**, rồi nhập lời thoại. Kéo hai mép để chỉnh thời lượng. Trong phần nội dung phụ đề, menu **…** có lệnh tách/gộp; nếu chỉ cần giọng cho câu mới, chọn câu đó rồi dùng phạm vi **Câu này**.
+- **Ảnh:** Bấm **+ → Thêm ảnh**, rồi chọn **Từ tệp** hoặc **Từ Thư viện**. Mỗi ảnh có một hàng riêng và không thay thế watermark. Kéo ảnh trên khung xem để đổi vị trí, kéo đoạn ảnh hoặc hai mép trên timeline để đổi thời điểm xuất hiện. Chọn đoạn ảnh để chỉnh kích thước, độ trong suốt và thứ tự trước/sau.
+- **Video chèn:** Chọn video từ máy hoặc Thư viện trong menu **+**. Video hiện nhỏ ở góc và mặc định tắt tiếng. Kéo trực tiếp trên khung xem để đổi vị trí; kéo hai mép trên timeline để cắt. Panel bên phải có kích thước, độ trong suốt, thứ tự lớp và tùy chọn bật tiếng.
+- **Âm thanh theo đoạn:** Chọn nhạc hoặc hiệu ứng từ máy hay Thư viện trong menu **+**. Kéo và cắt từng đoạn trên timeline, chỉnh riêng âm lượng, tăng dần và giảm dần ở panel bên phải. Các đoạn được trộn vào cả video lẫn WAV khi xuất.
+
+Kéo tay nắm chấm ở đầu hàng ảnh hoặc video chèn để đổi thứ tự lớp. Hàng ở trên nằm trước khi xem và khi xuất. Thao tác này không đổi thời điểm hay thời lượng của đoạn.
+
+Bấm **ảnh hoặc video chèn** trên khung xem để hiện khung biến đổi. Kéo thân để di chuyển, kéo một góc để đổi kích thước và giữ góc đối diện cố định, hoặc kéo tay nắm tròn phía trên để xoay. Giữ **Alt** khi bắt đầu kéo góc nếu muốn đổi kích thước quanh tâm. Mục **Biến đổi** bên phải vẫn dùng được khi cần nhập số chính xác hoặc chỉnh độ trong suốt.
+
+Để tạo chuyển động cho lớp, tua tới mốc đầu rồi bấm nút hình thoi **Đặt điểm chuyển động**. Khi chỉnh lớp ở mốc khác, app tự thêm điểm và tạo chuyển động giữa các điểm. Bấm hình thoi để tua tới điểm, hoặc kéo sang trái/phải để đổi thời điểm mà không làm dịch clip hay đổi thông số tại điểm. Nhấn **Esc** để hủy khi đang kéo. Để xóa, nhấp phải vào điểm, nhấn **Delete** khi điểm đang được chọn bằng bàn phím, hoặc bấm nút hình thoi có dấu trừ trên thanh công cụ. Có thể **Hoàn tác** sau khi di chuyển hoặc xóa điểm.
+
+### Chữ và bố cục video
+
+Trong **Thủ công**, bấm **+ → Thêm chữ** trên thanh công cụ. Nhập nội dung và chọn mẫu ở panel bên phải, rồi bấm **Thêm vào timeline**. Nếu đã đánh dấu vùng bằng **I** và **O**, chữ sẽ hiện trong vùng đó; nếu chưa, chữ hiện tối đa 3 giây từ vị trí đang xem. Bấm đoạn trên hàng **Chữ** để chỉnh lại. Chữ được xuất cùng hình, độc lập với phụ đề và watermark.
+
+Mở **… → Bố cục video…** để lưu khung hình, kiểu phụ đề của dự án và các lớp chữ dưới một tên. Chọn cùng bố cục trong dự án khác rồi bấm **Áp dụng**. App giữ nguyên lời thoại, giọng và watermark; chỉ thay các lớp chữ do bố cục trước tạo. Các đoạn chữ vượt chiều dài video mới được rút ngắn hoặc bỏ qua. Có thể **Hoàn tác** ngay sau khi áp dụng.
+
+### Ghép nhiều nguồn trên Video chính
+
+Trong dự án **Thủ công** đã có nguồn, bấm **+ → Nối vào Video chính** hoặc **Chèn vào Video chính**. Chọn từ tệp hay Thư viện. Khi kéo đoạn, vạch dọc chỉ vị trí sẽ đặt; thả để đổi thứ tự hoặc bấm **Esc** để hủy. Kéo hai mép để cắt. Nhấp phải để tách, nhân bản hoặc xóa. Dùng **↑/↓** để nhảy giữa các điểm cắt và **Alt + ←/→** để chuyển đoạn đang chọn. Các đoạn trên hàng chính tự nối liền; lớp chèn, nhạc và phụ đề thêm tay giữ nguyên mốc.
+
+Bản ghép giữ tỷ lệ khung hình của nguồn đầu tiên, dùng 30 FPS và thêm khoảng lặng cho đoạn không có tiếng. Khi đổi thứ tự hoặc vùng cắt, app dựng lại nguồn ở nền. Trong lúc đó, bản trước vẫn còn và có thể **Hủy**. Nếu chỉ tách đoạn mà không đổi nội dung, app giữ bản ghép và cache đang dùng.
+
+Khi nối cuối mà đoạn đầu vẫn giữ nguyên, HaizFlow giữ vùng che OCR, phụ đề và giọng còn khớp trên đoạn đó. Phần mới chưa có kết quả. Khi chèn giữa, đảo hoặc cắt làm thay đổi mốc, app không áp kết quả cũ lên đoạn sai; chọn **… → Mở phụ đề bản trước** để đối chiếu. Chạy **Nhận dạng & dịch** rồi **Tạo giọng** khi muốn xử lý cả bản ghép. App không tự gọi model khi chỉnh timeline; dự án một nguồn vẫn dùng luồng cũ.
+
+Timeline chia theo **Video chính**, **Hình & chữ**, **Lời thoại** và **Âm thanh**. Bấm tên nhóm để thu gọn các hàng mà không ẩn nội dung trong video. Nhóm **Vùng che phụ đề** mở khi dùng công cụ che. Dùng **Vào / Ra** hoặc phím **I / O** để đánh dấu vùng. Bấm nút phát lặp hoặc mở menu **…** cạnh đó để xóa dấu, xuất vùng hay bỏ vùng khi xuất. Bấm thời gian bên phải để đi tới mốc cụ thể, hoặc bấm phần trăm zoom để thu vừa timeline.
+
+Trong **Tư liệu**, chọn một tệp đã chèn để đến đoạn đó hoặc mở **Thư viện** để thêm tệp. Nếu thiếu tệp của lớp chèn, chọn đoạn và bấm **Tìm lại tệp…**. Hai bảng bên có thể thu gọn để dành chỗ cho khung xem.
+
+- **Mốc ghi chú:** Nhấn **M** hoặc bấm biểu tượng cờ để đặt tên cho mốc. Bấm cờ để tua tới đó, nhấp phải để sửa/xóa. Cờ không phải điểm chuyển động và không hiện trong video xuất.
+- **Hàng phụ:** Giữ **Ctrl** và bấm để chọn nhiều đoạn. Dùng **Ctrl+C / Ctrl+V**, **Ctrl+D** để nhân bản, hoặc **S** để tách tại vị trí phát. Có thể kéo một đoạn sang hàng cùng loại nếu đủ chỗ. Khi dán trùng vị trí, app tạo hàng mới thay vì thay thế đoạn cũ. **Xóa và khép khoảng trống** trong menu chuột phải chỉ dồn các đoạn trên chính hàng đó.
+- **Chỉnh nhanh:** Chọn một đoạn âm thanh để kéo hai tay nắm tăng/giảm dần. Trong **Phụ đề → Nội dung**, bật **Chỉ câu cần kiểm tra** để xem các câu được đánh dấu mà không xóa hoặc ẩn chúng khỏi bản xuất.
+
+Nếu chỉ cần âm thanh, chọn **Bản phối âm thanh · WAV** trong cửa sổ Xuất của dự án Thủ công. Tệp dùng phạm vi xuất, âm lượng và tốc độ đã chọn, không cần dựng video.
+
+Chọn **Bỏ vùng khi xuất** để bỏ phần đó khỏi track **Kết quả**. Khi xuất, app ưu tiên nối các đoạn còn giữ thành một video. Chọn **Toàn bộ video** nếu muốn xuất cả phần đã đánh dấu bỏ. Thao tác này không sửa tệp gốc hay đổi thời điểm của phụ đề và giọng đọc trên timeline; có thể **Hoàn tác**.
+
+Dùng **Kết quả**, **Nguồn** hoặc **So sánh** ở trên khung xem để đổi chế độ. **Tốc độ xem** bên dưới không thay đổi **Tốc độ đầu ra** trên thanh dự án. Dùng menu **Tệp phụ đề** ở panel trái để nhập, xuất hoặc xóa SRT.
 
 Dùng nút kính lúp hoặc con lăn chuột để phóng to/thu nhỏ. Khi phóng to, kéo chuột trái trên nền để dịch chuyển hình; kéo trên khung OCR, phụ đề hoặc watermark để chỉnh đối tượng. Mỗi dự án nhớ bước chỉnh gần nhất khi mở lại.
 

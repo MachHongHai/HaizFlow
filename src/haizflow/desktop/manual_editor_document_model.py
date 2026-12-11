@@ -40,6 +40,7 @@ class ManualEditorDocumentModel(QObject):
         self._waveforms: dict[str, list[float]] = {}
         self._waveform_revision = 0
         self._clip_payloads = None
+        self._ocr_timeline_bounds = None
         self._subtitle_payloads = None
         self._revision = 0
         self._asset_waveform_keys = {}
@@ -54,8 +55,9 @@ class ManualEditorDocumentModel(QObject):
         self._waveform_notifications.setInterval(250)
         self._waveform_notifications.timeout.connect(self._notify_waveforms)
         self.changed.connect(self._invalidate_clip_payloads)
-        self.changed.connect(self.clipsChanged)
         self.changed.connect(self.ocrLayersChanged)
+        self.ocrLayersChanged.connect(self._refresh_ocr_timeline_bounds)
+        self.changed.connect(self.clipsChanged)
         self._waveformReady.connect(self._accept_waveform)
 
     @property
@@ -130,6 +132,14 @@ class ManualEditorDocumentModel(QObject):
         return [item.model_dump() for item in self._document.sequence.edit_decisions] if self._document else []
 
     @Property("QVariantList", notify=changed)
+    def mainSourceClips(self) -> list[dict]:
+        if not self._document or not self._document.sequence.main_source_clips:
+            return []
+        from haizflow.services.manual_assembly import clip_rows
+
+        return clip_rows(self._document)
+
+    @Property("QVariantList", notify=changed)
     def tracks(self) -> list[dict]:
         if not self._document:
             return []
@@ -168,7 +178,9 @@ class ManualEditorDocumentModel(QObject):
         for item in values:
             if item.kind == "ocr" and not EXTRA_LAYERS_ENABLED:
                 continue
-            payload = item.model_dump()
+            payload = self._visible_clip_payload(item)
+            if not payload:
+                continue
             asset = assets_by_id.get(item.asset_id)
             key = ""
             if asset is not None:
@@ -178,6 +190,33 @@ class ManualEditorDocumentModel(QObject):
             result.append({**_copy_payload(payload), **({"waveform": list(self._waveforms[key])} if key in self._waveforms else {})})
         self._clip_payloads = cached
         return result
+
+    def _visible_clip_payload(self, clip):
+        payload = clip.model_dump()
+        if clip.kind == "ocr" and clip.metadata.get("primary_ocr") and self._ocr_timeline_bounds:
+            from haizflow.services.ocr_layers import intersect_timing
+
+            start, duration = intersect_timing(clip.start_ms, clip.duration_ms, self._ocr_timeline_bounds)
+            if not duration:
+                return {}
+            payload.update(start_ms=start, duration_ms=duration)
+        return payload
+
+    def _refresh_ocr_timeline_bounds(self):
+        from haizflow.services import ocr_layers, video_store
+
+        bounds = None
+        if self._document and self._document.sequence.main_source_clips:
+            video = video_store.get_video(self._video_id)
+            if video:
+                bounds = ocr_layers.retained_edit_bounds(video, self._document.sequence.duration_ms)
+        if bounds != self._ocr_timeline_bounds:
+            self._ocr_timeline_bounds = bounds
+            if self._clip_payloads is not None:
+                self._clip_payloads = None
+                self.clipsChanged.emit()
+                if self._selected_clip_ids == [ocr_layers.PRIMARY_CLIP]:
+                    self.selectionChanged.emit()
 
     def _invalidate_clip_payloads(self):
         self._revision += 1
@@ -368,7 +407,7 @@ class ManualEditorDocumentModel(QObject):
         clip = editor_documents.clip_by_id(self._document, self._selected_clip_ids[0])
         if clip is None:
             return {}
-        payload = clip.model_dump()
+        payload = self._visible_clip_payload(clip)
         if clip.kind in {"text", "subtitle"}:
             style = editor_documents.resolved_text_style(self._document, clip)
             payload["resolved_style"] = style.model_dump()

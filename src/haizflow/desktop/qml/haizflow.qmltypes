@@ -49,6 +49,7 @@ Module {
         Property { name: "defaultSubtitleStyle"; type: "QVariantMap"; isReadonly: true }
         Property { name: "subtitleSegments"; type: "QVariantList"; isReadonly: true }
         Property { name: "sourceEditDecisions"; type: "QVariantList"; isReadonly: true }
+        Property { name: "mainSourceClips"; type: "QVariantList"; isReadonly: true }
         Property { name: "markers"; type: "QVariantList"; isReadonly: true }
         Property { name: "durationMs"; type: "int"; isReadonly: true }
         Property { name: "selectedClipIds"; type: "QVariantList"; isReadonly: true }
@@ -205,6 +206,8 @@ Module {
         Method { name: "splitSourceAt"; type: "bool"; Parameter { name: "timeMs"; type: "int" } }
         Method { name: "splitResultClip"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "timeMs"; type: "int" } }
         Method { name: "exportVideoSegmentTo"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "preset"; type: "string" } Parameter { name: "destination"; type: "string" } Parameter { name: "overwrite"; type: "bool" } Parameter { name: "segmentId"; type: "string" } }
+        Method { name: "exportManualRangeTo"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "preset"; type: "string" } Parameter { name: "destination"; type: "string" } Parameter { name: "overwrite"; type: "bool" } Parameter { name: "startMs"; type: "int" } Parameter { name: "endMs"; type: "int" } Parameter { name: "sourceGeneration"; type: "int" } }
+        Method { name: "exportManualAudioTo"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "destination"; type: "string" } Parameter { name: "overwrite"; type: "bool" } Parameter { name: "segmentId"; type: "string" } Parameter { name: "startMs"; type: "int" } Parameter { name: "endMs"; type: "int" } Parameter { name: "sourceGeneration"; type: "int" } }
         Method { name: "trimClip"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "edge"; type: "string" } Parameter { name: "timeMs"; type: "int" } }
         Method { name: "moveClip"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "startMs"; type: "int" } Parameter { name: "trackId"; type: "string" } }
         Method { name: "duplicateClip"; type: "bool"; Parameter { name: "clipId"; type: "string" } }
@@ -2508,6 +2511,7 @@ Module {
         Signal { name: "exportStateChanged" }
         Signal { name: "exportScopeChanged" }
         Signal { name: "videoExportRequested" }
+        Signal { name: "manualRangeExportRequested"; Parameter {name: "videoId"; type: "string"} Parameter {name: "startMs"; type: "int"} Parameter {name: "endMs"; type: "int"} Parameter {name: "generation"; type: "int"} }
         Signal { name: "videoExportProgressRequested" }
         Signal { name: "autoProcessingRequested" }
         Signal { name: "videoExportStarted" }
@@ -2517,12 +2521,48 @@ Module {
         Method { name: "renameProject"; type: "bool"; Parameter { name: "a1"; type: "QString" } Parameter { name: "a2"; type: "QString" } }
         Method { name: "prepareProjectCreationDirectory" }
         Method { name: "requestVideoExport" }
+        Method { name: "requestManualRangeExport"; Parameter {name: "startMs"; type: "int"} Parameter {name: "endMs"; type: "int"} }
+        Method { name: "excludeManualExportRange"; type: "bool"; Parameter {name: "startMs"; type: "int"} Parameter {name: "endMs"; type: "int"} }
         Method { name: "requestVideoExportProgress" }
         Method { name: "requestAutoProcessing" }
         Method { name: "processVideoTo"; type: "bool"; Parameter { name: "a1"; type: "QString" } Parameter { name: "a2"; type: "QString" } Parameter { name: "a3"; type: "QString" } Parameter { name: "a4"; type: "bool" } }
         Method { name: "manualExportSettings"; type: "QVariantMap" }
+        Property { name: "mediaLibrary"; type: "QObject"; isPointer: true; isReadonly: true }
+        Method { name: "importLibrarySource"; type: "bool"; Parameter { name: "path"; type: "string" } }
+        Method { name: "setLibraryBackgroundMusic"; type: "bool"; Parameter { name: "path"; type: "string" } }
+        Method { name: "manualTitleSettings"; type: "QVariantMap"; Parameter { name: "clipId"; type: "string" } }
+        Method { name: "chooseManualImage"; type: "string" }
+        Property { name: "manualMediaImportBusy"; type: "bool"; isReadonly: true; notify: "manualMediaImportChanged" }
+        Signal { name: "manualMediaImportChanged" }
+        Signal { name: "manualAssemblyChanged" }
+        Signal { name: "manualAssemblyFailed"; Parameter { name: "reason"; type: "string" } }
+        Property { name: "manualAssemblyBusy"; type: "bool"; isReadonly: true }
+        Property { name: "previousMainSubtitlesAvailable"; type: "bool"; isReadonly: true }
+        Method { name: "openPreviousMainSubtitles" }
+        Method { name: "editMainTrack"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "command"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "value"; type: "int" } Parameter { name: "path"; type: "string" } }
+        Method { name: "cancelMainTrackEdit" }
+        Signal { name: "manualMediaImportFinished"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "id"; type: "string" } }
+        Method { name: "chooseManualLayerMedia"; type: "string"; Parameter { name: "kind"; type: "string" } }
+        Method { name: "addManualLayerMedia"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "kind"; type: "string" } Parameter { name: "path"; type: "string" } Parameter { name: "startMs"; type: "int" } }
+        Method { name: "addManualImage"; type: "string"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "path"; type: "string" } Parameter { name: "startMs"; type: "int" } }
+        Method { name: "updateManualImage"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "patch"; type: "QVariantMap" } }
+        Method { name: "editManualPosition"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "timeMs"; type: "int" } Parameter { name: "patch"; type: "QVariantMap" } Parameter { name: "forcePoint"; type: "bool" } }
+        Method { name: "removeManualPositionPoint"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "timeMs"; type: "int" } }
+        Method { name: "moveManualPositionPoint"; type: "int"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "originalMs"; type: "int" } Parameter { name: "targetMs"; type: "int" } }
+        Method { name: "editManualTimeline"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "command"; type: "string" } Parameter { name: "options"; type: "QVariantMap" } }
+        Method { name: "manualTimelineMediaState"; type: "string"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } }
+        Method { name: "relinkManualLayer"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } }
+        Method { name: "reorderManualImage"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "direction"; type: "int" } }
+        Method { name: "moveManualVisualTrack"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "trackId"; type: "string" } Parameter { name: "anchorId"; type: "string" } Parameter { name: "inFront"; type: "bool" } }
+        Method { name: "addManualSubtitle"; type: "string"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "timeMs"; type: "int" } Parameter { name: "text"; type: "string" } }
+        Method { name: "saveManualTitle"; type: "string"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "data"; type: "QVariantMap" } }
+        Method { name: "manualLayouts"; type: "QVariantList" }
+        Method { name: "saveManualLayout"; type: "string"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "name"; type: "string" } }
+        Method { name: "applyManualLayout"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "layoutId"; type: "string" } }
+        Method { name: "deleteManualLayout"; type: "bool"; Parameter { name: "layoutId"; type: "string" } }
         Method { name: "setManualExportPreset"; type: "bool"; Parameter { name: "a1"; type: "QString" } }
         Method { name: "chooseVideoExportDestination"; type: "QString"; Parameter { name: "a1"; type: "QString" } }
+        Method { name: "chooseAudioExportDestination"; type: "QString"; Parameter { name: "videoId"; type: "QString" } }
         Method { name: "exportSelectedSrt"; type: "bool" }
         Method { name: "exportSelectedSrt"; type: "bool"; Parameter { name: "kind"; type: "QString" } Parameter { name: "video_id"; type: "QString" } }
         Method { name: "importSelectedSrt"; type: "bool" }

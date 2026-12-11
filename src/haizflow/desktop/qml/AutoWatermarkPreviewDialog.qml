@@ -109,31 +109,51 @@ FloatingToolDialog {
                     }
                 }
 
-                StudioButton {
+                RowLayout {
                     Layout.fillWidth: true
                     visible: root.controller.watermarkKind === "image"
-                    enabled: root.controller.canEditSelectedVideo
-                    variant: "secondary"
-                    text: root.controller.watermarkImagePath.length > 0
-                        ? qsTr("Đổi ảnh") : qsTr("Chọn ảnh")
-                    onClicked: {
-                        const path = root.controller.chooseWatermarkImage();
-                        if (path.length > 0 && root.controller.setWatermarkImage(path))
-                            root.watermarkSettingsEdited();
+                    StudioButton {
+                        Layout.fillWidth: true
+                        enabled: root.controller.canEditSelectedVideo
+                        variant: "secondary"
+                        text: root.controller.watermarkImagePath.length > 0 ? qsTr("Đổi ảnh") : qsTr("Chọn ảnh")
+                        onClicked: {
+                            const path = root.controller.chooseWatermarkImage();
+                            if (path.length > 0 && root.controller.setWatermarkImage(path))
+                                root.watermarkSettingsEdited();
+                        }
+                    }
+                    MediaLibraryButton {
+                        usage: "image"
+                        enabled: root.controller.canEditSelectedVideo
+                        onMediaChosen: path => {
+                            if (root.controller.setWatermarkImage(path))
+                                root.watermarkSettingsEdited();
+                        }
                     }
                 }
 
-                StudioButton {
+                RowLayout {
                     Layout.fillWidth: true
                     visible: root.controller.watermarkKind === "video"
-                    enabled: root.controller.canEditSelectedVideo
-                    variant: "secondary"
-                    text: root.controller.watermarkVideoPath.length > 0
-                        ? qsTr("Đổi video") : qsTr("Chọn video")
-                    onClicked: {
-                        const path = root.controller.chooseWatermarkVideo();
-                        if (path.length > 0 && root.controller.setWatermarkVideo(path))
-                            root.watermarkSettingsEdited();
+                    StudioButton {
+                        Layout.fillWidth: true
+                        enabled: root.controller.canEditSelectedVideo
+                        variant: "secondary"
+                        text: root.controller.watermarkVideoPath.length > 0 ? qsTr("Đổi video") : qsTr("Chọn video")
+                        onClicked: {
+                            const path = root.controller.chooseWatermarkVideo();
+                            if (path.length > 0 && root.controller.setWatermarkVideo(path))
+                                root.watermarkSettingsEdited();
+                        }
+                    }
+                    MediaLibraryButton {
+                        usage: "watermark-video"
+                        enabled: root.controller.canEditSelectedVideo
+                        onMediaChosen: path => {
+                            if (root.controller.setWatermarkVideo(path))
+                                root.watermarkSettingsEdited();
+                        }
                     }
                 }
 

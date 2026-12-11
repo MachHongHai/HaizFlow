@@ -1,0 +1,74 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Layouts
+import "."
+
+ColumnLayout {
+    id: root
+    required property var clipData
+    readonly property bool muted: Boolean(clipData.muted)
+    signal settingsEdited(var patch)
+    spacing: Theme.space4
+
+    RowLayout {
+        Layout.fillWidth: true
+        Text {
+            Layout.fillWidth: true
+            text: qsTr("Âm thanh")
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: TypeScale.control
+            font.weight: Font.DemiBold
+        }
+        Text {
+            visible: root.muted
+            text: qsTr("Đã tắt tiếng")
+            color: Theme.textMuted
+            font.family: Theme.fontFamily
+            font.pixelSize: TypeScale.label
+        }
+        StudioIconButton {
+            objectName: "manualLayerMuteButton"
+            controlSize: 28
+            iconName: root.muted ? "muted" : "volume"
+            toolTipText: root.muted ? qsTr("Bật tiếng") : qsTr("Tắt tiếng")
+            showToolTip: true
+            onClicked: root.settingsEdited({muted: !root.muted})
+        }
+    }
+    GridLayout {
+        id: soundGrid
+        objectName: "manualLayerSoundFields"
+        Layout.fillWidth: true
+        visible: !root.muted
+        columns: width >= 320 ? 3 : 2
+        columnSpacing: Theme.space8
+        rowSpacing: Theme.space8
+        InspectorValueField {
+            Layout.columnSpan: soundGrid.columns === 3 ? 1 : 2
+            Layout.fillWidth: true
+            label: qsTr("Âm lượng (%)")
+            from: 0; to: 200
+            stepSize: 5
+            value: Number(root.clipData.volume_percent ?? 100)
+            onValueModified: value => root.settingsEdited({volume_percent: value})
+        }
+        InspectorValueField {
+            Layout.fillWidth: true
+            label: qsTr("Tăng dần (ms)")
+            from: 0; to: Number(root.clipData.duration_ms || 0)
+            stepSize: 100
+            value: Math.min(to, Number(root.clipData.fade_in_ms || 0))
+            onValueModified: value => root.settingsEdited({fade_in_ms: value})
+        }
+        InspectorValueField {
+            Layout.fillWidth: true
+            label: qsTr("Giảm dần (ms)")
+            from: 0; to: Number(root.clipData.duration_ms || 0)
+            stepSize: 100
+            value: Math.min(to, Number(root.clipData.fade_out_ms || 0))
+            onValueModified: value => root.settingsEdited({fade_out_ms: value})
+        }
+    }
+}

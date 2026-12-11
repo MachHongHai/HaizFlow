@@ -23,12 +23,16 @@ Flickable {
 
         Text {
             Layout.fillWidth: true
-            text: String(root.clipData.name || qsTr("Âm thanh"))
+            text: qsTr("Giọng đọc")
             color: Theme.text
             font.family: Theme.fontFamily
             font.pixelSize: TypeScale.section
             font.weight: Font.DemiBold
             elide: Text.ElideRight
+        }
+        InspectorClipSummary {
+            Layout.fillWidth: true
+            clipData: root.clipData
         }
 
         InspectorSection {

@@ -577,7 +577,7 @@ def published_voice_record(video, *, validate: bool = False) -> dict[str, Any] |
     compatibility check below.
     """
     signature = _active_signature(video, "tts_manifest")
-    if not signature:
+    if not signature or not _retained_voice_background_ready(video, validate=validate):
         return None
     resolver = manual_artifacts.resolve if validate else manual_artifacts.peek
     return resolver(video.video_id, "tts_manifest", signature)
@@ -751,6 +751,8 @@ def _audible_manual_voice_sources(video, document, *, range_ms=None) -> dict[str
         requested.append((index, subtitle, clip))
     if not requested:
         return {}
+    if not _retained_voice_background_ready(video):
+        raise RuntimeError("Thiếu nền đã tách cho giọng giữ lại. Hãy chạy Tách giọng trước khi xuất.")
 
     sources = {}
     unresolved = []
@@ -808,17 +810,45 @@ def _current_voice_record(video, *, validate: bool = True) -> dict[str, Any] | N
     return active_voice_record(video, validate=validate)
 
 
+def _separated_background(video, *, validate: bool = True):
+    resolver = manual_artifacts.resolve if validate else manual_artifacts.peek
+    return resolver(video.video_id, "separation", separation_signature(video))
+
+
+def _retained_voice_background_ready(video, *, validate: bool = False) -> bool:
+    """Do not play inherited dubbing over an unprocessed original dialogue."""
+    if not getattr(video, "enable_audio_separation", False):
+        return True
+    carried = (getattr(video, "files", {}) or {}).get("assembly_prefix_subtitle")
+    if (not isinstance(carried, dict) or not carried.get("signature")
+            or carried["signature"] != _active_signature(video, "subtitle_document")):
+        return True
+    from haizflow.services.manual_assembly import retained_audio_bed
+
+    try:
+        required = int(carried["end_ms"])
+    except (TypeError, ValueError, KeyError):
+        return False
+    return bool(_separated_background(video, validate=validate)
+                or retained_audio_bed(video)[1] >= required > 0)
+
+
 def _audio_background(video, *, validate: bool = True) -> tuple[str, str, list[str]]:
     """Return the best already-available base track; never create one here."""
     if getattr(video, "enable_audio_separation", False):
-        resolver = manual_artifacts.resolve if validate else manual_artifacts.peek
-        separated = resolver(video.video_id, "separation", separation_signature(video))
+        separated = _separated_background(video, validate=validate)
         if separated:
             return (
                 str(separated["resolved_outputs"]["no_vocals"]),
                 str(separated.get("artifact_id") or ""),
                 [str(separated.get("artifact_id") or "")],
             )
+        from haizflow.services.manual_assembly import retained_audio_bed
+
+        bed, clean_end = retained_audio_bed(video)
+        if bed:
+            return bed, manual_artifacts.signature("assembly-source-bed-v1", clean_end,
+                                                    manual_artifacts.file_state(bed)), []
     resolver = manual_artifacts.resolve if validate else manual_artifacts.peek
     source = resolver(video.video_id, "source_audio", source_signature(video))
     if source:
@@ -832,6 +862,8 @@ def _audio_background(video, *, validate: bool = True) -> tuple[str, str, list[s
 
 
 def audio_signature(video, *, validate: bool = True) -> str:
+    from haizflow.services.manual_media_layers import has_audio
+
     subtitle = _current_subtitle_record(video, validate=validate)
     voice = published_voice_record(video, validate=validate)
     segments = _load_segments(video, validate=validate) if subtitle else []
@@ -843,15 +875,15 @@ def audio_signature(video, *, validate: bool = True) -> str:
         audio_tracks = {
             track.track_id: track.model_dump()
             for track in editor_document.tracks
-            if track.kind in {"source_audio", "voice", "music"}
+            if track.kind in {"source_audio", "voice", "music"} or track.track_id.startswith("manual-video-")
         }
         voice_asset_ids = {clip.asset_id for clip in editor_document.clips
-                           if clip.track_id == "voice" and clip.enabled and clip.asset_id}
+                           if (clip.track_id == "voice" or has_audio(clip)) and clip.enabled and clip.asset_id}
         audio_document = {
-            "sequence": editor_document.sequence.model_dump(),
+            "sequence": editor_document.sequence.model_dump(exclude={"main_source_clips"}),
             "tracks": audio_tracks,
             "clips": [
-                clip.model_dump()
+                clip.model_dump(exclude={"transform", "keyframes"} if has_audio(clip) else None)
                 for clip in editor_document.clips
                 if clip.track_id in audio_tracks or clip.track_id == "subtitles"
             ],
@@ -891,12 +923,15 @@ def export_signature(video, *, validate: bool = True) -> str:
         and _artifact_ready(video, "ocr_region", ocr_signature(video), validate=validate)
         else "no-cleanup-layer"
     )
+    retained_ocr = (video.files or {}).get("assembly_prefix_ocr")
     editor_document = editor_documents.load(video.video_id)
     return manual_artifacts.signature(
         manual_artifacts.file_state(_video_input(video)),
         audio_signature(video, validate=validate),
         (subtitle or {}).get("signature", ""),
         ocr,
+        *(["retained-assembly-ocr-v1", retained_ocr] if ocr == "no-cleanup-layer" and retained_ocr
+          and getattr(video, "remove_original_subtitles", True) else []),
         getattr(video, "original_subtitle_region_override", {}),
         getattr(video, "output_format", "keep_ratio"),
         _style_dict(video),
@@ -1023,7 +1058,8 @@ def activate_cached_voice_variant(video_id: str, *, validate: bool = False) -> b
     another Voice run.
     """
     video = video_store.get_video(video_id)
-    if not video or video.project_type != "manual" or not _subtitle_ready(video, validate=False):
+    if (not video or video.project_type != "manual" or not _subtitle_ready(video, validate=False)
+            or not _retained_voice_background_ready(video, validate=validate)):
         return False
     expected = voice_signature(video, validate=False)
     resolver = manual_artifacts.resolve if validate else manual_artifacts.peek
@@ -1155,7 +1191,7 @@ def restore_cached_variants(video_id: str, *, validate: bool = True) -> list[str
     expected_voice = voice_signature(video, validate=validate)
     voice = (
         use("tts_manifest", expected_voice)
-        if _subtitle_ready(video, validate=validate)
+        if _subtitle_ready(video, validate=validate) and _retained_voice_background_ready(video, validate=validate)
         else None
     )
     if voice:
@@ -1195,8 +1231,12 @@ def tool_readiness(video, tool_id: str, *, language: str = "vi") -> dict[str, An
         ready = ready or (has_import(video) and _subtitle_ready(video, validate=False))
         blocked = "Hãy dịch nội dung" if vi else "Translate the content first"
     elif tool_id == "voice":
-        ready = _subtitle_ready(video, validate=False)
-        blocked = "Hãy chuẩn bị phụ đề" if vi else "Prepare subtitles first"
+        if not _retained_voice_background_ready(video):
+            ready = False
+            blocked = "Hãy tách giọng trước" if vi else "Separate the voice first"
+        else:
+            ready = _subtitle_ready(video, validate=False)
+            blocked = "Hãy chuẩn bị phụ đề" if vi else "Prepare subtitles first"
     return {"toolId": tool_id, "canRun": bool(ready), "blockedReason": "" if ready else blocked}
 
 
@@ -1561,7 +1601,21 @@ def _replace_subtitles_from_translation(video_id: str, translated_segments: str)
         raise RuntimeError("Manual project is no longer available.")
     from haizflow.services.subtitle_import import has_import, _visible_segments
 
-    if has_import(video):
+    if getattr(video, "manual_assembly_id", ""):
+        from haizflow.services.manual_assembly import retain_handwritten
+
+        document = editor_documents.load(video_id)
+        handwritten = retain_handwritten(document) if document else []
+        if handwritten:
+            decoded = json.loads(Path(translated_segments).read_text(encoding="utf-8"))
+            generated = [item for item in decoded if not any(
+                float(item["start"]) < manual["end"] and manual["start"] < float(item["end"])
+                for manual in handwritten
+            )]
+            subtitle = publish_edited_subtitles(video_id, sorted([*generated, *handwritten], key=lambda item: item["start"]))
+        else:
+            subtitle = _publish_subtitles(video, translated_segments)
+    elif has_import(video):
         source_payload = json.loads(Path(translated_segments).read_text(encoding="utf-8"))
         subtitle = publish_edited_subtitles(video_id, _visible_segments(source_payload, editor_documents.load(video_id)))
     else:
@@ -1592,7 +1646,12 @@ def _replace_subtitles_from_translation(video_id: str, translated_segments: str)
             if isinstance(value, dict) and not str(value.get("provider", "")).startswith("vieneu")
         }
         video_store.log_to_video(video_id, f"{language} subtitles published: VieNeu switched to OmniVoice.")
-    video_store.update_video(video_id, **changes)
+    updated = video_store.update_video(video_id, **changes)
+    if updated and getattr(updated, "manual_assembly_id", ""):
+        # The assembly can be processed without the editor open. Keep the
+        # persistent subtitle and disabled-until-generated voice rows aligned
+        # before Voice or export runs, not just in the desktop callback.
+        editor_documents.sync_subtitle_clips(updated, _record_segments(subtitle))
     if draft_path:
         try:
             Path(draft_path).unlink(missing_ok=True)
@@ -2342,6 +2401,8 @@ def _compose_manual_audio(video, output_path: Path, work_dir: Path, reporter=Non
         mix_background = materialize_source_audio(background, document, work_dir, video.video_id)
     if reporter:
         reporter.update(5, "manual_audio", "Đang cập nhật các lớp âm thanh")
+    from haizflow.services.manual_media_layers import audio_layers
+
     build_audio_timeline(
         str(segments_path),
         str(voice_parts),
@@ -2371,6 +2432,7 @@ def _compose_manual_audio(video, output_path: Path, work_dir: Path, reporter=Non
         ducking_attack_ms=document.audio_ducking_attack_ms,
         ducking_release_ms=document.audio_ducking_release_ms,
         timeline_duration_ms=document.sequence.duration_ms,
+        **({"added_audio_layers": layers} if (layers := audio_layers(document)) else {}),
         **({"range_ms": range_ms,
             "process_registry_id": process_id} if range_ms is not None else {}),
     )

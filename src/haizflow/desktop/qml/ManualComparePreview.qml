@@ -12,6 +12,7 @@ Rectangle {
 
     property var controller: AppController
     property url inputSource: ""
+    property bool centerGuidesEnabled: false
     property url resultSource: ""
     property url resultBaseSource: ""
     property string resultOutputFormat: "keep_ratio"
@@ -41,6 +42,8 @@ Rectangle {
             controller.manualPreviewAudio.setPlaybackRate(playbackSpeed, positionSeconds);
     }
     property bool comparing: false
+    readonly property bool compactMonitor: width < 480
+    signal compareToggled()
     property string activeMonitor: "result"
     property bool synchronizedPlayback: false
     property bool fullscreenResult: true
@@ -108,6 +111,7 @@ Rectangle {
     property bool watermarkInteractive: false
     property bool watermarkEditEnabled: false
     property var editorOverlays: []
+    property bool imageEditingEnabled: false
     property var selectedEditorClipIds: []
     property var sourceEditDecisions: []
     property real sequenceDurationSeconds: 0
@@ -132,6 +136,8 @@ Rectangle {
     signal watermarkScaleCommitted(int beforeScalePercent, int afterScalePercent)
     signal watermarkPositionCommitted(var position)
     signal editorClipSelected(string clipId)
+    signal imagePositionEdited(string clipId, real xPercent, real yPercent)
+    signal imageTransformEdited(string clipId, var patch)
     signal monitorSelected(string monitorId)
     signal requestUrlImport()
     signal requestDownloadProjectImport()
@@ -140,6 +146,10 @@ Rectangle {
     readonly property bool embeddedSourceAudio: String(root.controller.manualPreviewAudio.nativeSource || "").length > 0
         && root.controller.manualPreviewAudio.canPlayEmbeddedSource(root.attachedResultSource)
     readonly property real positionSeconds: scrubController.scrubPositionMs / 1000
+    property real loopRangeStart: -1
+    property real loopRangeEnd: -1
+    readonly property bool loopRangeValid: loopRangeStart >= 0 && loopRangeEnd > loopRangeStart
+        && loopRangeEnd <= durationSeconds + .001
     readonly property real durationSeconds: sequenceDurationSeconds > 0
         ? sequenceDurationSeconds : Math.max(inputPlayer.duration, resultPlayer.duration) / 1000
     readonly property bool bothPlaying: synchronizedPlayback
@@ -153,6 +163,35 @@ Rectangle {
     function seekTo(seconds) {
         beginScrub(seconds);
         endScrub(seconds);
+    }
+
+    readonly property real frameRate: {
+        const player = activeMonitor === "source" && !comparing ? inputPlayer : resultPlayer;
+        return Number(player.metaData.value(MediaMetaData.VideoFrameRate) || 0);
+    }
+    function stepFrame(direction) {
+        if (!(frameRate > 0))
+            return;
+        pausePlayback();
+        const frame = Math.round(positionSeconds * frameRate) + direction;
+        seekTo(Math.max(0, Math.min(durationSeconds, frame / frameRate)));
+    }
+
+    function startRangePreview(seconds) {
+        const wasPlaying = root.inputPlaybackRequested || root.resultPlaybackRequested;
+        root.seekTo(seconds);
+        if (!wasPlaying)
+            root.togglePlayback();
+    }
+
+    function restartRangePreview() {
+        if (root.loopRangeValid && (root.inputPlaybackRequested || root.resultPlaybackRequested))
+            root.seekTo(root.loopRangeStart);
+    }
+
+    function rewindIfPastRangeEnd() {
+        if (root.positionSeconds >= root.loopRangeEnd)
+            root.restartRangePreview();
     }
 
     function decisionIndexForSequence(sequenceMs) {
@@ -222,12 +261,10 @@ Rectangle {
     }
 
     onComparingChanged: {
-        inputPlaybackRequested = false;
         if (!comparing) {
-            if (activeMonitor !== "source")
-                inputPlayer.pause();
-            synchronizedPlayback = false;
+            pausePlayback();
         } else if (inputPlayer.seekable) {
+            inputPlaybackRequested = false;
             inputPlayer.position = sourceMsForSequence(positionSeconds * 1000);
             primeInputFrame();
         }
@@ -276,7 +313,12 @@ Rectangle {
     onResultMutedChanged: syncAudio()
     onSuppressResultAudioChanged: syncAudio()
     onEmbeddedSourceAudioChanged: syncAudio()
-    onPositionSecondsChanged: syncAudio()
+    onPositionSecondsChanged: {
+        syncAudio();
+        if (root.loopRangeValid && root.positionSeconds >= root.loopRangeEnd
+                && (root.inputPlaybackRequested || root.resultPlaybackRequested) && !scrubController.scrubbing)
+            Qt.callLater(root.rewindIfPastRangeEnd);
+    }
 
     PreviewScrubController {
         id: scrubController
@@ -597,10 +639,13 @@ Rectangle {
         spacing: 0
 
         RowLayout {
+            objectName: "manualMonitorToolbar"
             Layout.fillWidth: true
-            Layout.preferredHeight: 32
-            visible: !root.comparing
-            spacing: 0
+            Layout.preferredHeight: 34
+            Layout.leftMargin: Theme.space8
+            Layout.rightMargin: Theme.space8
+            visible: !root.emptySource
+            spacing: Theme.space4
 
             Repeater {
                 model: [
@@ -609,18 +654,73 @@ Rectangle {
                 ]
                 delegate: StudioButton {
                     required property var modelData
+                    Layout.preferredWidth: root.compactMonitor ? implicitContentWidth + 12 : implicitWidth
+                    leftPadding: root.compactMonitor ? 6 : 10
+                    rightPadding: leftPadding
                     text: modelData.label
-                    variant: root.activeMonitor === modelData.id ? "secondary" : "ghost"
-                    onClicked: root.monitorSelected(modelData.id)
+                    variant: !root.comparing && root.activeMonitor === modelData.id ? "secondary" : "ghost"
+                    Accessible.selected: !root.comparing && root.activeMonitor === modelData.id
+                    onClicked: {
+                        if (root.comparing)
+                            root.compareToggled();
+                        root.monitorSelected(modelData.id);
+                    }
                 }
             }
+            StudioButton {
+                objectName: "manualCompareButton"
+                Layout.preferredWidth: root.compactMonitor ? implicitContentWidth + 12 : implicitWidth
+                leftPadding: root.compactMonitor ? 6 : 10
+                rightPadding: leftPadding
+                text: qsTr("So sánh")
+                variant: root.comparing ? "secondary" : "ghost"
+                Accessible.selected: root.comparing
+                onClicked: root.compareToggled()
+            }
             Item { Layout.fillWidth: true }
+            StudioIconButton {
+                objectName: "manualPreviewZoomOutButton"
+                iconName: "zoomOut"
+                enabled: root.previewZoomPercent > 50
+                toolTipText: qsTr("Thu nhỏ khung xem")
+                showToolTip: true
+                onClicked: root.previewZoomRequested(Math.max(50, root.previewZoomPercent - 25))
+            }
+            StudioIconButton {
+                objectName: "manualPreviewZoomInButton"
+                iconName: "zoomIn"
+                enabled: root.previewZoomPercent < 400
+                toolTipText: qsTr("Phóng to khung xem")
+                showToolTip: true
+                onClicked: root.previewZoomRequested(Math.min(400, root.previewZoomPercent + 25))
+            }
+            StudioIconButton {
+                visible: !root.comparing && !root.compactMonitor
+                enabled: transportButton.enabled
+                iconName: (transport.source ? root.inputMuted : root.resultMuted) ? "muted" : "volume"
+                toolTipText: qsTr("Bật hoặc tắt tiếng")
+                showToolTip: true
+                onClicked: {
+                    if (transport.source)
+                        inputPane.muteRequested();
+                    else
+                        resultPane.muteRequested();
+                }
+            }
+            StudioIconButton {
+                visible: !root.comparing && !root.compactMonitor
+                enabled: transportButton.enabled
+                iconName: "fullscreen"
+                toolTipText: qsTr("Toàn màn hình")
+                showToolTip: true
+                onClicked: root.openFullscreen(!transport.source)
+            }
         }
 
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: 220
+            Layout.minimumHeight: 124
             Layout.margins: Theme.space8
             spacing: Theme.space8
 
@@ -630,7 +730,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredWidth: root.width * 0.35
-                Layout.minimumWidth: 170
+                Layout.minimumWidth: 0
                 paneTitle: qsTr("Nguồn")
                 player: inputPlayer
                 muted: root.inputMuted
@@ -654,7 +754,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredWidth: root.width * (root.comparing ? 0.65 : 1)
-                Layout.minimumWidth: 420
+                Layout.minimumWidth: 0
                 paneTitle: qsTr("Kết quả")
                 player: resultPlayer
                 muted: root.resultMuted
@@ -679,23 +779,24 @@ Rectangle {
         }
 
         Rectangle {
+            id: transport
+            objectName: "manualPreviewTransportBar"
+            readonly property bool compact: width < 550
+            readonly property bool source: !root.comparing && root.activeMonitor === "source"
             Layout.fillWidth: true
-            Layout.preferredHeight: 52
+            Layout.preferredHeight: 40
             color: Theme.surfaceElevated
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Theme.space12
-                anchors.rightMargin: Theme.space12
-                spacing: Theme.space8
+                anchors.leftMargin: Theme.space8
+                anchors.rightMargin: Theme.space8
+                spacing: Theme.space4
 
-                StudioButton {
+                StudioIconButton {
                     id: transportButton
                     objectName: "manualPreviewTransportButton"
-                    Layout.minimumWidth: transportLabelMetrics.width + Theme.icon + 8 + leftPadding + rightPadding
-                    Layout.preferredWidth: Layout.minimumWidth
-                    Layout.maximumWidth: Layout.minimumWidth
-                    text: root.comparing
+                    toolTipText: root.comparing
                         ? (root.bothPlaying ? qsTr("Tạm dừng cả hai") : qsTr("Phát cả hai"))
                         : root.activeMonitor === "source"
                             ? (root.inputPlaying ? qsTr("Tạm dừng") : qsTr("Phát"))
@@ -705,22 +806,91 @@ Rectangle {
                         : root.activeMonitor === "source"
                             ? (root.inputPlaying ? "pause" : "play")
                         : (root.resultPlaybackRequested ? "pause" : "play")
-                    variant: "secondary"
+                    tone: "selected"
+                    showToolTip: true
                     enabled: root.activeMonitor === "source" && !root.comparing
                         ? String(root.inputSource).length > 0
                         : String(root.resultSource).length > 0
                             && (!root.comparing || String(root.inputSource).length > 0)
                     onClicked: root.togglePlayback()
-
-                    TextMetrics {
-                        id: transportLabelMetrics
-                        font: transportButton.font
-                        text: root.comparing ? qsTr("Tạm dừng cả hai") : qsTr("Tạm dừng")
+                }
+                StudioIconButton {
+                    objectName: "manualPreviewStopButton"
+                    iconName: "stop"
+                    toolTipText: qsTr("Dừng")
+                    showToolTip: true
+                    enabled: transportButton.enabled
+                    onClicked: {
+                        root.pausePlayback();
+                        root.seekTo(0);
+                    }
+                }
+                Repeater {
+                    model: [-15, 15]
+                    delegate: StudioSeekButton {
+                        required property int modelData
+                        objectName: "manualSeek" + modelData
+                        offsetSeconds: modelData
+                        controlSize: 34
+                        padding: 4
+                        showToolTip: true
+                        enabled: transportButton.enabled
+                        onClicked: root.seekTo(Math.max(0, Math.min(root.durationSeconds,
+                            root.positionSeconds + offsetSeconds)))
+                    }
+                }
+                StudioIconButton {
+                    id: seekMenuButton
+                    property bool menuWasOpen: false
+                    iconName: "more"
+                    toolTipText: qsTr("Tùy chọn tua")
+                    showToolTip: true
+                    enabled: transportButton.enabled
+                    onPressed: menuWasOpen = seekMenu.visible
+                    onClicked: {
+                        if (menuWasOpen || seekMenu.visible)
+                            seekMenu.close();
+                        else
+                            seekMenu.popup(seekMenuButton, 0, height);
+                    }
+                    onEnabledChanged: if (!enabled) seekMenu.close()
+                    TopBarPopupMenu {
+                        id: seekMenu
+                        menuContentWidth: 174
+                        AppMenuItem {
+                            text: qsTr("Lùi một khung hình")
+                            enabled: root.frameRate > 0
+                            onTriggered: root.stepFrame(-1)
+                        }
+                        AppMenuItem {
+                            text: qsTr("Tiến một khung hình")
+                            enabled: root.frameRate > 0
+                            onTriggered: root.stepFrame(1)
+                        }
+                        AppMenuItem {
+                            text: qsTr("Tua lùi %1 giây").arg(30)
+                            onTriggered: root.seekTo(Math.max(0, root.positionSeconds - 30))
+                        }
+                        AppMenuItem {
+                            text: qsTr("Tua tới %1 giây").arg(30)
+                            onTriggered: root.seekTo(Math.min(root.durationSeconds, root.positionSeconds + 30))
+                        }
+                        AppMenuItem {
+                            collapsed: root.comparing || !root.compactMonitor
+                            text: (transport.source ? root.inputMuted : root.resultMuted)
+                                ? qsTr("Bật tiếng") : qsTr("Tắt tiếng")
+                            onTriggered: transport.source ? inputPane.muteRequested() : resultPane.muteRequested()
+                        }
+                        AppMenuItem {
+                            collapsed: root.comparing || !root.compactMonitor
+                            text: qsTr("Toàn màn hình")
+                            onTriggered: root.openFullscreen(!transport.source)
+                        }
                     }
                 }
 
                 Text {
-                    Layout.preferredWidth: 64
+                    Layout.preferredWidth: 46
                     text: root.formatTime(root.positionSeconds)
                     color: Theme.text
                     font.pixelSize: Theme.caption
@@ -746,13 +916,20 @@ Rectangle {
                 }
 
                 Text {
-                    Layout.preferredWidth: 64
+                    Layout.preferredWidth: 46
                     text: root.formatTime(root.durationSeconds)
                     color: Theme.textMuted
                     font.pixelSize: Theme.caption
                     font.family: "Cascadia Mono"
                     horizontalAlignment: Text.AlignRight
                     textFormat: Text.PlainText
+                }
+                PlaybackSpeedButton {
+                    objectName: "manualPreviewSpeedButton"
+                    enabled: !root.emptySource
+                    showSpeedLabel: !transport.compact
+                    speed: root.playbackSpeed
+                    onEdited: value => { root.playbackSpeed = value; }
                 }
             }
         }
@@ -762,8 +939,8 @@ Rectangle {
         anchors.fill: parent
         anchors.leftMargin: Theme.space8
         anchors.rightMargin: Theme.space8
-        anchors.topMargin: 32
-        anchors.bottomMargin: 52
+        anchors.topMargin: Theme.space8
+        anchors.bottomMargin: transport.height
         z: 5
         visible: root.emptySource
         color: Theme.video
@@ -801,6 +978,7 @@ Rectangle {
                 Layout.preferredWidth: 148
                 enabled: root.controller.canEditSelectedVideo
                 onFileRequested: root.controller.browseVideo()
+                onLibraryMediaChosen: path => root.controller.importLibrarySource(path)
                 onLinkRequested: root.requestUrlImport()
                 onDownloadProjectRequested: root.requestDownloadProjectImport()
             }
@@ -957,10 +1135,15 @@ Rectangle {
                 selectedClipIds: root.selectedEditorClipIds
                 timeSeconds: root.positionSeconds
                 playing: root.resultPlaybackRequested && !root.resultPriming
+                playbackRate: root.playbackSpeed
+                imageEditingEnabled: root.imageEditingEnabled && !playing
                 interactive: fullscreenLayer.visible && root.fullscreenResult
                     && !root.previewBusy && !root.resultPriming && !root.resultSourceSwitching
                 mediaActive: fullscreenLayer.visible && root.fullscreenResult
                 onClipSelected: function(clipId) { root.editorClipSelected(clipId); }
+                centerGuidesEnabled: root.centerGuidesEnabled
+                onImagePositionEdited: (id, x, y) => root.imagePositionEdited(id, x, y)
+                onImageTransformEdited: (id, patch) => root.imageTransformEdited(id, patch)
             }
             }
 
@@ -1216,6 +1399,10 @@ Rectangle {
 
         onMediaStatusChanged: function() {
             if (inputPlayer.mediaStatus === MediaPlayer.EndOfMedia) {
+                if (root.loopRangeValid && root.inputPlaybackRequested && !root.comparing) {
+                    root.restartRangePreview();
+                    return;
+                }
                 if (!root.editedSourceTimeline)
                     root.inputPlaybackRequested = false;
                 root.finishFrameRefresh(true);
@@ -1273,6 +1460,10 @@ Rectangle {
                     || String(root.attachedResultSource) !== String(root.effectiveResultSource))
                 return;
             if (resultPlayer.mediaStatus === MediaPlayer.EndOfMedia) {
+                if (root.loopRangeValid && root.resultPlaybackRequested) {
+                    root.restartRangePreview();
+                    return;
+                }
                 scrubController.wasPlaying = false;
                 root.inputPlaybackRequested = false;
                 inputPlayer.pause();
@@ -1481,9 +1672,14 @@ Rectangle {
             selectedClipIds: root.selectedEditorClipIds
             timeSeconds: root.positionSeconds
             playing: root.resultPlaybackRequested && !root.resultPriming
+            playbackRate: root.playbackSpeed
+            imageEditingEnabled: root.imageEditingEnabled && !playing
+            centerGuidesEnabled: root.centerGuidesEnabled
             interactive: pane === resultPane && !fullscreenLayer.visible && pane.overlaysReady
             mediaActive: pane === resultPane && pane.visible && !fullscreenLayer.visible
             onClipSelected: function(clipId) { root.editorClipSelected(clipId); }
+            onImagePositionEdited: (id, x, y) => root.imagePositionEdited(id, x, y)
+            onImageTransformEdited: (id, patch) => root.imageTransformEdited(id, patch)
         }
         }
 
@@ -1542,6 +1738,7 @@ Rectangle {
             anchors.left: parent.left
             anchors.bottom: parent.bottom
             anchors.margins: Theme.space8
+            visible: root.comparing
             width: paneControls.implicitWidth + Theme.space8
             height: 38
             radius: Theme.radiusSmall
@@ -1573,11 +1770,6 @@ Rectangle {
                     iconName: "fullscreen"
                     toolTipText: qsTr("Toàn màn hình")
                     onClicked: pane.fullscreenRequested()
-                }
-                PlaybackSpeedButton {
-                    objectName: pane === inputPane ? "manualInputSpeedButton" : "manualResultSpeedButton"
-                    speed: root.playbackSpeed
-                    onEdited: function(value) { root.playbackSpeed = value; }
                 }
             }
         }

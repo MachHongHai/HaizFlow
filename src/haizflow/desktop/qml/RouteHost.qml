@@ -42,7 +42,8 @@ StackLayout {
             "settings": 13,
             "api-keys": 13,
             "packages": 13,
-            "mcp": 13
+            "mcp": 13,
+            "media-library": 14
         };
         return routes[route] === undefined ? 0 : routes[route];
     }
@@ -364,5 +365,14 @@ StackLayout {
                 }
             }
         }
+    }
+
+    Loader {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.margins: Theme.space20
+        active: root.currentRoute === "media-library"
+        asynchronous: true
+        sourceComponent: Component { MediaLibraryPage {} }
     }
 }

@@ -7,6 +7,7 @@ MenuItem {
     id: root
 
     property string iconGlyph: ""
+    property bool leadingIconWithText: false
     property string tone: "normal"
     property bool collapsed: false
 
@@ -27,7 +28,7 @@ MenuItem {
 
         AppIcon {
             id: menuIcon
-            visible: root.iconGlyph.length > 0 && root.text.length === 0
+            visible: root.iconGlyph.length > 0 && (root.text.length === 0 || root.leadingIconWithText)
             Layout.preferredWidth: visible ? Theme.icon : 0
             Layout.preferredHeight: 22
             glyph: root.iconGlyph

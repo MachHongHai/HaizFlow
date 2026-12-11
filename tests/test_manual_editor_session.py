@@ -71,7 +71,7 @@ class ManualEditorSessionTests(unittest.TestCase):
         events = []
         host = SimpleNamespace(
             _selected_video_id="video",
-            _manual_subtitles=SimpleNamespace(segments=[{"text": "Khôi phục"}]),
+            _manual_subtitles=SimpleNamespace(segments=[{"text": "Khôi phục"}], has_unpublished_save=lambda: True),
             _refresh_selected_video_snapshot=lambda: events.append("snapshot"),
             _manual_editor_document=SimpleNamespace(set_document=lambda _doc: events.append("document")),
             _manual_preview_composition=SimpleNamespace(refresh=lambda: events.append("composition")),
@@ -140,7 +140,7 @@ class ManualEditorSessionTests(unittest.TestCase):
             history.select_video("video-a")
             self.assertTrue(history.canUndo)
             self.assertEqual(history.undoLabel, "subtitle_text")
-        model.close()
+            model.close()
 
     def test_edit_history_accepts_changes_for_an_inactive_document(self):
         history = ManualEditHistory()

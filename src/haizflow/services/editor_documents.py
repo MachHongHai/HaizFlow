@@ -7,7 +7,7 @@ import shutil
 import threading
 import uuid
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from bisect import bisect_left
 from pathlib import Path
@@ -53,8 +53,15 @@ TRACKS = (
 )
 
 
-def document_path(video_id: str) -> Path:
-    return Path(video_store.get_video_dir(video_id)) / "editor" / "document.json"
+def document_path(video_id: str, video=None) -> Path:
+    root = Path(video_store.get_video_dir(video_id)) / "editor"
+    assemblies = root / "assemblies"
+    if video is None and assemblies.is_dir():
+        video = video_store.get_video(video_id)
+    key = str(getattr(video, "manual_assembly_id", "") or "")
+    if len(key) == 32 and all(ch in "0123456789abcdef" for ch in key):
+        return assemblies / key / "document.json"
+    return root / "document.json"
 
 
 def _atomic_write(path: Path, payload: dict) -> None:
@@ -156,16 +163,19 @@ def _watermark_style(video) -> EditorTextStyle:
     )
 
 
+def _legacy_source_fingerprint(path, generation):
+    fingerprint = _fingerprint(path)
+    if generation > 0:
+        return hashlib.sha256(f"{fingerprint}:source-replacement:{generation}".encode("utf-8")).hexdigest()
+    return fingerprint
+
+
 def build_legacy_document(video) -> EditorDocument:
     segments = _legacy_segments(video)
     duration_ms = _source_duration_ms(video, segments)
     source_path = str((video.files or {}).get("video_input") or (video.files or {}).get("input_video") or "")
-    source_fingerprint = _fingerprint(source_path)
     source_generation = int((getattr(video, "manual_tool_generations", {}) or {}).get("source", 0) or 0)
-    if source_generation > 0:
-        source_fingerprint = hashlib.sha256(
-            f"{source_fingerprint}:source-replacement:{source_generation}".encode("utf-8")
-        ).hexdigest()
+    source_fingerprint = _legacy_source_fingerprint(source_path, source_generation)
     tracks = [
         EditorTrack(track_id=track_id, kind=kind, name=name, order=order)
         for track_id, kind, name, order in TRACKS
@@ -561,23 +571,31 @@ def save(video, document: EditorDocument, *, bump_revision: bool = True) -> Edit
     if document.video_id != video.video_id:
         raise ValueError("Editor document belongs to another video.")
     stored = document.model_copy(deep=True)
-    stored.schema_version = EDITOR_DOCUMENT_SCHEMA_VERSION
+    stored.schema_version = 4 if stored.sequence.main_source_clips else EDITOR_DOCUMENT_SCHEMA_VERSION
     if bump_revision:
         stored.revision += 1
-    path = document_path(video.video_id)
-    _atomic_write(path, stored.model_dump())
-    video.editor_document_schema_version = EDITOR_DOCUMENT_SCHEMA_VERSION
-    video.editor_document_revision = stored.revision
-    video.editor_document_path = str(path)
-    # The editor may hold a snapshot from before a worker published subtitles
-    # or speech. Update only editor metadata against the current video record,
-    # never write that snapshot's files/active_artifacts over newer results.
-    video_store.update_video(
-        video.video_id,
-        editor_document_schema_version=EDITOR_DOCUMENT_SCHEMA_VERSION,
-        editor_document_revision=stored.revision,
-        editor_document_path=str(path),
-    )
+    path = document_path(video.video_id, video)
+    assembly_history = bool(getattr(video, "manual_assembly_id", "")) or (path.parent / "assemblies").is_dir()
+    with video_store._video_lock(video.video_id) if assembly_history else nullcontext():
+        if assembly_history:
+            current = video_store.get_video(video.video_id)
+            if not current or (
+                current.manual_assembly_id != getattr(video, "manual_assembly_id", "")
+                or (current.manual_tool_generations or {}).get("source", 0)
+                != (getattr(video, "manual_tool_generations", {}) or {}).get("source", 0)
+            ):
+                raise ValueError("The primary video changed before the editor save.")
+        _atomic_write(path, stored.model_dump())
+        video.editor_document_schema_version = stored.schema_version
+        video.editor_document_revision = stored.revision
+        video.editor_document_path = str(path)
+        # Publish only editor metadata, never an earlier subtitle or voice state.
+        video_store.update_video(
+            video.video_id,
+            editor_document_schema_version=stored.schema_version,
+            editor_document_revision=stored.revision,
+            editor_document_path=str(path),
+        )
     return stored
 
 

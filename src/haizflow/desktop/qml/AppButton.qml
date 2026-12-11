@@ -10,7 +10,8 @@ Button {
     property string iconGlyph: ""
     property string toolTipText: ""
     property bool showToolTip: false
-    readonly property bool showLeadingIcon: iconGlyph.length > 0 && text.length === 0
+    property bool leadingIconWithText: false
+    readonly property bool showLeadingIcon: iconGlyph.length > 0 && (text.length === 0 || leadingIconWithText)
 
     implicitHeight: compact ? UiMetrics.compactControlHeight : tone === "primary" ? UiMetrics.primaryControlHeight : UiMetrics.controlHeight
     implicitWidth: Math.max(compact ? 64 : 80, buttonContent.implicitWidth + leftPadding + rightPadding)
@@ -33,7 +34,7 @@ Button {
         Row {
             id: buttonContent
             anchors.centerIn: parent
-            spacing: 0
+            spacing: root.showLeadingIcon && root.text.length > 0 ? Theme.space4 : 0
 
             AppIcon {
                 objectName: "buttonLeadingIcon"
@@ -61,7 +62,7 @@ Button {
         id: buttonBackground
         radius: Theme.radiusSmall
         color: !root.enabled ? Theme.surfaceMuted : root.tone === "primary" ? (root.down ? Theme.interactivePressed : root.hovered ? Theme.interactiveHover : Theme.interactive) : root.tone === "ghost" ? (root.down ? Theme.surfaceStrong : root.hovered ? Theme.surfaceMuted : "transparent") : root.tone === "danger" ? (root.down || root.hovered ? Theme.dangerMuted : "transparent") : root.down ? Theme.surfaceStrong : root.hovered ? Theme.surfaceMuted : Theme.surfaceElevated
-        border.width: root.visualFocus ? 2 : root.tone === "primary" ? 0 : 1
+        border.width: root.visualFocus ? 2 : root.tone === "primary" || root.flat ? 0 : 1
         border.color: root.visualFocus ? Theme.controlFocus : root.tone === "danger" ? Theme.danger : Theme.outline
     }
 

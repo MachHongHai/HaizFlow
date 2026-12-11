@@ -445,6 +445,7 @@ FloatingToolDialog {
                     if (path.length > 0)
                         root.draftBackgroundMusicPath = path
                 }
+                onBackgroundMusicLibraryChosen: path => { root.draftBackgroundMusicPath = path; }
                 onBackgroundMusicLinkRequested: batchBackgroundMusicLinkDialogLoader.invoke("open", [])
                 onBackgroundMusicClearRequested: root.draftBackgroundMusicPath = ""
                 onBackgroundMusicLoopEdited: function(value) { root.draftBackgroundMusicLoop = value; }

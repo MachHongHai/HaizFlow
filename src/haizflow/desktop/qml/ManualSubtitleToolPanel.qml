@@ -8,12 +8,37 @@ ColumnLayout {
     id: root
     property var inspector
     property string currentTab: "content"
+    property bool reviewOnly: false
     readonly property var segment: inspector.selectedSubtitle
     readonly property string segmentId: segment ? String(segment.segment_id || "") : ""
     readonly property var draft: inspector.subtitleDrafts[segmentId] || null
     readonly property bool writable: inspector.editable && !inspector.taskQueued
     height: Math.max(320, inspector.panelBodyHeight)
     spacing: Theme.space8
+
+    function flaggedCues(segments) {
+        const flagged = new Set();
+        let latest = -1;
+        let latestEnd = 0;
+        const sorted = segments.map((cue, index) => ({cue, index})).sort((a, b) => a.cue.start - b.cue.start);
+        for (const {cue, index} of sorted) {
+            const start = Number(cue.start || 0);
+            const end = Number(cue.end || 0);
+            const text = String(cue.text || "");
+            if ((cue.translation_warning_text === text && (cue.translation_warnings || []).length)
+                    || text.replace(/\s/g, "").length / Math.max(0.001, end - start) > 20)
+                flagged.add(index);
+            if (latest >= 0 && start < latestEnd && end > start) {
+                flagged.add(index);
+                flagged.add(latest);
+            }
+            if (end > latestEnd) {
+                latest = index;
+                latestEnd = end;
+            }
+        }
+        return Array.from(flagged).sort((a, b) => a - b);
+    }
 
     function focusEditor() {
         currentTab = "content";
@@ -30,8 +55,7 @@ ColumnLayout {
         if (subtitleEditor.saveStatus === "saving" || !inspector.subtitleSegments.length)
             return;
         subtitleEditor.dismiss();
-        inspector.subtitleDialogSelectionRequested(Math.max(0,
-            Math.min(inspector.subtitleSegments.length - 1, inspector.selectedSubtitleIndex + delta)));
+        cueList.selectAdjacent(delta);
         Qt.callLater(root.focusEditor);
     }
 
@@ -63,6 +87,16 @@ ColumnLayout {
         Layout.fillHeight: true
         visible: root.currentTab === "content"
         spacing: Theme.space8
+        StudioButton {
+            Layout.alignment: Qt.AlignLeft
+            objectName: "manualSubtitleReviewFilter"
+            text: qsTr("Chỉ câu cần kiểm tra")
+            variant: root.reviewOnly ? "secondary" : "ghost"
+            checkable: true
+            checked: root.reviewOnly
+            enabled: subtitleEditor.saveStatus !== "saving"
+            onClicked: root.reviewOnly = !root.reviewOnly
+        }
         SubtitleCueList {
             id: cueList
             Layout.fillWidth: true
@@ -71,6 +105,7 @@ ColumnLayout {
             selectedIndex: root.inspector.selectedSubtitleIndex
             position: root.inspector.playheadSeconds
             navigationEnabled: subtitleEditor.saveStatus !== "saving"
+            reviewIndices: root.reviewOnly ? root.flaggedCues(segments) : null
             onSegmentSelected: index => {
                 subtitleEditor.dismiss();
                 root.inspector.subtitleDialogSelectionRequested(index);

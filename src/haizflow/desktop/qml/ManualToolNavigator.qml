@@ -10,11 +10,16 @@ Item {
 
     property var tools: []
     property int currentIndex: 0
+    property bool srtEnabled: false
+    property bool canRemoveSrt: false
     signal toolSelected(int index)
 
     ListView {
         id: toolList
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: fileActions.top
         anchors.margins: Theme.space8
         clip: true
         spacing: 2
@@ -71,5 +76,62 @@ Item {
             TapHandler { onTapped: root.toolSelected(row.stageIndex) }
         }
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+    }
+
+    StudioButton {
+        id: fileActions
+        objectName: "manualSrtMenuButton"
+        property bool menuWasOpen: false
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Theme.space8
+        text: qsTr("Tệp phụ đề")
+        iconName: "folder"
+        leadingIconWithText: true
+        variant: "ghost"
+        flat: true
+        enabled: root.srtEnabled
+        onPressed: menuWasOpen = files.visible
+        onClicked: {
+            if (menuWasOpen || files.visible)
+                files.close();
+            else
+                files.popup(fileActions, 0, -files.implicitHeight);
+        }
+        onEnabledChanged: if (!enabled) files.close()
+
+        Rectangle {
+            anchors.top: parent.top
+            width: parent.width
+            height: 1
+            color: Theme.divider
+        }
+        TopBarPopupMenu {
+            id: files
+            menuContentWidth: 170
+            AppMenuItem {
+                objectName: "manualSrtImportAction"
+                text: qsTr("Nhập SRT…")
+                iconGlyph: IconCatalog.glyph("folder")
+                leadingIconWithText: true
+                onTriggered: root.toolSelected(9)
+            }
+            AppMenuItem {
+                objectName: "manualSrtExportAction"
+                text: qsTr("Xuất SRT…")
+                iconGlyph: IconCatalog.glyph("download")
+                leadingIconWithText: true
+                onTriggered: root.toolSelected(8)
+            }
+            AppMenuItem {
+                objectName: "manualSrtRemoveAction"
+                text: qsTr("Xóa SRT")
+                enabled: root.canRemoveSrt
+                iconGlyph: IconCatalog.glyph("delete")
+                leadingIconWithText: true
+                onTriggered: root.toolSelected(10)
+            }
+        }
     }
 }

@@ -9,7 +9,7 @@ AppDialog {
     id: root
     property var controller: AppController
     property string reviewVideoId: ""
-    title: qsTr("Xuất video")
+    title: scopedJobs.length === 1 && scopedJobs[0].audioOnly ? qsTr("Xuất âm thanh") : qsTr("Xuất video")
     preferredWidth: 640
     maximumHeight: 650
     property var videoIds: []
@@ -93,8 +93,8 @@ AppDialog {
             }
             UserErrorNotice {
                 Layout.fillWidth: true
-                title: qsTr("Xuất video chưa hoàn tất")
-                details: exportJob.modelData.status === "failed" ? String(exportJob.modelData.error || qsTr("Không thể xuất video.")) : ""
+                title: exportJob.modelData.audioOnly ? qsTr("Xuất âm thanh chưa hoàn tất") : qsTr("Xuất video chưa hoàn tất")
+                details: exportJob.modelData.status === "failed" ? String(exportJob.modelData.error || qsTr("Không thể xuất tệp.")) : ""
             }
             Text {
                 Layout.fillWidth: true

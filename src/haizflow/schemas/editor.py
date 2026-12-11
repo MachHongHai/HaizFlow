@@ -171,10 +171,18 @@ class SourceEditDecision(BaseModel):
     sequence_start_ms: int = Field(ge=0)
 
 
+class MainSourceClip(BaseModel):
+    clip_id: str
+    asset_id: str
+    source_in_ms: int = Field(ge=0)
+    frames: int = Field(ge=2)
+
+
 class EditorSequence(BaseModel):
     duration_ms: int = Field(default=0, ge=0)
     source_asset_id: str = "source"
     edit_decisions: list[SourceEditDecision] = Field(default_factory=list)
+    main_source_clips: list[MainSourceClip] = Field(default_factory=list, max_length=32)
 
 
 class EditorDocument(BaseModel):

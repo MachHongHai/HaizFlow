@@ -131,6 +131,7 @@ Item {
                     variant: AppController.batchCount === 0 ? "primary" : "secondary"
                     enabled: !AppController.mediaImportBusy
                     onFileRequested: AppController.browseBatchVideos()
+                    onLibraryMediaChosen: path => AppController.importBatchVideos([path])
                     onLinkRequested: root.requestUrlImport()
                     onDownloadProjectRequested: root.requestDownloadProjectImport()
                 }

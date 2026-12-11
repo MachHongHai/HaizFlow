@@ -106,6 +106,7 @@ InspectorPanel {
             onAudioSeparationEdited: function(value) { AppController.enableAudioSeparation = value; root.scheduleVideoSettingsSave() }
             onAudioMixRequested: audioMixDialogLoader.invoke("open", [])
             onBackgroundMusicFileRequested: AppController.browseBackgroundMusic()
+            onBackgroundMusicLibraryChosen: path => AppController.setLibraryBackgroundMusic(path)
             onBackgroundMusicLinkRequested: backgroundMusicLinkDialogLoader.invoke("open", [])
             onBackgroundMusicClearRequested: AppController.clearBackgroundMusic()
             onWatermarkKindEdited: function(value) {

@@ -884,6 +884,23 @@ class ProjectImportController:
         )
         return os.path.abspath(path) if path else ""
 
+    def choose_editor_image(self) -> str:
+        path, _ = QFileDialog.getOpenFileName(
+            None, "Choose an overlay image", self._media_dialog_directory(),
+            "Image files (*.png *.jpg *.jpeg *.webp *.bmp)",
+        )
+        return os.path.abspath(path) if path else ""
+
+    def choose_editor_media(self, kind) -> str:
+        from haizflow.services.source_media import SOURCE_AUDIO_EXTENSIONS, SOURCE_VIDEO_EXTENSIONS
+
+        video = kind == "video"
+        patterns = " ".join(f"*{ext}" for ext in sorted(SOURCE_VIDEO_EXTENSIONS if video else SOURCE_AUDIO_EXTENSIONS))
+        label = "Video files" if video else "Audio files"
+        path, _ = QFileDialog.getOpenFileName(None, "Choose a timeline video" if video else "Choose timeline audio",
+                                             self._media_dialog_directory(), f"{label} ({patterns})")
+        return os.path.abspath(path) if path else ""
+
     def set_watermark_image(self, path: str) -> bool:
         host = self._host
         source = str(path or "").strip()

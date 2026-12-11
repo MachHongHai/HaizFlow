@@ -91,6 +91,20 @@ def test_ranges_survive_save_reload_and_empty_track_is_not_recreated(tmp_path, m
     assert result_segments.ranges(loaded) == []
 
 
+def test_exclude_keeps_source_timing_and_never_removes_entire_result():
+    document = make_document()
+    before = result_segments.render_payload(document)
+    assert result_segments.split(document, "result-1", 2000, "second")
+    assert result_segments.kept_ranges(document) == [(0, 4000)]
+    assert result_segments.exclude_window(document, 1200, 2800, lambda: "third")
+    assert result_segments.kept_ranges(document) == [(0, 1200), (2800, 4000)]
+    assert result_segments.render_payload(document) == before
+    assert not result_segments.exclude_window(document, 0, 4000, lambda: "unused")
+    assert not result_segments.exclude_window(document, 1400, 2600, lambda: "unused")
+    with pytest.raises(ValueError):
+        result_segments.validate_export_ranges([(0, 2000), (1900, 3100)], 4000)
+
+
 @pytest.fixture
 def composed_source(tmp_path):
     source = tmp_path / "composed.mp4"
@@ -109,7 +123,8 @@ def test_segment_export_is_frame_accurate_atomic_and_keeps_render(composed_sourc
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     marker = tmp_path / "complete.json"
     marker.write_text(json.dumps({"outputs": {"video": {"sha256": digest}}}))
-    video = SimpleNamespace(video_id="segment-export", export_preset="source", export_history=[])
+    video = SimpleNamespace(video_id="segment-export", project_type="manual", export_preset="source",
+                            export_history=[], active_artifacts={})
     record = {"signature": "render", "resolved_outputs": {"video": str(source)}}
 
     @contextmanager
@@ -119,7 +134,10 @@ def test_segment_export_is_frame_accurate_atomic_and_keeps_render(composed_sourc
     monkeypatch.setattr(video_export, "render_lease", lease)
     monkeypatch.setattr(video_export, "validate_export_destination", lambda value: tmp_path / str(value))
     monkeypatch.setattr(video_export, "current_render", lambda _video, **_kwargs: record)
-    monkeypatch.setattr(video_export.manual_artifacts, "artifact_directory", lambda *_args: tmp_path)
+    monkeypatch.setattr(editor_documents, "load", lambda _: make_document())
+    monkeypatch.setattr(video_export.video_store, "get_video", lambda _: video)
+    monkeypatch.setattr(video_export.video_store, "get_video_dir", lambda _: str(tmp_path))
+    monkeypatch.setattr(video_export, "render_revision", lambda _: "render")
     updates = Mock()
     monkeypatch.setattr(video_export.video_store, "update_video", updates)
     target = tmp_path / "segment.mp4"
@@ -132,13 +150,21 @@ def test_segment_export_is_frame_accurate_atomic_and_keeps_render(composed_sourc
     history = updates.call_args.kwargs["export_history"][-1]
     assert history["range_ms"] == [1500, 3000]
 
-    def pixel(time):
-        return subprocess.run([_binary("ffmpeg"), "-v", "error", "-ss", str(time), "-i", str(target),
+    def pixel(time, file=target):
+        return subprocess.run([_binary("ffmpeg"), "-v", "error", "-ss", str(time), "-i", str(file),
             "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
             check=True, capture_output=True).stdout
 
     assert pixel(.1)[0] > 200 and pixel(.1)[2] < 30
     assert pixel(1.3)[2] > 200 and pixel(1.3)[0] < 30
+    joined = tmp_path / "joined.mp4"
+    progress.clear()
+    video_export.export_video(video, joined, ranges_ms=((0, 500), (3000, 4000)), progress=progress.append)
+    assert get_video_duration(str(joined)) == pytest.approx(1.5, abs=.1)
+    assert set(get_media_stream_types(str(joined))) == {"video", "audio"}
+    assert pixel(.2, joined)[0] > 200 and pixel(.8, joined)[2] > 200
+    assert updates.call_args.kwargs["export_history"][-1]["ranges_ms"] == [[0, 500], [3000, 4000]]
+    assert progress[-1] == 100 and progress == sorted(progress)
     old = target.read_bytes()
     cancelled = threading.Event()
     cancelled.set()

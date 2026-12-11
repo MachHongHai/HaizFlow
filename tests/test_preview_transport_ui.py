@@ -46,6 +46,8 @@ class PreviewTransportUiTests(unittest.TestCase):
                     objectName: "preview"
                     anchors.fill: parent
                     controller: host
+                    onCompareToggled: comparing = !comparing
+                    onMonitorSelected: mode => { activeMonitor = mode; }
                     sequenceDurationSeconds: 100
                     resultUsesSequenceTimeline: true
                 }
@@ -80,7 +82,7 @@ class PreviewTransportUiTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_speed_popup_applies_only_on_release_without_playing_or_changing_position(self):
-        button = self.child(self.preview, "manualResultSpeedButton")
+        button = self.child(self.preview, "manualPreviewSpeedButton")
         self.assertIsNotNone(button)
         self.item.restore(42)
         players = [self.preview.findChild(QMediaPlayer, name)
@@ -118,8 +120,33 @@ class PreviewTransportUiTests(unittest.TestCase):
         QMetaObject.invokeMethod(self.preview, "pausePlayback", Qt.DirectConnection)
         self.assertEqual(players[1].playbackRate(), 2)
         self.preview.setProperty("activeMonitor", "source")
-        source_button = self.child(self.preview, "manualInputSpeedButton")
-        self.assertEqual(source_button.property("speed"), 2)
+        self.assertIs(self.child(self.preview, "manualPreviewSpeedButton"), button)
+        self.assertEqual(button.property("speed"), 2)
+
+    def test_compact_and_wide_preview_controls_fit_in_both_modes(self):
+        monitor = self.child(self.preview, "manualMonitorToolbar")
+        transport = self.child(self.preview, "manualPreviewTransportBar")
+        slider = self.child(self.preview, "manualPreviewSeekSlider")
+        speed = self.child(self.preview, "manualPreviewSpeedButton")
+        compare = self.child(self.preview, "manualCompareButton")
+        self.assertLess(compare.mapToScene(QPointF()).y(), transport.mapToScene(QPointF()).y())
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier,
+                         compare.mapToScene(QPointF(compare.width() / 2, compare.height() / 2)).toPoint())
+        self.assertTrue(self.preview.property("comparing"))
+        for width in (400, 610, 1050):
+            self.window.resize(width, 420)
+            self.item.setSize(self.window.size())
+            for comparing in (False, True):
+                self.preview.setProperty("comparing", comparing)
+                QTest.qWait(40)
+                self.assertTrue(compare.isVisible())
+                self.assertLessEqual(monitor.x() + monitor.width(), width)
+                self.assertEqual(speed.property("showSpeedLabel"), width >= 550)
+                self.assertGreater(slider.width(), 28)
+                for name in ("manualPreviewStopButton", "manualSeek-15", "manualSeek15", "manualPreviewSpeedButton"):
+                    button = self.child(transport, name)
+                    self.assertGreaterEqual(button.mapToScene(QPointF()).x(), 0)
+                    self.assertLessEqual(button.mapToScene(QPointF(button.width(), 0)).x(), width)
 
     def test_edited_source_gap_clock_uses_selected_speed(self):
         self.preview.setProperty("sourceEditDecisions", [{

@@ -14,6 +14,9 @@ ColumnLayout {
     property bool multiSelect: false
     property var checkedSegmentIds: []
     property string searchStatus: ""
+    property var reviewIndices: null
+    readonly property int rowCount: reviewIndices ? reviewIndices.length : segments.length
+    readonly property int selectedRow: reviewIndices ? reviewIndices.indexOf(selectedIndex) : selectedIndex
     signal segmentSelected(int index)
     signal segmentActivated(int index)
     signal segmentToggled(int index)
@@ -25,18 +28,26 @@ ColumnLayout {
         return (hours > 0 ? String(hours).padStart(2, "0") + ":" : "") + String(Math.floor(value / 60000) % 60).padStart(2, "0") + ":" + String(Math.floor(value / 1000) % 60).padStart(2, "0") + "." + String(value % 1000).padStart(3, "0");
     }
     function revealSelection() {
-        if (selectedIndex >= 0 && selectedIndex < segments.length) {
+        if (selectedRow >= 0 && selectedRow < rowCount) {
             cueView.forceLayout();
-            cueView.positionViewAtIndex(selectedIndex, ListView.Contain);
+            cueView.positionViewAtIndex(selectedRow, ListView.Contain);
         }
+    }
+    function sourceIndex(row) { return reviewIndices ? reviewIndices[row] : row; }
+    function selectAdjacent(direction) {
+        if (!rowCount)
+            return;
+        const next = selectedRow < 0 ? (direction > 0 ? 0 : rowCount - 1) : selectedRow + direction;
+        segmentSelected(sourceIndex(Math.max(0, Math.min(rowCount - 1, next))));
     }
     function findNext(direction = 1) {
         const query = searchField.text.trim().toLocaleLowerCase();
         if (!query || !navigationEnabled)
             return;
-        const origin = selectedIndex >= 0 ? selectedIndex : direction > 0 ? -1 : 0;
-        for (let step = 1; step <= segments.length; ++step) {
-            const index = ((origin + step * direction) % segments.length + segments.length) % segments.length;
+        const origin = selectedRow >= 0 ? selectedRow : direction > 0 ? -1 : 0;
+        for (let step = 1; step <= rowCount; ++step) {
+            const row = ((origin + step * direction) % rowCount + rowCount) % rowCount;
+            const index = sourceIndex(row);
             if (String(segments[index].text || "").toLocaleLowerCase().includes(query)) {
                 searchStatus = "";
                 segmentSelected(index);
@@ -52,7 +63,8 @@ ColumnLayout {
         searchField.text = "";
         searchStatus = "";
     }
-    onSelectedIndexChanged: Qt.callLater(revealSelection)
+    onSelectedRowChanged: Qt.callLater(revealSelection)
+    onReviewIndicesChanged: { searchStatus = ""; Qt.callLater(revealSelection); }
     onSegmentsChanged: Qt.callLater(revealSelection)
 
     RowLayout {
@@ -105,9 +117,9 @@ ColumnLayout {
             anchors.fill: parent
             anchors.margins: 1
             clip: true
-            model: root.segments.length
+            model: root.rowCount
             onHeightChanged: Qt.callLater(root.revealSelection)
-            currentIndex: root.selectedIndex
+            currentIndex: root.selectedRow
             reuseItems: true
             cacheBuffer: 140
             boundsBehavior: Flickable.StopAtBounds
@@ -117,9 +129,10 @@ ColumnLayout {
             delegate: ItemDelegate {
                 id: cue
                 required property int index
-                readonly property var segment: root.segments[index] || ({})
-                readonly property bool selected: root.multiSelect ? root.checkedSegmentIds.includes(String(segment.segment_id || "")) : index === root.selectedIndex
-                objectName: "subtitleCue_" + index
+                readonly property int cueIndex: root.sourceIndex(index) ?? -1
+                readonly property var segment: root.segments[cueIndex] || ({})
+                readonly property bool selected: root.multiSelect ? root.checkedSegmentIds.includes(String(segment.segment_id || "")) : cueIndex === root.selectedIndex
+                objectName: "subtitleCue_" + cueIndex
                 width: cueView.width
                 implicitHeight: Math.max(66, contentItem.implicitHeight + 20)
                 leftPadding: 12
@@ -130,17 +143,17 @@ ColumnLayout {
                 focusPolicy: Qt.TabFocus
                 checkable: root.multiSelect
                 checked: selected
-                Accessible.name: qsTr("Phụ đề %1: %2").arg(index + 1).arg(String(segment.text || ""))
+                Accessible.name: qsTr("Phụ đề %1: %2").arg(cueIndex + 1).arg(String(segment.text || ""))
                 Accessible.role: root.multiSelect ? Accessible.CheckBox : Accessible.ListItem
                 contentItem: RowLayout {
                     spacing: Theme.space12
                     AppCheckBox {
-                        objectName: "subtitleCueCheck_" + cue.index
+                        objectName: "subtitleCueCheck_" + cue.cueIndex
                         visible: root.multiSelect
                         checked: cue.selected
                         focusPolicy: Qt.NoFocus
                         Accessible.ignored: true
-                        onClicked: root.segmentToggled(cue.index)
+                        onClicked: root.segmentToggled(cue.cueIndex)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -148,7 +161,7 @@ ColumnLayout {
                         RowLayout {
                             Layout.fillWidth: true
                             Text {
-                                text: String(cue.index + 1).padStart(2, "0")
+                                text: String(cue.cueIndex + 1).padStart(2, "0")
                                 color: cue.selected ? Theme.interactive : Theme.textSubtle
                                 font.family: Theme.fontFamily
                                 font.pixelSize: TypeScale.metadata
@@ -156,7 +169,7 @@ ColumnLayout {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                objectName: "subtitleCueTime_" + cue.index
+                                objectName: "subtitleCueTime_" + cue.cueIndex
                                 text: root.formatTime(cue.segment.start) + " — " + root.formatTime(cue.segment.end)
                                 color: Theme.textMuted
                                 font.family: Theme.fontFamily
@@ -191,22 +204,22 @@ ColumnLayout {
                 }
                 onClicked: {
                     if (root.multiSelect)
-                        root.segmentToggled(index);
+                        root.segmentToggled(cueIndex);
                     else
-                        root.segmentSelected(index);
+                        root.segmentSelected(cueIndex);
                 }
                 onDoubleClicked: if (!root.multiSelect)
-                    root.segmentActivated(index)
-                Keys.onReturnPressed: root.multiSelect ? root.segmentToggled(index) : root.segmentActivated(index)
-                Keys.onEnterPressed: root.multiSelect ? root.segmentToggled(index) : root.segmentActivated(index)
-                Keys.onUpPressed: root.segmentSelected(Math.max(0, root.selectedIndex - 1))
-                Keys.onDownPressed: root.segmentSelected(Math.min(root.segments.length - 1, root.selectedIndex + 1))
+                    root.segmentActivated(cueIndex)
+                Keys.onReturnPressed: root.multiSelect ? root.segmentToggled(cueIndex) : root.segmentActivated(cueIndex)
+                Keys.onEnterPressed: root.multiSelect ? root.segmentToggled(cueIndex) : root.segmentActivated(cueIndex)
+                Keys.onUpPressed: root.selectAdjacent(-1)
+                Keys.onDownPressed: root.selectAdjacent(1)
             }
             Text {
                 anchors.centerIn: parent
                 width: parent.width - 24
-                visible: root.segments.length === 0
-                text: qsTr("Chưa có phụ đề")
+                visible: root.rowCount === 0
+                text: root.reviewIndices ? qsTr("Không có câu cần kiểm tra") : qsTr("Chưa có phụ đề")
                 color: Theme.textMuted
                 font.family: Theme.fontFamily
                 font.pixelSize: TypeScale.control

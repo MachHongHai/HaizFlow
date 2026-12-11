@@ -2073,6 +2073,14 @@ class ProjectCommandsController:
         project_type = str(project.get("project_type") or "single")
         if not project_key or self.is_deleting(project_key):
             return False
+        assembly = getattr(host, "_main_assembly", None)
+        if assembly is not None and assembly.project_key == project_key:
+            host.appAlertRequested.emit(
+                "Không thể xóa dự án",
+                "Hãy hủy hoặc chờ chuẩn bị bản ghép hoàn tất.",
+                "info",
+            )
+            return False
         if project_type == "download" and host._media_downloader.has_project_work(project_key):
             host.appAlertRequested.emit(
                 "Không thể xóa dự án",

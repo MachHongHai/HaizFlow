@@ -66,6 +66,8 @@ def resolve_video_file(video, keys, fallback_parts):
         path = video.files.get(key)
         if path and os.path.exists(path):
             return path
+    if getattr(video, "manual_assembly_id", ""):
+        return ""
     fallback = os.path.join(video_store.get_video_dir(video.video_id), *fallback_parts)
     if os.path.exists(fallback):
         return fallback

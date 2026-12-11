@@ -13,6 +13,17 @@ ColumnLayout {
     onAppliedWatermarkKindChanged: draftWatermarkKind = appliedWatermarkKind
     onDisplayedVideoIdChanged: draftWatermarkKind = appliedWatermarkKind
 
+    function applyMedia(path, kind) {
+        if (!path || !imagePane.inspector.editable)
+            return;
+        const applied = kind === "image" ? AppController.setWatermarkImage(path) : AppController.setWatermarkVideo(path);
+        if (applied) {
+            AppController.watermarkKind = kind;
+            imagePane.draftWatermarkKind = kind;
+            imagePane.inspector.saveNow();
+        }
+    }
+
     SettingLabel {
         Layout.fillWidth: true
         text: qsTr("Watermark")
@@ -54,38 +65,38 @@ ColumnLayout {
             imagePane.inspector.scheduleSave();
         }
     }
-    StudioButton {
+    RowLayout {
         Layout.fillWidth: true
         visible: imagePane.draftWatermarkKind === "image"
-        text: AppController.watermarkImagePath.length > 0
-            ? qsTr("Đổi ảnh") : qsTr("Chọn ảnh")
-        iconName: "folder"
-        variant: "secondary"
-        enabled: imagePane.inspector.editable
-        onClicked: {
-            const path = AppController.chooseWatermarkImage();
-            if (path.length > 0 && AppController.setWatermarkImage(path)) {
-                AppController.watermarkKind = "image";
-                imagePane.draftWatermarkKind = "image";
-                imagePane.inspector.saveNow();
-            }
+        StudioButton {
+            Layout.fillWidth: true
+            text: AppController.watermarkImagePath.length > 0 ? qsTr("Đổi ảnh") : qsTr("Chọn ảnh")
+            iconName: "folder"
+            variant: "secondary"
+            enabled: imagePane.inspector.editable
+            onClicked: imagePane.applyMedia(AppController.chooseWatermarkImage(), "image")
+        }
+        MediaLibraryButton {
+            usage: "image"
+            enabled: imagePane.inspector.editable
+            onMediaChosen: path => imagePane.applyMedia(path, "image")
         }
     }
-    StudioButton {
+    RowLayout {
         Layout.fillWidth: true
         visible: imagePane.draftWatermarkKind === "video"
-        text: AppController.watermarkVideoPath.length > 0
-            ? qsTr("Đổi video thu nhỏ") : qsTr("Chọn video thu nhỏ")
-        iconName: "video"
-        variant: "secondary"
-        enabled: imagePane.inspector.editable
-        onClicked: {
-            const path = AppController.chooseWatermarkVideo();
-            if (path.length > 0 && AppController.setWatermarkVideo(path)) {
-                AppController.watermarkKind = "video";
-                imagePane.draftWatermarkKind = "video";
-                imagePane.inspector.saveNow();
-            }
+        StudioButton {
+            Layout.fillWidth: true
+            text: AppController.watermarkVideoPath.length > 0 ? qsTr("Đổi video thu nhỏ") : qsTr("Chọn video thu nhỏ")
+            iconName: "video"
+            variant: "secondary"
+            enabled: imagePane.inspector.editable
+            onClicked: imagePane.applyMedia(AppController.chooseWatermarkVideo(), "video")
+        }
+        MediaLibraryButton {
+            usage: "watermark-video"
+            enabled: imagePane.inspector.editable
+            onMediaChosen: path => imagePane.applyMedia(path, "video")
         }
     }
     StudioCheckBox {

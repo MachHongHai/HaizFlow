@@ -27,6 +27,12 @@ ColumnLayout {
             enabled: root.inspector.editable && !root.inspector.taskQueued
             onClicked: AppController.browseVideo()
         }
+        MediaLibraryButton {
+            Layout.fillWidth: true
+            usage: "source"
+            enabled: root.inspector.editable && !root.inspector.taskQueued
+            onMediaChosen: path => AppController.importLibrarySource(path)
+        }
         StudioButton {
             Layout.fillWidth: true
             text: qsTr("Từ liên kết")

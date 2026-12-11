@@ -76,10 +76,10 @@ def test_manual_toolbar_loads_and_exposes_compact_actions():
     toolbar = component.createWithInitialProperties({"width": 1280.0, "hasVideo": True})
     try:
         assert toolbar is not None, "\n".join(error.toString() for error in component.errors())
-        assert toolbar.property("comparing") is False
         assert toolbar.property("hasVideo") is True
-        split = toolbar.findChild(QObject, "manualSplitResultButton")
-        assert split is not None and split.property("visible") is True
+        assert toolbar.findChild(QObject, "manualAddPositionPoint").property("visible") is True
+        assert toolbar.findChild(QObject, "manualSplitResultButton") is None
+        assert toolbar.findChild(QObject, "manualCompareButton") is None
     finally:
         if toolbar is not None:
             toolbar.deleteLater()
@@ -135,7 +135,7 @@ def test_export_panel_never_claims_ready_before_preflight_and_subtitle_style_is_
     assert "InspectorSection {" not in subtitle
 
 
-def test_editor_hides_single_tool_header_and_removed_subtitle_actions():
+def test_editor_separates_media_and_tools_without_restoring_removed_subtitle_actions():
     dock = (QML_DIR / "EditorDockGroup.qml").read_text(encoding="utf-8")
     workspace = (QML_DIR / "ManualWorkspace.qml").read_text(encoding="utf-8")
     dialog = (QML_DIR / "ManualSubtitleEditorDialog.qml").read_text(encoding="utf-8")
@@ -143,7 +143,9 @@ def test_editor_hides_single_tool_header_and_removed_subtitle_actions():
     image = (QML_DIR / "ManualStageInspector.qml").read_text(encoding="utf-8")
     slider = (QML_DIR / "AppSlider.qml").read_text(encoding="utf-8")
     assert "visible: root.panelIds.length > 1" in dock
-    assert 'return side === "left" ? ["tools"] : ["tasks"];' in workspace
+    assert 'return side === "left" ? ["media", "tools"] : [activePanelFor("right")];' in workspace
+    assert "ManualProjectMediaPanel {" in workspace
+    assert 'collapseSide: "left"' in workspace and 'collapseSide: "right"' in workspace
     assert 'activatePanel("tasks", "right");' in workspace
     assert "Tách tại vạch phát" not in dialog
     assert "Gộp với đoạn sau" not in dialog
@@ -185,7 +187,7 @@ def test_manual_layout_has_one_toolbar_and_on_demand_comparison():
     assert "CornerScaleHandle {" not in (QML_DIR / "EditorOverlayLayer.qml").read_text(encoding="utf-8")
     assert "RotationHandle {" not in (QML_DIR / "EditorOverlayLayer.qml").read_text(encoding="utf-8")
     assert "model: visibleTickModel" in timeline
-    assert "model: visibleSegmentModel" in timeline
+    assert "model: root.dialogueRowVisible ? visibleSegmentModel : null" in timeline
     assert "function toggleTrackCollapsed(trackId)" not in timeline
     assert 'qsTr("Dòng thời gian")' not in timeline
     assert 'qsTr("Đoạn đã chọn' not in timeline
@@ -193,19 +195,21 @@ def test_manual_layout_has_one_toolbar_and_on_demand_comparison():
     assert "id: timelineResizeGrip" in workspace
     assert "projectTitle: AppController.projectName" in workspace
     toolbar = (QML_DIR / "ManualEditorToolbar.qml").read_text(encoding="utf-8")
-    assert 'iconName: "zoomOut"' in toolbar
-    assert 'iconName: "zoomIn"' in toolbar
-    assert "onPreviewZoomInRequested:" in workspace
-    assert "onPreviewZoomOutRequested:" in workspace
+    assert 'iconName: "zoomOut"' not in toolbar
+    assert 'iconName: "zoomIn"' not in toolbar
+    assert 'objectName: "manualPreviewZoomOutButton"' in preview
+    assert 'objectName: "manualPreviewZoomInButton"' in preview
+    assert "onPreviewZoomRequested:" in workspace
     assert "root.queueWheelZoom(event.x" in timeline
 
 
 def test_voice_and_subtitles_share_one_timeline_lane_without_merging_data():
     timeline = (QML_DIR / "SubtitleTimeline.qml").read_text(encoding="utf-8")
     header = (QML_DIR / "TrackHeader.qml").read_text(encoding="utf-8")
+    layout = (QML_DIR / "TimelineTrackLayout.js").read_text(encoding="utf-8")
 
-    assert 'y: combinedVoice ? 104 + root.resultTrackOffset : root.trackY(index)' in timeline
-    assert 'if (trackId === "voice" || trackId === "result")' in timeline
+    assert 'positions.voice = y + 30' in layout
+    assert 'y: root.trackLayout.positions[trackId]' in timeline
     assert 'title: qsTr("Phụ đề · Giọng đọc")' in timeline
     assert 'onSecondaryMuteToggled: root.trackStateRequested("voice", "muted", !secondaryMuted)' in timeline
     assert 'root.clipSelected(editorClip.clipId,' in timeline
@@ -261,13 +265,14 @@ def test_manual_workspace_dock_preferences_are_normalized(tmp_path, monkeypatch)
     saved = desktop_settings.save_settings({"manual_editor_workspace": {
         "placements": {"tools": "float", "assets": "invalid", "tasks": "left"},
         "leftActive": "assets", "rightActive": "tasks",
-        "leftWidth": 9999, "monitor": "unknown",
+        "leftWidth": 9999, "monitor": "unknown", "leftCollapsed": True, "rightCollapsed": "true",
     }})["manual_editor_workspace"]
     assert saved["placements"] == {
-        "tools": "left", "properties": "right", "tasks": "right",
+        "media": "left", "tools": "left", "properties": "right", "tasks": "right",
     }
     assert saved["leftActive"] == "tools"
     assert saved["leftWidth"] == 480
+    assert saved["leftCollapsed"] is True and saved["rightCollapsed"] is False
     assert saved["monitor"] == "result"
     assert desktop_settings.load_settings()["manual_editor_workspace"] == saved
     desktop_settings.SETTINGS_PATH.write_text(

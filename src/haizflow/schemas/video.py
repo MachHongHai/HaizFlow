@@ -230,6 +230,7 @@ class VideoInfo(BaseModel):
     editor_document_schema_version: int = 0
     editor_document_revision: int = 0
     editor_document_path: str = ""
+    manual_assembly_id: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
     # A stable, project-local position for batch cards.  Processing updates
     # must never affect this, otherwise the queue appears to shuffle.
     batch_import_order: int = 0

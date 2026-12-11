@@ -242,10 +242,10 @@ class EditorPreviewController:
         path.write_text(srt.compose(subtitles), encoding="utf-8")
 
     @staticmethod
-    def _ocr_region(video_dir: Path, configured_path: str = "") -> dict:
+    def _ocr_region(video_dir: Path, configured_path: str = "", *, legacy=True) -> dict:
         for path in (
             Path(configured_path) if configured_path else None,
-            video_dir / "temp" / "original_subtitle_region.json",
+            video_dir / "temp" / "original_subtitle_region.json" if legacy else None,
         ):
             if path is None:
                 continue
@@ -259,8 +259,10 @@ class EditorPreviewController:
         return {}
 
     @staticmethod
-    def _source_subtitle_intervals(video_dir: Path, configured_path: str = "") -> list[tuple[float, float]]:
+    def _source_subtitle_intervals(video_dir: Path, configured_path: str = "", *, legacy=True) -> list[tuple[float, float]]:
         """Read source-caption visibility windows without changing OCR bounds."""
+        if not configured_path and not legacy:
+            return []
         segments = EditorPreviewController._load_segments(
             configured_path or str(video_dir / "temp" / "source_segments.json")
         )
@@ -564,13 +566,15 @@ class EditorPreviewController:
 
         video_dir = Path(video_store.get_video_dir(video.video_id))
         files = dict(getattr(video, "files", {}) or {})
-        ocr_region = self._ocr_region(video_dir, str(files.get("ocr_region") or ""))
+        cache_options = {"legacy": False} if getattr(video, "manual_assembly_id", "") else {}
+        ocr_region = self._ocr_region(video_dir, str(files.get("ocr_region") or ""), **cache_options)
         from haizflow.services.ocr_layers import render_region
 
         ocr_region = render_region(video, ocr_region) or {}
         original_subtitle_intervals = self._source_subtitle_intervals(
             video_dir,
             str(files.get("source_segments") or ""),
+            **cache_options,
         )
         source_identity = self._file_identity(source_path)
         source_generation = int((getattr(video, "manual_tool_generations", {}) or {}).get("source", 0) or 0)
@@ -614,7 +618,8 @@ class EditorPreviewController:
                     "voice_output",
                     "transcript_json",
                 )
-            },
+            } | ({"assembly_audio_bed": files["assembly_audio_bed"]}
+                 if getattr(video, "enable_audio_separation", False) and files.get("assembly_audio_bed") else {}),
             # Voice parts are stored as a directory, so their durable
             # checkpoint—not a file identity—is the correct invalidation
             # source. Without it, completing Manual TTS looked identical to
@@ -655,7 +660,7 @@ class EditorPreviewController:
 
             editor_document = editor_documents.load(video.video_id)
             settings["editor_sequence"] = (
-                editor_document.sequence.model_dump() if editor_document else {}
+                editor_document.sequence.model_dump(exclude={"main_source_clips"}) if editor_document else {}
             )
         preview_dir = video_dir / "temp" / "editor-preview"
         fingerprint_settings = dict(settings)
@@ -891,6 +896,7 @@ class EditorPreviewController:
             if (not settings.get("independent_manual_preview") and not settings["segments"]
                     and not settings["watermark_text"] and not settings["voice_state"].get("ready")
                     and not settings["audio_inputs"].get("background_audio")
+                    and not settings["audio_inputs"].get("assembly_audio_bed")
                     and not settings["audio_inputs"].get("background_music")
                     and settings["original_video_volume"] == 100
                     and self._can_reuse_native_source(settings, source_start)):
@@ -1807,14 +1813,19 @@ class EditorPreviewController:
                 staged_cache.unlink(missing_ok=True)
         self._set_progress(generation, 0.76, "mixing")
         source_path = settings["source_path"]
-        separated_background = Path(str(files.get("background_audio") or ""))
-        background_path = (
-            str(separated_background)
-            if bool(getattr(video, "enable_audio_separation", False))
-            and separated_background.is_file()
-            and separated_background.stat().st_size > 44
-            else source_path
-        )
+        if is_manual and getattr(video, "manual_assembly_id", ""):
+            from haizflow.pipeline.manual_tools import _audio_background
+
+            background_path, _, _ = _audio_background(video)
+        else:
+            separated_background = Path(str(files.get("background_audio") or ""))
+            background_path = (
+                str(separated_background)
+                if bool(getattr(video, "enable_audio_separation", False))
+                and separated_background.is_file()
+                and separated_background.stat().st_size > 44
+                else source_path
+            )
         music_path = str(files.get("background_music") or "")
         base_audio_payload = {
             "background": self._file_identity(background_path),

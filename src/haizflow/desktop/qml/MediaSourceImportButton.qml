@@ -8,13 +8,14 @@ StudioButton {
     signal fileRequested()
     signal linkRequested()
     signal downloadProjectRequested()
+    signal libraryMediaChosen(string path)
 
     property bool menuWasOpenOnPress: false
 
     text: qsTr("Nhập nguồn")
     iconGlyph: "\uE710"
     variant: "secondary"
-    toolTipText: qsTr("Chọn tệp, liên kết hoặc video từ dự án tải xuống")
+    toolTipText: qsTr("Nhập từ tệp, thư viện, liên kết hoặc dự án tải xuống")
     showToolTip: true
     onVisibleChanged: if (!visible) sourceMenu.close()
     onEnabledChanged: if (!enabled) sourceMenu.close()
@@ -31,6 +32,12 @@ StudioButton {
             sourceMenu.close()
         else
             sourceMenu.open()
+    }
+
+    MediaLibraryPickerLoader {
+        id: libraryPicker
+        usage: "source"
+        onMediaChosen: path => root.libraryMediaChosen(path)
     }
 
     Menu {
@@ -52,6 +59,12 @@ StudioButton {
             text: qsTr("Tệp")
             iconGlyph: "\uE8B7"
             onTriggered: root.fileRequested()
+        }
+
+        AppMenuItem {
+            text: qsTr("Thư viện")
+            iconGlyph: "\uE8B7"
+            onTriggered: libraryPicker.pick()
         }
 
         AppMenuItem {

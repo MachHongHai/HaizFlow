@@ -18,11 +18,13 @@ from haizflow.pipeline.text_overlay_sprite import render_text_overlay_sprite
 from haizflow.schemas.editor import EditorClip, EditorDocument, EditorTextStyle
 from haizflow.schemas.video import SubtitleStyle
 from haizflow.services import editor_documents
-from haizflow.utils.ffmpeg import _binary, get_media_stream_types, get_video_duration
+from haizflow.utils.ffmpeg import (
+    _binary, ffmpeg_filtergraph_args, get_media_stream_types, get_video_dimensions, get_video_duration,
+)
 
 
 def document_signature_payload(document: EditorDocument | None) -> dict:
-    return document.model_dump() if document else {}
+    return document.model_dump(exclude={"sequence": {"main_source_clips"}}) if document else {}
 
 
 def _run(command: list[str], *, cwd: str, process_id: str, label: str,
@@ -51,12 +53,13 @@ def _run(command: list[str], *, cwd: str, process_id: str, label: str,
         monitor = Thread(target=watch, name="sequence-progress", daemon=True)
         monitor.start()
     try:
-        process = subprocess.Popen(
-            command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        _stdout, stderr = communicate_process(process_id, process, label=label)
+        with ffmpeg_filtergraph_args(command, cwd) as args:
+            process = subprocess.Popen(
+                args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            _stdout, stderr = communicate_process(process_id, process, label=label)
         check_cancellation(process_id)
         if process.returncode != 0:
             raise RuntimeError(f"{label} failed: {stderr[-1200:]}")
@@ -448,20 +451,22 @@ def _escape_expression(value: str) -> str:
     return value.replace(",", r"\,")
 
 
-def keyframe_expression(clip: EditorClip, property_name: str, default: float) -> str:
+def keyframe_expression(clip: EditorClip, property_name: str, default: float, *, clock: str = "t") -> str:
     frames = sorted(
         (frame for frame in clip.keyframes if frame.property_name == property_name),
         key=lambda item: item.time_ms,
     )
     if not frames:
         return _number(float(default))
+    if all(frame.value == frames[0].value for frame in frames):
+        return _number(float(frames[0].value))
     absolute = [((clip.start_ms + frame.time_ms) / 1000, frame) for frame in frames]
     expression = _number(float(absolute[-1][1].value))
     for index in range(len(absolute) - 2, -1, -1):
         left_time, left = absolute[index]
         right_time, right = absolute[index + 1]
         span = max(0.001, right_time - left_time)
-        progress = f"((t-{_number(left_time)})/{_number(span)})"
+        progress = f"(({clock}-{_number(left_time)})/{_number(span)})"
         if right.interpolation == "ease_in":
             eased = f"({progress}*{progress})"
         elif right.interpolation == "ease_out":
@@ -477,10 +482,47 @@ def keyframe_expression(clip: EditorClip, property_name: str, default: float) ->
             f"({_number(float(left.value))}+"
             f"({_number(float(right.value) - float(left.value))})*{eased})"
         )
-        expression = f"if(lt(t,{_number(right_time)}),{interpolated},{expression})"
+        expression = f"if(lt({clock},{_number(right_time)}),{interpolated},{expression})"
     first_time, first = absolute[0]
-    expression = f"if(lt(t,{_number(first_time)}),{_number(float(first.value))},{expression})"
+    expression = f"if(lt({clock},{_number(first_time)}),{_number(float(first.value))},{expression})"
     return _escape_expression(expression)
+
+
+def _manual_visual_filters(clip, base_width, stage, scale, scale_y, rotation, opacity):
+    chain = ["format=rgba"]
+    # Keep the final rescale last: a converter inserted after a fixed-format
+    # filter such as colorchannelmixer could otherwise freeze its output size.
+    resize = ""
+    if rotation != "0":
+        # Keep rotate's input and output geometry fixed. Rescale the square
+        # afterwards, so the axis of rotation doesn't jump as the size changes.
+        keyed_scale = [frame.value for frame in clip.keyframes if frame.property_name == "scale"]
+        peak_x = max(1.0, max(keyed_scale, default=clip.transform.scale_x_percent))
+        peak_y = peak_x if clip.transform.lock_aspect_ratio else clip.transform.scale_y_percent
+        width = _number(base_width * peak_x / 100)
+        height = _number(base_width * peak_y / 100)
+        chain += [
+            f"scale=w='max(1,{width})':h='max(1,ih*{height}/iw)'",
+            f"rotate='{rotation}*PI/180':ow='ceil(hypot(iw,ih)/2)*2':oh=ow:c=none",
+        ]
+        if scale != _number(peak_x) or scale_y != _number(peak_y):
+            resize = (f"scale=w='max(1,iw*({scale})/{_number(peak_x)})':"
+                      f"h='max(1,ih*({scale_y})/{_number(peak_y)})':eval=frame")
+    else:
+        width = _number(base_width)
+        resize = (f"scale=w='max(1,{width}*({scale})/100)':"
+                  f"h='max(1,ih*{width}/iw*({scale_y})/100)':eval=frame")
+    if "T" in (gain := keyframe_expression(clip, "opacity", clip.transform.opacity_percent, clock="T")):
+        # sendcmd evaluates one gain per frame; the mixer retains the source's
+        # alpha channel and avoids a per-pixel expression for the fade.
+        name = f"colorchannelmixer@layer_alpha_{stage}"
+        gain = gain.replace("\\,", "\\\\,")
+        chain += [f"sendcmd=c='0 [expr] {name} aa ({gain})/100'", name]
+    elif opacity != "100":
+        chain.append(f"colorchannelmixer=aa='{opacity}/100'")
+    if resize:
+        chain.append(resize)
+    return ",".join(chain)
 
 
 def _style_for_clip(document: EditorDocument, clip: EditorClip) -> EditorTextStyle:
@@ -495,20 +537,9 @@ def _style_for_clip(document: EditorDocument, clip: EditorClip) -> EditorTextSty
 
 
 def _active_overlays(document: EditorDocument | None) -> list[EditorClip]:
-    if not document:
-        return []
-    visible = {track.track_id for track in document.tracks if track.visible}
-    return sorted(
-        (
-            clip
-            for clip in document.clips
-            if clip.track_id == "overlays"
-            and clip.track_id in visible
-            and clip.enabled
-            and clip.clip_id != "watermark-1"
-        ),
-        key=lambda item: (item.start_ms, item.clip_id),
-    )
+    from haizflow.services.manual_images import ordered_overlays
+
+    return ordered_overlays(document)
 
 
 def export_preflight(
@@ -651,6 +682,7 @@ def apply_overlays(
     passthrough: bool = False,
     export_preset: str | None = None,
     output_speed: float = 1.0,
+    overlay_canvas: tuple[int, int] | None = None,
     _return_graph: bool = False,
 ) -> str | dict | None:
     """Return the composed path; opt-in passthrough leaves the input untouched.
@@ -686,23 +718,29 @@ def apply_overlays(
     source_asset = editor_documents.asset_by_id(document, document.sequence.source_asset_id)
     reference_width = max(1, int(source_asset.width if source_asset else 0) or 1920)
     reference_height = max(1, int(source_asset.height if source_asset else 0) or 1080)
+    title_canvas = overlay_canvas
+    from haizflow.services.manual_images import is_visual_clip
     for clip in overlays:
         asset = editor_documents.asset_by_id(document, clip.asset_id)
         index = len(media_indices) + 1
         if clip.kind == "text":
-            sprite = render_text_overlay_sprite(
-                clip.name,
-                _style_for_clip(document, clip),
-                reference_width,
-                reference_height,
-            )
+            style = _style_for_clip(document, clip)
+            dimensions = (reference_width, reference_height)
+            if clip.track_id == "titles":
+                from haizflow.services.manual_titles import canvas_style
+
+                if title_canvas is None:
+                    title_canvas = get_video_dimensions(input_path)
+                dimensions = title_canvas
+                style = canvas_style(style, *dimensions)
+            sprite = render_text_overlay_sprite(clip.name, style, *dimensions)
             media_indices[clip.clip_id] = index
             inputs.extend(["-loop", "1", "-i", os.path.abspath(sprite["path"])])
             continue
         if clip.kind not in {"image", "video"} or asset is None or not os.path.isfile(asset.path):
             continue
         media_indices[clip.clip_id] = index
-        if clip.kind == "video" and "audio" in get_media_stream_types(asset.path):
+        if clip.kind == "video" and not is_visual_clip(clip) and "audio" in get_media_stream_types(asset.path):
             media_with_audio.add(clip.clip_id)
         if clip.kind == "image":
             inputs.extend(["-loop", "1", "-i", os.path.abspath(asset.path)])
@@ -721,7 +759,9 @@ def apply_overlays(
     for clip in overlays:
         start = clip.start_ms / 1000
         end = (clip.start_ms + clip.duration_ms) / 1000
-        enable = f"between(t,{start:.6f},{end:.6f})"
+        manual_visual = is_visual_clip(clip)
+        enable = (f"gte(t,{start:.6f})*lt(t,{end:.6f})" if clip.track_id == "titles" or manual_visual
+                  else f"between(t,{start:.6f},{end:.6f})")
         x_percent = keyframe_expression(clip, "position_x", clip.transform.position_x_percent)
         y_percent = keyframe_expression(clip, "position_y", clip.transform.position_y_percent)
         opacity = keyframe_expression(clip, "opacity", clip.transform.opacity_percent)
@@ -739,6 +779,10 @@ def apply_overlays(
                 continue
             prepared = f"overlay{stage}"
             base_width = reference_width * (0.20 if clip.kind == "image" else 0.28)
+            if manual_visual:
+                if title_canvas is None:
+                    title_canvas = get_video_dimensions(input_path)
+                base_width = title_canvas[0] * (0.20 if clip.kind == "image" else 0.28)
             source_trim = ""
             skipped = max(0.0, timeline_offset_seconds - start)
             if clip.kind == "video" and window_duration is None and (clip.source_in_ms > 0 or skipped):
@@ -766,11 +810,14 @@ def apply_overlays(
                     f"h='ih*{_number(base_width)}/iw*({scale_y})/100':eval=frame"
                 )
             )
+            visual_filters = _manual_visual_filters(clip, base_width, stage, scale, scale_y, rotation, opacity) \
+                if manual_visual else (
+                    f"{scale_filter},format=rgba,colorchannelmixer=aa='{opacity}/100',"
+                    f"rotate='{rotation}*PI/180':ow=rotw(iw):oh=roth(ih):c=none"
+                )
             filters.append(
                 f"[{input_index}:v]{source_trim}setpts=PTS-STARTPTS+{max(start, timeline_offset_seconds):.6f}/TB,"
-                f"{crop_filter}{scale_filter},format=rgba,"
-                f"colorchannelmixer=aa='{opacity}/100',"
-                f"rotate='{rotation}*PI/180':ow=rotw(iw):oh=roth(ih):c=none[{prepared}]"
+                f"{crop_filter}{visual_filters}[{prepared}]"
             )
             x = f"main_w*({x_percent})/100-overlay_w/2"
             y = f"main_h*({y_percent})/100-overlay_h/2"
@@ -842,8 +889,6 @@ def apply_overlays(
     dimensions = (reference_width, reference_height)
     if export_preset is not None:
         from haizflow.services.video_export import export_transform
-        from haizflow.utils.ffmpeg import get_video_dimensions
-
         transform = export_transform(*get_video_dimensions(input_path), export_preset, output_speed)
         dimensions = transform["dimensions"]
         if transform["video"]:

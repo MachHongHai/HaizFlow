@@ -196,6 +196,7 @@ class ManualPreviewAudioController(QObject):
         self._generation = 0
         self._video_id = ""
         self._key = ""
+        self._assembly_bed_identity = None
         self._reconciled_voice_state = None
         self._cursor = 0
         self._playback_rate = 1.0
@@ -590,7 +591,7 @@ class ManualPreviewAudioController(QObject):
             self.release()
             self._video_id = video.video_id
         from haizflow.pipeline import manual_tools
-        from haizflow.services import editor_documents, video_store
+        from haizflow.services import editor_documents, manual_assembly, video_store
 
         try:
             self._pcm_cache_directory = Path(video_store.get_video_dir(video.video_id)) / "temp" / "manual-preview-pcm"
@@ -657,6 +658,7 @@ class ManualPreviewAudioController(QObject):
             for name in (
                 "input",
                 "input_video",
+                "video_input",
                 "source_audio",
                 "background_audio",
                 "background_music",
@@ -677,15 +679,18 @@ class ManualPreviewAudioController(QObject):
             )}
             for segment in segments
         ]
+        from haizflow.services.manual_media_layers import audio_layers, has_audio
+
         audio_clips = [
             clip for clip in document.clips
             if clip.track_id in {"source-audio", "voice", "music"}
             or (clip.track_id == "overlays" and clip.kind == "video")
+            or has_audio(clip)
         ] if document else []
         asset_inputs = {}
         if document:
             for clip in audio_clips:
-                if clip.track_id not in {"music", "overlays"}:
+                if clip.track_id not in {"music", "overlays"} and not has_audio(clip):
                     continue
                 asset = editor_documents.asset_by_id(document, clip.asset_id)
                 if asset:
@@ -698,16 +703,29 @@ class ManualPreviewAudioController(QObject):
             except OSError:
                 return str(path), None, None
 
+        bed_identity = (file_identity(bed_path) if video.enable_audio_separation
+                        and (bed_path := manual_assembly.retained_audio_bed(video)[0]) else None)
+        if getattr(video, "manual_assembly_id", ""):
+            assembly_bed = (file_identity(files["video_input"]) if files.get("video_input") else None,
+                            bed_identity, video.enable_audio_separation, active_audio_artifacts.get("separation"))
+            if assembly_bed != self._assembly_bed_identity:
+                # A failed refresh must not resume the former raw/clean mix
+                # or reuse PCM from a same-length reordered assembly.
+                self.synchronize(self._position_seconds, False, self._muted)
+                self._tracks = []
+                self._mix_tracks = None
+                self._assembly_bed_identity = assembly_bed
         config = (
             video.video_id,
             bool(active_voice),
             active_voice_signature,
             video.enable_audio_separation,
+            bed_identity,
             {name: file_identity(path) for name, path in audio_inputs.items()},
             active_audio_artifacts,
             audio_segments if active_voice else [],
             {
-                "sequence": document.sequence.model_dump() if document else {},
+                "sequence": document.sequence.model_dump(exclude={"main_source_clips"}) if document else {},
                 "tracks": [track.model_dump(include={"track_id", "visible", "muted"}) for track in document.tracks
                            if track.kind in {"source_audio", "voice", "music", "overlay"}]
                     if document else [],
@@ -767,7 +785,8 @@ class ManualPreviewAudioController(QObject):
                     (clip for clip in document.clips if clip.track_id == "source-audio" and clip.enabled),
                     None,
                 ) if document else None
-                if background and audible("source-audio") and not (source_clip and source_clip.muted):
+                if (background and audible("source-audio")
+                        and (not document or (source_clip and not source_clip.muted))):
                     try:
                         source_samples = self._decode(background, generation=generation)
                         if document:
@@ -855,6 +874,20 @@ class ManualPreviewAudioController(QObject):
                             "fade_out_frames": int(overlay_clip.fade_out_ms * RATE / 1000),
                             "samples": overlay_samples,
                         })
+                for clip, asset in audio_layers(document) if document else ():
+                    try:
+                        samples = self._decode(asset.path, generation=generation)
+                    except subprocess.CalledProcessError:
+                        continue
+                    tracks.append({
+                        "id": f"layer:{clip.clip_id}", "kind": "overlay",
+                        "start": int(clip.start_ms * RATE / 1000),
+                        "duration_frames": int(clip.duration_ms * RATE / 1000),
+                        "fade_in_frames": int(clip.fade_in_ms * RATE / 1000),
+                        "fade_out_frames": int(clip.fade_out_ms * RATE / 1000),
+                        "gain": clip.volume_percent / 100,
+                        "samples": samples[int(clip.source_in_ms * RATE / 1000):],
+                    })
                 if generation != self._generation:
                     return generation, [], ""
                 self._progress_ready.emit((generation, .15))
@@ -947,7 +980,9 @@ class ManualPreviewAudioController(QObject):
     @staticmethod
     def _streamable_source(video, document, active_voice):
         files = dict(video.files or {})
-        if active_voice or files.get("background_music") or files.get("background_audio"):
+        if (active_voice or files.get("background_music") or files.get("background_audio")
+                or (video.enable_audio_separation and (files.get("assembly_audio_bed")
+                    or (getattr(video, "active_artifacts", {}) or {}).get("separation")))):
             return ""
         if document:
             decisions = document.sequence.edit_decisions
@@ -1301,6 +1336,7 @@ class ManualPreviewAudioController(QObject):
             self._future.cancel()
             self._future = None
         self._key = ""
+        self._assembly_bed_identity = None
         self._pcm_cache_directory = None
         self._reconciled_voice_state = None
         self._playing = False

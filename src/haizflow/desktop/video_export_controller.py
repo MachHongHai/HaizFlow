@@ -192,12 +192,18 @@ class VideoExportController(QObject):
         from haizflow.services import editor_documents, result_segments
 
         document = editor_documents.load(video.video_id) if video.project_type == "manual" else None
+        kept = result_segments.kept_ranges(document) if document else []
         return {
             "videoId": video.video_id,
             "filename": export_filename(project_display_name(video)),
             "preset": getattr(video, "export_preset", "source"),
             "ready": bool(current_render(video, verify=False)),
             "segments": result_segments.ranges(document) if document else [],
+            "keptRangeCount": len(kept) if document and kept
+                              and kept != [(0, document.sequence.duration_ms)] else 0,
+            "keptDurationMs": sum(end - start for start, end in kept),
+            "audioAvailable": bool(document and document.sequence.duration_ms >= result_segments.MIN_RANGE_MS),
+            "sourceGeneration": int((getattr(video, "manual_tool_generations", None) or {}).get("source", 0)),
             "presets": [{"value": value, "label": item["label" if self.host._settings_language == "vi" else "en"]}
                         for value, item in EXPORT_PRESETS.items()],
         }
@@ -288,20 +294,23 @@ class VideoExportController(QObject):
             or self.busy and job["status"] in {"paused", "awaiting_review"}
         ) for job in self.jobs)
 
-    def choose_file(self, video_id) -> str:
+    def choose_file(self, video_id, *, audio_only=False) -> str:
         video = video_store.get_video(str(video_id))
-        if not video:
+        if not video or (audio_only and video.project_type != "manual"):
             return ""
         settings = desktop_settings.load_settings()
         directory = settings.get("last_export_directory") or native_media_dialog_directory()
-        path, _ = QFileDialog.getSaveFileName(
-            None, self.text("Chọn nơi xuất video", "Choose video export location"),
-            str(Path(directory) / export_filename(project_display_name(video))), "MP4 (*.mp4)",
-        )
+        filename = export_filename(project_display_name(video))
+        title = self.text("Chọn nơi xuất âm thanh", "Choose audio export location") if audio_only else self.text(
+            "Chọn nơi xuất video", "Choose video export location")
+        if audio_only:
+            filename = str(Path(filename).with_suffix(".wav"))
+        path, _ = QFileDialog.getSaveFileName(None, title, str(Path(directory) / filename),
+                                              "WAV (*.wav)" if audio_only else "MP4 (*.mp4)")
         if not path:
             return ""
         try:
-            target = validate_export_destination(path)
+            target = validate_export_destination(path, audio_only=True) if audio_only else validate_export_destination(path)
         except (OSError, ValueError) as exc:
             self.alert(exc)
             return ""
@@ -330,7 +339,11 @@ class VideoExportController(QObject):
         return self.text("Không thể lưu ở vị trí này. Chọn thư mục ngoài dữ liệu dự án và thử lại. ",
                          "Cannot save here. Choose a folder outside managed project data and retry. ") + str(error)
 
-    def start(self, video_id, preset, destination, *, overwrite=False, process=False, segment_id="") -> bool:
+    def start(self, video_id, preset, destination, *, overwrite=False, process=False, segment_id="",
+              editor_range=None, source_generation=None, audio_only=False) -> bool:
+        assembly_busy = getattr(self.host, "_assembly_busy", None)
+        if callable(assembly_busy) and assembly_busy(str(video_id or "")):
+            return False
         if str(video_id) in getattr(self.host, "_deleted_video_ids", ()):
             return False
         video = video_store.get_video(str(video_id))
@@ -340,19 +353,36 @@ class VideoExportController(QObject):
                 return False
         elif self.busy:
             return False
-        selected_range = None
+        selected_ranges = ()
         try:
-            if segment_id:
+            if segment_id or editor_range is not None or audio_only:
                 from haizflow.services import editor_documents, result_segments
 
                 document = editor_documents.load(video.video_id) if video and video.project_type == "manual" else None
-                selected_range = next((item for item in result_segments.ranges(document)
-                                       if item["id"] == str(segment_id)), None) if document else None
-                if selected_range is None or process:
+                if not document or process:
                     raise ValueError(self.text("Đoạn kết quả không còn hợp lệ. Mở lại cửa sổ xuất.",
                                                "The result segment changed. Reopen the export dialog."))
-            preset_settings(str(preset))
-            target = validate_export_destination(destination)
+                current_source = int((getattr(video, "manual_tool_generations", None) or {}).get("source", 0))
+                if source_generation is not None and current_source != source_generation:
+                    raise ValueError(self.text("Nguồn đã thay đổi. Hãy chọn lại vùng xuất.",
+                                               "The source changed. Select the export range again."))
+                if editor_range is not None:
+                    windows = (editor_range,)
+                elif segment_id == result_segments.KEPT_EXPORT_ID:
+                    windows = result_segments.kept_ranges(document)
+                elif not segment_id and audio_only:
+                    windows = ((0, document.sequence.duration_ms),)
+                else:
+                    windows = [(item["startMs"], item["endMs"]) for item in result_segments.ranges(document)
+                               if item["id"] == str(segment_id)]
+                if len(windows) > result_segments.MAX_JOIN_RANGES:
+                    raise ValueError(self.text("Chọn tối đa 24 đoạn giữ lại mỗi lần xuất.",
+                                               "Export up to 24 kept ranges at once."))
+                selected_ranges = result_segments.validate_export_ranges(windows, document.sequence.duration_ms)
+            if not audio_only:
+                preset_settings(str(preset))
+            target = (validate_export_destination(destination, audio_only=True) if audio_only
+                      else validate_export_destination(destination))
             if any(job["videoId"] != str(video_id) and job["status"] not in {"done", "failed", "cancelled"}
                    and Path(job["path"]).resolve() == target.resolve() for job in self.jobs):
                 raise FileExistsError("This destination is already reserved by another export job.")
@@ -367,25 +397,29 @@ class VideoExportController(QObject):
                         or video.video_id != str(self.host._selected_video_id or "")):
             return False
         previous_preset = video.export_preset
-        video_store.update_video(video.video_id, export_preset=preset)
-        video = video_store.get_video(video.video_id)
+        if not audio_only:
+            video_store.update_video(video.video_id, export_preset=preset)
+            video = video_store.get_video(video.video_id)
         job = {"videoId": video.video_id, "name": target.name, "path": str(target),
                "status": "pending", "progress": 0, "error": "", "overwrite": bool(overwrite),
                "process": bool(process),
                "queued": bool(process),
-               "rangeMs": [selected_range["startMs"], selected_range["endMs"]] if selected_range else None,
+               "audioOnly": bool(audio_only),
+               "rangeMs": list(selected_ranges[0]) if len(selected_ranges) == 1 else None,
+               "rangesMs": selected_ranges if len(selected_ranges) > 1 else (),
+               "rangeSourceGeneration": current_source if selected_ranges else None,
                "targetIdentity": self._chosen_targets.get(str(target), destination_identity(target))}
         previous_jobs = self.jobs
         self._set_jobs([job])
         if not self.busy:
             self.cancel.clear()
-        ready = current_render(video, verify=False)
+        ready = not selected_ranges and current_render(video, verify=False)
         legacy = str((video.files or {}).get("final_video") or "")
         legacy_candidate = (not (video.active_artifacts or {}).get("export") and video.status == "done"
                             and preset == previous_preset
                             and bool(video.checkpoints.get("render")) and legacy and Path(legacy).is_file()
                             and legacy_render_owned(video, legacy))
-        if selected_range:
+        if selected_ranges:
             # Segment jobs own a bounded render, never enqueue a whole-video
             # manual export merely because the full render cache is absent.
             self.launch([job])
@@ -604,7 +638,11 @@ class VideoExportController(QObject):
                     raise FileNotFoundError(identifier)
                 # The copier hashes the source as it streams it and verifies
                 # the destination. Do not pre-read an entire large render here.
-                if not job.get("rangeMs") and not current_render(video, verify=False):
+                ranged = bool(job.get("rangeMs") or job.get("rangesMs"))
+                generation = job.get("rangeSourceGeneration")
+                if ranged and generation is not None and generation != int((video.manual_tool_generations or {}).get("source", 0)):
+                    raise ValueError("The source changed. Select the export range again.")
+                if not ranged and not current_render(video, verify=False):
                     adopt_legacy_render(video)
                     video = video_store.get_video(identifier)
                 arguments = {"overwrite": job["overwrite"], "cancel": self.cancel,
@@ -613,8 +651,12 @@ class VideoExportController(QObject):
                     arguments["cancel"] = self._copy_cancels[identifier]
                 if self.copier is export_video:
                     arguments["expected_target"] = job.get("targetIdentity")
+                    if job.get("audioOnly"):
+                        arguments["audio_only"] = True
                     if job.get("rangeMs"):
                         arguments["range_ms"] = tuple(job["rangeMs"])
+                    elif job.get("rangesMs"):
+                        arguments["ranges_ms"] = job["rangesMs"]
                 result = self.copier(video, job["path"], **arguments)
                 try:
                     desktop_settings.save_settings({"last_export_directory": str(Path(result).parent)})
@@ -702,7 +744,7 @@ class VideoExportController(QObject):
         ready = []
         for job in jobs:
             video = video_store.get_video(job["videoId"])
-            if video and (job.get("rangeMs") or (
+            if video and (job.get("rangeMs") or job.get("rangesMs") or (
                     (video.project_type == "manual" or video.status == "done") and current_render(video, verify=False))):
                 ready.append(job)
             elif video and not self.host._processing_queue.contains(video.video_id) and self.request_render(video, job):

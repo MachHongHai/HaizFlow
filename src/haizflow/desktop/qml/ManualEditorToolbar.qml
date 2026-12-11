@@ -18,22 +18,24 @@ Rectangle {
     property bool hasSelection: false
     property bool sourceSelected: false
     property bool resultSelected: false
-    property bool comparing: false
-    property real previewZoomPercent: 100
     property string outputFormat: "keep_ratio"
     property real outputSpeed: 1.0
     signal outputSpeedEdited(real value)
     property bool outputFormatEditable: true
+    property bool titleEnabled: false
+    property bool positionPointEnabled: false
+    property bool positionPointRemoveEnabled: false
+    property bool previousMainSubtitlesAvailable: false
+    property bool atPositionPoint: false
+    property alias insertTools: insertActions
     readonly property bool compactTools: width < 1120
     readonly property int toolControlSize: width < 960 ? 32 : 40
 
     signal undoRequested()
     signal redoRequested()
-    signal compareToggled()
-    signal previewZoomInRequested()
-    signal previewZoomOutRequested()
-    signal seekRequested(real offset)
-    signal resultSplitRequested()
+    signal positionPointRequested()
+    signal positionPointRemoveRequested()
+    signal titleRequested()
     signal outputFormatEdited(string value)
     signal exportRequested()
     signal exportProgressRequested()
@@ -41,6 +43,8 @@ Rectangle {
     signal inputVideoRequested()
     signal videoFolderRequested()
     signal technicalLogRequested()
+    signal manualLayoutRequested()
+    signal previousMainSubtitlesRequested()
     signal projectDeleteRequested()
     signal resetWorkspaceRequested()
 
@@ -65,7 +69,6 @@ Rectangle {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.preferredWidth: 0
-            visible: !root.hasVideo || frameGroup.width >= 80
             text: root.projectTitle
             color: Theme.text
             font.family: Theme.fontFamily
@@ -104,60 +107,53 @@ Rectangle {
             onClicked: root.redoRequested()
         }
 
-        StudioButton {
-            objectName: "manualCompareButton"
-            visible: root.hasVideo
-            text: qsTr("So sánh")
-            iconName: "video"
-            variant: root.comparing ? "secondary" : "ghost"
-            checked: root.comparing
-            checkable: true
-            toolTipText: qsTr("Hiện hoặc ẩn video nguồn")
-            onClicked: root.compareToggled()
-        }
-        StudioIconButton {
-            objectName: "manualPreviewZoomOutButton"
-            visible: root.hasVideo
-            controlSize: root.toolControlSize
-            iconName: "zoomOut"
-            enabled: root.previewZoomPercent > 50
-            toolTipText: qsTr("Thu nhỏ preview")
-            onClicked: root.previewZoomOutRequested()
-        }
-        StudioIconButton {
-            objectName: "manualPreviewZoomInButton"
-            visible: root.hasVideo
-            controlSize: root.toolControlSize
-            iconName: "zoomIn"
-            enabled: root.previewZoomPercent < 400
-            toolTipText: qsTr("Phóng to preview")
-            onClicked: root.previewZoomInRequested()
-        }
         Rectangle {
             visible: root.hasVideo
             Layout.preferredWidth: 1
             Layout.preferredHeight: 20
             color: Theme.divider
         }
-        Repeater {
-            model: [-30, -15, 15, 30]
-            delegate: StudioSeekButton {
-                required property int modelData
-                objectName: "manualSeek" + modelData
-                visible: root.hasVideo
-                controlSize: root.toolControlSize
-                offsetSeconds: modelData
-                onClicked: root.seekRequested(modelData)
-            }
-        }
-        StudioIconButton {
-            objectName: "manualSplitResultButton"
+        ManualInsertTools {
+            id: insertActions
+            controller: null
             visible: root.hasVideo
             controlSize: root.toolControlSize
-            iconName: "split"
-            toolTipText: qsTr("Chia đoạn tại vị trí phát (S)")
+            titleEnabled: root.titleEnabled
+            enabled: false
+            onTitleRequested: root.titleRequested()
+        }
+        IconButton {
+            id: pointButton
+            objectName: "manualAddPositionPoint"
+            visible: root.hasVideo
+            controlSize: root.toolControlSize
+            enabled: root.atPositionPoint ? root.positionPointRemoveEnabled : root.positionPointEnabled
+            toolTipText: root.atPositionPoint ? qsTr("Xóa điểm chuyển động") : qsTr("Đặt điểm chuyển động")
             showToolTip: true
-            onClicked: root.resultSplitRequested()
+            contentItem: Item {
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 10
+                    height: 10
+                    rotation: 45
+                    color: root.atPositionPoint && pointButton.enabled ? Theme.focus : "transparent"
+                    border.color: !pointButton.enabled ? Theme.textDisabled
+                        : root.atPositionPoint ? Theme.focus : Theme.textMuted
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    visible: root.atPositionPoint && pointButton.enabled
+                    width: 6
+                    height: 1
+                    color: Theme.textOnAccent
+                }
+            }
+            onClicked: {
+                if (root.atPositionPoint)
+                    root.positionPointRemoveRequested();
+                else
+                    root.positionPointRequested();
+            }
         }
     }
 
@@ -182,7 +178,7 @@ Rectangle {
         }
         OutputSpeedButton {
             objectName: "manualOutputSpeedButton"
-            compactLabel: root.compactTools
+            explicitOutputLabel: true
             visible: root.hasVideo
             enabled: root.outputFormatEditable
             speed: root.outputSpeed
@@ -211,11 +207,16 @@ Rectangle {
             videoFolderEnabled: root.hasVideo
             showTechnicalLog: true
             technicalLogEnabled: root.hasVideo
+            showManualLayout: root.hasVideo
+            showPreviousMainSubtitles: root.previousMainSubtitlesAvailable
+            manualLayoutEnabled: root.exportEnabled && !root.exportBusy
             deleteEnabled: root.hasProject
             onProjectFolderRequested: root.projectFolderRequested()
             onInputVideoRequested: root.inputVideoRequested()
             onVideoFolderRequested: root.videoFolderRequested()
             onTechnicalLogRequested: root.technicalLogRequested()
+            onManualLayoutRequested: root.manualLayoutRequested()
+            onPreviousMainSubtitlesRequested: root.previousMainSubtitlesRequested()
             onDeleteRequested: root.projectDeleteRequested()
         }
     }

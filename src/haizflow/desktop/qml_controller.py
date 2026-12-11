@@ -10,7 +10,8 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from PySide6.QtCore import Property, QEvent, QEventLoop, QObject, Qt, QTimer, QUrl, Signal, Slot
+from PIL.Image import DecompressionBombError
+from PySide6.QtCore import Property, QEvent, QEventLoop, QObject, Qt, QThreadPool, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QmlNamedElement, QmlSingleton
 
@@ -96,6 +97,10 @@ from haizflow.schemas.video import CropSettings, SubtitleStyle, VideoConfig, Wat
 from haizflow.services import (
     desktop_settings,
     editor_documents,
+    manual_images,
+    manual_media_layers,
+    manual_position,
+    manual_timeline,
     gemini_translation,
     manual_artifacts,
     project_store,
@@ -220,6 +225,11 @@ class HaizFlowController(QObject):
     urlImportFinished = Signal()
     channelImportChanged = Signal()
     mediaImportChanged = Signal()
+    manualMediaImportChanged = Signal()
+    manualMediaImportFinished = Signal(str, str, str)
+    _manualMediaPrepared = Signal(object)
+    manualAssemblyChanged = Signal()
+    manualAssemblyFailed = Signal(str)
     socialPublishStateChanged = Signal()
     downloadProjectSourcesChanged = Signal()
     zernioAccountsChanged = Signal()
@@ -248,6 +258,7 @@ class HaizFlowController(QObject):
     exportStateChanged = Signal()
     exportScopeChanged = Signal()
     videoExportRequested = Signal()
+    manualRangeExportRequested = Signal(str, int, int, int)
     videoExportProgressRequested = Signal()
     autoProcessingRequested = Signal()
     batchProcessingRequested = Signal(bool)
@@ -420,6 +431,8 @@ class HaizFlowController(QObject):
             self,
         )
         self._manual_editor_document.changed.connect(self.manualEditorDocumentChanged)
+        self.outputFormatChanged.connect(self._manual_preview_composition.refreshTitleCanvas)
+        self.cropSettingsChanged.connect(self._manual_preview_composition.refreshTitleCanvas)
         self._editor_transform_drafts: dict[str, dict] = {}
         self._editor_keyframe_clipboard: list[dict] = []
         self._subtitle_overlay = SubtitleOverlayRenderer(self)
@@ -431,6 +444,11 @@ class HaizFlowController(QObject):
         self.selectedVideoChanged.connect(self._clear_manual_preview_audio_error)
         self._manual_subtitles.changed.connect(self.refreshManualPreviewAudio)
         self._manual_editor_document.changed.connect(self.refreshManualPreviewAudio)
+        self._manual_media_importing = False
+        self._manualMediaPrepared.connect(self._finish_manual_media_import, Qt.QueuedConnection)
+        from haizflow.desktop.manual_assembly_controller import ManualAssemblyController
+        self._main_assembly = ManualAssemblyController(self)
+        self.selectedVideoChanged.connect(self._main_assembly.cancel_if_switched)
         self.selectedVideoChanged.connect(self.refreshManualPreviewAudio)
         self._manual_subtitles.saved.connect(self.manualSubtitleSaved)
         self._manual_subtitles.saveFailed.connect(self.manualSubtitleSaveFailed)
@@ -819,12 +837,16 @@ class HaizFlowController(QObject):
             changed = False
             restored: list[str] = []
             try:
+                from haizflow.services.manual_assembly import repair_append_audio, repair_append_ocr_scope
                 from haizflow.pipeline.manual_tools import (
                     migrate_legacy_artifacts,
                     restore_cached_variants,
                 )
 
                 changed = bool(migrate_legacy_artifacts(normalized_id))
+                if video and getattr(video, "manual_assembly_id", ""):
+                    changed = repair_append_ocr_scope(normalized_id) or changed
+                    changed = repair_append_audio(normalized_id, self._background_shutdown_event) or changed
                 restored = restore_cached_variants(normalized_id, validate=False)
             except (OSError, RuntimeError, ValueError) as exc:
                 error = str(exc)
@@ -946,6 +968,12 @@ class HaizFlowController(QObject):
         return HaizFlowController._runtime_device_for(self)._confirm_application_close()
 
     def shutdown(self):
+        assembly = getattr(self, "_main_assembly", None)
+        if assembly is not None:
+            assembly.close()
+        library = getattr(self, "_media_library", None)
+        if library is not None:
+            library.shutdown()
         download_sources = getattr(self, "download_project_sources", None)
         if download_sources is not None:
             download_sources.stopThumbnails()
@@ -2695,6 +2723,7 @@ class HaizFlowController(QObject):
             return {}
 
         files = dict(getattr(video, "files", {}) or {})
+        assembly_active = bool(getattr(video, "manual_assembly_id", ""))
 
         def existing_url(*candidates: str) -> str:
             for candidate in candidates:
@@ -2713,13 +2742,18 @@ class HaizFlowController(QObject):
             rendered_video_source = ""
         voice_source = existing_url(
             files.get("voice_output") or "",
-            os.path.join(video_dir, "temp", "voice_final.wav"),
+            "" if assembly_active else os.path.join(video_dir, "temp", "voice_final.wav"),
         )
         separated_background_source = existing_url(files.get("background_audio") or "")
+        if not separated_background_source and assembly_active and getattr(video, "enable_audio_separation", False):
+            from haizflow.services.manual_assembly import retained_audio_bed
+
+            separated_background_source = existing_url(retained_audio_bed(video)[0])
         background_music_source = existing_url(files.get("background_music") or "")
 
         ocr_region = {}
-        ocr_cache = str(files.get("ocr_region") or os.path.join(video_dir, "temp", "original_subtitle_region.json"))
+        ocr_cache = str(files.get("ocr_region") or (
+            "" if assembly_active else os.path.join(video_dir, "temp", "original_subtitle_region.json")))
         try:
             with open(ocr_cache, encoding="utf-8") as cache_file:
                 payload = json.load(cache_file)
@@ -2733,8 +2767,11 @@ class HaizFlowController(QObject):
 
         separation_enabled = bool(getattr(video, "enable_audio_separation", False))
         from haizflow.services.ocr_regions import effective_region, source_frame_in_output
+        from haizflow.services.ocr_layers import retained_prefix
 
-        detected_ocr_region = ocr_region
+        # The region can be restored in the editor, but it must not drive
+        # automatic subtitle layout over the entire appended video.
+        detected_ocr_region = ocr_region or (retained_prefix(video) or {}).get("region", {})
         ocr_region = effective_region(video, ocr_region) or {}
         subtitle_style = getattr(video, "subtitle_style", None)
         crop = getattr(video, "crop", None)
@@ -3846,6 +3883,26 @@ class HaizFlowController(QObject):
     def browseBackgroundMusic(self):
         HaizFlowController._project_import_for(self).browse_background_music()
 
+    @Property(QObject, constant=True)
+    def mediaLibrary(self):
+        from haizflow.desktop.media_library_controller import MediaLibraryController
+
+        if getattr(self, "_media_library", None) is None:
+            self._media_library = MediaLibraryController(self)
+        return self._media_library
+
+    @Slot(str, result=bool)
+    def importLibrarySource(self, path):
+        if not self.hasOpenProject or self.mediaImportBusy:
+            return False
+        return HaizFlowController._project_import_for(self).import_video(path, replace_selected=True)
+
+    @Slot(str, result=bool)
+    def setLibraryBackgroundMusic(self, path):
+        if not self._selected_video_id or self.videoExportBusy:
+            return False
+        return HaizFlowController._project_import_for(self).set_background_music(path)
+
     @Slot(result=str)
     def chooseWatermarkImage(self):
         return HaizFlowController._project_import_for(self).choose_watermark_image()
@@ -4025,6 +4082,8 @@ class HaizFlowController(QObject):
 
     @Slot(str, result=bool)
     def replaceSelectedVideoVideo(self, path):
+        if HaizFlowController._assembly_busy(self, self.selectedVideoId):
+            return False
         return HaizFlowController._project_import_for(self).replace_video(self._selected_video_id, path)
 
     def _replace_video_video(self, video_id, path, media_source=None):
@@ -4808,8 +4867,19 @@ class HaizFlowController(QObject):
     @Slot()
     def requestVideoExport(self):
         if (self.hasSelectedVideo and not self.videoExportBusy
+                and not HaizFlowController._assembly_busy(self, self.selectedVideoId)
                 and not self.isSelectedVideoProcessing and not self.isSelectedVideoQueued):
             self.videoExportRequested.emit()
+
+    @Slot(int, int)
+    def requestManualRangeExport(self, start_ms, end_ms):
+        if (self._project_type == "manual" and self.hasSelectedVideo and not self.videoExportBusy
+                and not HaizFlowController._assembly_busy(self, self.selectedVideoId)
+                and not self.isSelectedVideoProcessing and not self.isSelectedVideoQueued):
+            video = self._selected_video()
+            if video:
+                generation = int((video.manual_tool_generations or {}).get("source", 0))
+                self.manualRangeExportRequested.emit(video.video_id, start_ms, end_ms, generation)
 
     @Slot()
     def requestVideoExportProgress(self):
@@ -4836,6 +4906,12 @@ class HaizFlowController(QObject):
     @Slot(str, result=str)
     def chooseVideoExportDestination(self, video_id):
         return self._video_exports.choose_file(video_id)
+
+    @Slot(str, result=str)
+    def chooseAudioExportDestination(self, video_id):
+        if video_id != self._selected_video_id:
+            return ""
+        return self._video_exports.choose_file(video_id, audio_only=True)
 
     @Slot(result=bool)
     @Slot(str, str, result=bool)
@@ -4876,6 +4952,27 @@ class HaizFlowController(QObject):
     def exportVideoSegmentTo(self, video_id, preset, destination, overwrite, segment_id):
         started = self._video_exports.start(video_id, preset, destination,
             overwrite=overwrite, segment_id=segment_id)
+        if started:
+            self.videoExportStarted.emit()
+        return started
+
+    @Slot(str, str, str, bool, int, int, int, result=bool)
+    def exportManualRangeTo(self, video_id, preset, destination, overwrite, start_ms, end_ms, source_generation):
+        if video_id != self._selected_video_id:
+            return False
+        started = self._video_exports.start(video_id, preset, destination, overwrite=overwrite,
+            editor_range=(start_ms, end_ms), source_generation=source_generation)
+        if started:
+            self.videoExportStarted.emit()
+        return started
+
+    @Slot(str, str, bool, str, int, int, int, result=bool)
+    def exportManualAudioTo(self, video_id, destination, overwrite, segment_id, start_ms, end_ms, source_generation):
+        if video_id != self._selected_video_id:
+            return False
+        started = self._video_exports.start(video_id, "", destination, overwrite=overwrite,
+            segment_id=segment_id, editor_range=(start_ms, end_ms) if segment_id == "@range" else None,
+            source_generation=source_generation, audio_only=True)
         if started:
             self.videoExportStarted.emit()
         return started
@@ -4989,6 +5086,8 @@ class HaizFlowController(QObject):
     @Slot(str, result=bool)
     @Slot(str, bool, result=bool)
     def runManualTool(self, tool_id, force_rerun=False, *, confirm_existing_voice=True):
+        if HaizFlowController._assembly_busy(self, str(getattr(self, "_selected_video_id", "") or "")):
+            return False
         commands = getattr(self, "_project_commands", None)
         if commands is not None and commands.is_deleting(str(self._selected_project_key or "")):
             return False
@@ -5664,6 +5763,8 @@ class HaizFlowController(QObject):
 
     @Slot(str, int, int, result=bool)
     def setOcrLayerRange(self, clip_id, start_ms, end_ms):
+        from haizflow.services import ocr_layers
+
         video = self._editor_video()
         if not video or self._processing_queue.contains(video.video_id) or start_ms < 0 or end_ms - start_ms < 80:
             return False
@@ -5671,6 +5772,10 @@ class HaizFlowController(QObject):
         def update(document):
             clip = editor_documents.clip_by_id(document, clip_id)
             if clip and clip.kind == "ocr":
+                if clip_id == ocr_layers.PRIMARY_CLIP and (
+                        bounds := ocr_layers.retained_edit_bounds(video, document.sequence.duration_ms)):
+                    ocr_layers.edit_retained_timing(clip, bounds, "range", start_ms, end_ms)
+                    return
                 if end_ms > document.sequence.duration_ms:
                     return
                 clip.start_ms = start_ms
@@ -5964,7 +6069,7 @@ class HaizFlowController(QObject):
         }:
             return False
         video = self._editor_video()
-        if not video:
+        if not video or HaizFlowController._assembly_busy(self, video.video_id):
             return False
         if self._manual_editor_document.video_id != video.video_id:
             self._manual_editor_document.load(video)
@@ -6119,6 +6224,8 @@ class HaizFlowController(QObject):
 
     @Slot(str, str, int, result=bool)
     def trimClip(self, clip_id: str, edge: str, time_ms: int) -> bool:
+        from haizflow.services import ocr_layers
+
         clip_id = str(clip_id or "")
         edge = str(edge or "").lower()
         position = max(0, int(time_ms))
@@ -6130,14 +6237,24 @@ class HaizFlowController(QObject):
         # remains independent and saved source decisions stay renderable.
         if current_clip is None or current_clip.track_id in {"source-video", "overlays"}:
             return False
-        if current_clip.kind == "ocr":
+        ocr_bounds = None
+        if manual_images.is_visual_clip(current_clip) or manual_media_layers.is_media_clip(current_clip):
+            video = self._editor_video()
+            if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
+                return False
+        if current_clip.kind == "ocr" or current_clip.track_id == "titles":
             video = self._editor_video()
             if not video or self._processing_queue.contains(video.video_id):
                 return False
+            if clip_id == ocr_layers.PRIMARY_CLIP:
+                ocr_bounds = ocr_layers.retained_edit_bounds(video, current.sequence.duration_ms)
 
         def trim(document):
             clip = editor_documents.clip_by_id(document, clip_id)
             if clip is None or self._editor_track_locked(document, clip.track_id):
+                return
+            if ocr_bounds:
+                ocr_layers.edit_retained_timing(clip, ocr_bounds, edge, position)
                 return
             if clip.kind == "result":
                 others = [item for item in document.clips if item.kind == "result" and item is not clip]
@@ -6153,27 +6270,41 @@ class HaizFlowController(QObject):
                     clip.duration_ms = max(80, min(position, upper) - clip.start_ms)
                 return
             old_end = clip.start_ms + clip.duration_ms
+            previous = clip.model_copy(deep=True) if manual_images.is_visual_clip(clip) and manual_position.point_times(clip) else None
+            if manual_timeline.editable_media(document, clip):
+                neighbors = [item for item in document.clips if item.track_id == clip.track_id and item is not clip]
+                if edge == "left":
+                    position_limit = max((item.start_ms + item.duration_ms for item in neighbors
+                                          if item.start_ms < clip.start_ms), default=0)
+                else:
+                    position_limit = min((item.start_ms for item in neighbors if item.start_ms >= old_end),
+                                         default=document.sequence.duration_ms)
+            else:
+                position_limit = 0 if edge == "left" else 86_400_000
             asset = editor_documents.asset_by_id(document, clip.asset_id) if clip.asset_id else None
             asset_duration = int(getattr(asset, "duration_ms", 0) or 0)
+            timed_layer = clip.kind == "ocr" or clip.track_id == "titles" or manual_images.is_image_clip(clip)
             if edge == "left":
-                earliest = 0 if clip.kind == "ocr" else max(0, clip.start_ms - clip.source_in_ms)
+                earliest = max(position_limit, 0 if timed_layer else clip.start_ms - clip.source_in_ms)
                 next_start = max(earliest, min(position, old_end - 80))
                 delta = next_start - clip.start_ms
                 clip.start_ms = next_start
                 clip.duration_ms -= delta
                 clip.source_in_ms = max(0, clip.source_in_ms + delta)
             else:
-                maximum_end = document.sequence.duration_ms if clip.kind == "ocr" else 86_400_000
+                maximum_end = document.sequence.duration_ms if timed_layer or manual_media_layers.is_media_clip(clip) else 86_400_000
                 if asset_duration:
                     maximum_end = min(
                         maximum_end,
                         clip.start_ms + max(80, asset_duration - clip.source_in_ms),
                     ) if not clip.loop else maximum_end
-                maximum_end = max(clip.start_ms + 80, maximum_end)
+                maximum_end = max(clip.start_ms + 80, min(position_limit, maximum_end))
                 next_end = min(maximum_end, max(clip.start_ms + 80, position))
                 clip.duration_ms = next_end - clip.start_ms
             if clip.source_out_ms or clip.asset_id:
                 clip.source_out_ms = clip.source_in_ms + clip.duration_ms
+            if previous is not None:
+                manual_position.retime_after_trim(clip, previous)
             if clip.track_id == "source-audio":
                 clip.metadata["follow_source"] = False
             editor_documents.refresh_sequence_duration(document)
@@ -6182,6 +6313,8 @@ class HaizFlowController(QObject):
 
     @Slot(str, int, str, result=bool)
     def moveClip(self, clip_id: str, start_ms: int, track_id: str = "") -> bool:
+        from haizflow.services import ocr_layers
+
         clip_id = str(clip_id or "")
         target_start = max(0, int(start_ms))
         target_track = str(track_id or "")
@@ -6189,15 +6322,28 @@ class HaizFlowController(QObject):
         current_clip = editor_documents.clip_by_id(current, clip_id) if current else None
         if current_clip is None or current_clip.track_id in {"source-video", "overlays", "result"}:
             return False
-        if current_clip.kind == "ocr":
+        ocr_bounds = None
+        if manual_images.is_visual_clip(current_clip) or manual_media_layers.is_media_clip(current_clip):
+            video = self._editor_video()
+            if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
+                return False
+        if current_clip.kind == "ocr" or current_clip.track_id == "titles":
             video = self._editor_video()
             if not video or self._processing_queue.contains(video.video_id):
                 return False
             target_track = current_clip.track_id
+            if clip_id == ocr_layers.PRIMARY_CLIP:
+                ocr_bounds = ocr_layers.retained_edit_bounds(video, current.sequence.duration_ms)
 
         def move(document):
             clip = editor_documents.clip_by_id(document, clip_id)
             if clip is None or self._editor_track_locked(document, clip.track_id):
+                return
+            if ocr_bounds:
+                ocr_layers.edit_retained_timing(clip, ocr_bounds, "move", target_start)
+                return
+            if manual_timeline.editable_media(document, clip):
+                manual_timeline.move(document, clip, target_track or clip.track_id, target_start)
                 return
             if target_track:
                 candidate = next((track for track in document.tracks if track.track_id == target_track), None)
@@ -6208,13 +6354,466 @@ class HaizFlowController(QObject):
                     clip.track_id = target_track
             clip.start_ms = (
                 min(target_start, max(0, document.sequence.duration_ms - clip.duration_ms))
-                if clip.kind == "ocr" else target_start
+                if (clip.kind == "ocr" or clip.track_id == "titles" or manual_images.is_visual_clip(clip)
+                    or manual_media_layers.is_media_clip(clip)) else target_start
             )
             if clip.track_id == "source-audio":
                 clip.metadata["follow_source"] = False
             editor_documents.refresh_sequence_duration(document)
 
         return self._apply_editor_mutation("move_clip", move, merge_key=f"move:{clip_id}")
+
+    @Slot(str, str, str, "QVariantMap", result=bool)
+    def editManualTimeline(self, video_id, source_key, command, options):
+        if command not in {"copy", "paste", "duplicate", "split", "ripple", "note", "remove_note", "lock", "rename"} \
+                or not self._manual_visual_owner(video_id, source_key):
+            return False
+        args = dict(options or {})
+        ids = {str(value) for value in args.get("ids", [])}
+        try:
+            time_ms = int(args.get("timeMs", 0))
+        except (TypeError, ValueError, OverflowError):
+            return False
+        owner = (video_id, source_key)
+        current = self._manual_editor_document.document_object
+        if command == "copy":
+            clipboard = manual_timeline.capture(current, ids) if current and current.video_id == video_id else None
+            if clipboard is None:
+                return False
+            self._manual_timeline_clipboard = owner, clipboard
+            return True
+        clipboard_owner, clipboard = getattr(self, "_manual_timeline_clipboard", (None, None))
+
+        def edit(document):
+            if command == "paste" and clipboard_owner == owner:
+                manual_timeline.paste(document, clipboard, time_ms)
+            elif command == "duplicate":
+                snapshot = manual_timeline.capture(document, ids)
+                if snapshot:
+                    manual_timeline.paste(document, snapshot, min(clip.start_ms for clip in snapshot[0]))
+            elif command == "split":
+                manual_timeline.split(document, ids, time_ms)
+            elif command == "ripple":
+                manual_timeline.ripple_delete(document, ids)
+            elif command in {"note", "remove_note"}:
+                manual_timeline.edit_note(document, str(args.get("id", "")), time_ms,
+                                          str(args.get("name", "")), remove=command == "remove_note")
+            elif command in {"lock", "rename"}:
+                row = manual_timeline.track(document, str(args.get("id", "")))
+                if row and row.track_id.startswith(("manual-image-", "manual-video-", "manual-audio-")):
+                    if command == "lock":
+                        row.locked = bool(args.get("locked"))
+                    elif not row.locked:
+                        name = str(args.get("name", "")).strip()[:120]
+                        if name:
+                            row.name = name
+
+        return self._apply_editor_mutation(f"manual_timeline_{command}", edit)
+
+    def _manual_visual_owner(self, video_id, source_key):
+        video = self._editor_video()
+        if (not video or video.video_id != video_id or source_key != self._video_source_key(video)
+                or not self.canEditSelectedVideo or self.videoExportBusy or self.mediaImportBusy
+                or self._processing_queue.contains(video_id)):
+            return None
+        return video
+
+    @Slot(result=str)
+    def chooseManualImage(self):
+        return HaizFlowController._project_import_for(self).choose_editor_image()
+
+    def _assembly_busy(self, video_id):
+        assembly = getattr(self, "_main_assembly", None)
+        return bool(assembly is not None and video_id and assembly.video_id == video_id)
+
+    @Property(bool, notify=manualAssemblyChanged)
+    def manualAssemblyBusy(self):
+        return bool(getattr(getattr(self, "_main_assembly", None), "video_id", ""))
+
+    @Property(bool, notify=selectedVideoChanged)
+    def previousMainSubtitlesAvailable(self):
+        video = self._selected_video()
+        return bool(video and getattr(video, "manual_assembly_id", "")
+                    and (editor_documents.document_path(video.video_id, video).parent / "previous-subtitles.srt").is_file())
+
+    @Property(bool, notify=previewMediaChanged)
+    def manualHasRetainedPrefix(self):
+        video = self._selected_video()
+        if not video or not video.manual_assembly_id:
+            return False
+        files = video.files or {}
+        carried = files.get("assembly_prefix_subtitle")
+        return bool((files.get("assembly_prefix_ocr") and not files.get("ocr_region"))
+                    or (isinstance(carried, dict)
+                        and carried.get("signature") == (video.active_artifacts or {}).get("subtitle_document")))
+
+    @Slot()
+    def openPreviousMainSubtitles(self):
+        video = self._selected_video()
+        if video and self.previousMainSubtitlesAvailable:
+            path = editor_documents.document_path(video.video_id, video).parent / "previous-subtitles.srt"
+            self._open_path(str(path))
+
+    @Slot(str, str, str, str, int, str, result=bool)
+    def editMainTrack(self, video_id, source_key, command, clip_id, value, path):
+        if command not in {"append", "insert", "move", "split", "delete", "duplicate", "trim_left", "trim_right"}:
+            return False
+        if command == "split":
+            from haizflow.services import manual_assembly
+
+            if not self._manual_visual_owner(video_id, source_key):
+                return False
+            # Dividing an existing shot changes edit points, not the effective
+            # source. Keep the assembly, captions, and speech caches intact.
+            return self._apply_editor_mutation("split_main_track",
+                lambda document: manual_assembly.edit(document, command, clip_id=clip_id, value=value))
+        return self._main_assembly.submit(video_id, source_key, command, clip_id, value, path)
+
+    @Slot()
+    def cancelMainTrackEdit(self):
+        if self._main_assembly.cancel is not None:
+            self._main_assembly.cancel.set()
+
+    @Property(bool, notify=manualMediaImportChanged)
+    def manualMediaImportBusy(self):
+        return self._manual_media_importing
+
+    @Slot(str, result=str)
+    def chooseManualLayerMedia(self, kind):
+        if kind not in {"audio", "video"}:
+            return ""
+        return HaizFlowController._project_import_for(self).choose_editor_media(kind)
+
+    @Slot(str, str, str, str, int, result=bool)
+    def addManualLayerMedia(self, video_id, source_key, kind, path, start_ms):
+        if (kind not in {"audio", "video"} or not path or self.manualMediaImportBusy
+                or not self._manual_visual_owner(video_id, source_key)):
+            return False
+        return self._prepare_manual_layer_media(video_id, source_key, kind, path, start_ms)
+
+    @Slot(str, str, str, result=str)
+    def manualTimelineMediaState(self, video_id, source_key, clip_id):
+        if video_id != self.selectedVideoId or source_key != self.selectedVideoSourceKey:
+            return ""
+        document = self._manual_editor_document.document_object
+        clip = editor_documents.clip_by_id(document, clip_id) if document and document.video_id == video_id else None
+        if not clip or not manual_timeline.media_track(clip.track_id, clip.kind):
+            return ""
+        asset = editor_documents.asset_by_id(document, clip.asset_id)
+        try:
+            return "ready" if asset and asset.path and Path(asset.path).is_file() else "missing"
+        except OSError:
+            return "missing"
+
+    @Slot(str, str, str, result=bool)
+    def relinkManualLayer(self, video_id, source_key, clip_id):
+        if self.manualMediaImportBusy or not self._manual_visual_owner(video_id, source_key):
+            return False
+        document = self._manual_editor_document.document_object
+        clip = editor_documents.clip_by_id(document, clip_id) if document and document.video_id == video_id else None
+        if not manual_timeline.editable_media(document, clip):
+            return False
+        path = self.chooseManualImage() if clip.kind == "image" else self.chooseManualLayerMedia(clip.kind)
+        if not path or not self._manual_visual_owner(video_id, source_key):
+            return False
+        return self._prepare_manual_layer_media(video_id, source_key, clip.kind, path, clip.start_ms, clip.asset_id)
+
+    def _prepare_manual_layer_media(self, video_id, source_key, kind, path, start_ms, replace_asset_id=""):
+        self._manual_media_importing = True
+        self.manualMediaImportChanged.emit()
+
+        def work():
+            try:
+                if kind == "image":
+                    asset, has_audio = manual_images.copy_image(video_id, path), False
+                else:
+                    asset, has_audio = manual_media_layers.import_media(video_id, path, kind)
+            except (OSError, ValueError, DecompressionBombError):
+                asset, has_audio = None, False
+            self._manualMediaPrepared.emit((video_id, source_key, kind, start_ms, asset, has_audio, replace_asset_id))
+
+        QThreadPool.globalInstance().start(work)
+        return True
+
+    @Slot(object)
+    def _finish_manual_media_import(self, result):
+        video_id, source_key, kind, start_ms, asset, has_audio, *extra = result
+        replace_asset_id = extra[0] if extra else ""
+        clip_id = ""
+        try:
+            if asset is not None and self._manual_visual_owner(video_id, source_key):
+                def add(document):
+                    nonlocal clip_id
+                    if replace_asset_id:
+                        clip_id = manual_timeline.relink(document, replace_asset_id, asset, has_audio)
+                    else:
+                        clip_id = (manual_images.add_visual(document, asset, start_ms, audio=has_audio)
+                               if kind == "video" else manual_media_layers.add_audio(document, asset, start_ms))
+                if not self._apply_editor_mutation("relink_timeline_media" if replace_asset_id else "add_timeline_media", add):
+                    clip_id = ""
+            if asset is not None and not clip_id:
+                saved = editor_documents.load(video_id)
+                if saved is None or all(item.path != asset.path for item in saved.assets):
+                    try:
+                        Path(asset.path).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        finally:
+            self._manual_media_importing = False
+            self.manualMediaImportChanged.emit()
+            self.manualMediaImportFinished.emit(video_id, source_key, clip_id)
+
+    @Slot(str, str, str, int, result=str)
+    def addManualImage(self, video_id, source_key, path, start_ms):
+        video = self._manual_visual_owner(video_id, source_key)
+        if not video or not path:
+            return ""
+        try:
+            document = editor_documents.ensure(video)
+            if (document.sequence.duration_ms < manual_images.MIN_DURATION
+                    or sum(manual_images.is_visual_track(track.track_id) for track in document.tracks)
+                    >= manual_images.MAX_LAYERS):
+                return ""
+            asset = manual_images.copy_image(video.video_id, path)
+        except (OSError, ValueError, DecompressionBombError):
+            return ""
+        clip_id = ""
+
+        def add(document):
+            nonlocal clip_id
+            clip_id = manual_images.add_image(document, asset, start_ms)
+
+        if self._apply_editor_mutation("add_manual_image", add):
+            return clip_id
+        saved = editor_documents.load(video_id)
+        if saved is not None and editor_documents.asset_by_id(saved, asset.asset_id) is None:
+            try:
+                Path(asset.path).unlink(missing_ok=True)
+            except OSError:
+                pass
+        return ""
+
+    @Slot(str, str, str, "QVariantMap", result=bool)
+    def updateManualImage(self, video_id, source_key, clip_id, patch):
+        if not self._manual_visual_owner(video_id, source_key):
+            return False
+        allowed = {"position_x_percent", "position_y_percent", "scale_x_percent",
+                   "scale_y_percent", "opacity_percent", "rotation_degrees"}
+        values = {key: value for key, value in dict(patch or {}).items() if key in allowed}
+        if not values:
+            return False
+
+        def update(document):
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if manual_images.is_visual_clip(clip) and not HaizFlowController._editor_track_locked(document, clip.track_id):
+                transform = clip.transform.model_dump()
+                transform.update(values)
+                clip.transform = type(clip.transform).model_validate(transform)
+
+        return self._apply_editor_mutation("image_transform", update,
+            merge_key=f"image-transform:{clip_id}:{','.join(sorted(values))}")
+
+    @Slot(str, str, str, int, "QVariantMap", bool, result=bool)
+    def editManualPosition(self, video_id, source_key, clip_id, time_ms, patch, force_point):
+        if not self._manual_visual_owner(video_id, source_key):
+            return False
+        fields = {key: value for key, value in dict(patch or {}).items()
+                  if key in manual_position.EDITABLE_FIELDS}
+
+        def edit(document):
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if not manual_images.is_visual_clip(clip) or HaizFlowController._editor_track_locked(document, clip.track_id):
+                return
+            if force_point or manual_position.point_times(clip):
+                manual_position.set_point(clip, time_ms, fields)
+            elif fields:
+                clip.transform = manual_position.base_transform(clip, fields)
+
+        return self._apply_editor_mutation("manual_position", edit,
+            merge_key=f"manual-position:{clip_id}:{time_ms}" if fields and not force_point else "")
+
+    @Slot(str, str, str, int, result=bool)
+    def removeManualPositionPoint(self, video_id, source_key, clip_id, time_ms):
+        if not self._manual_visual_owner(video_id, source_key):
+            return False
+
+        def remove(document):
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if manual_images.is_visual_clip(clip) and not HaizFlowController._editor_track_locked(document, clip.track_id):
+                manual_position.remove_point(clip, time_ms)
+
+        return self._apply_editor_mutation("manual_position_remove", remove)
+
+    @Slot(str, str, str, int, int, result=int)
+    def moveManualPositionPoint(self, video_id, source_key, clip_id, original_ms, target_ms):
+        if not self._manual_visual_owner(video_id, source_key):
+            return -1
+        moved = None
+
+        def move(document):
+            nonlocal moved
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if manual_images.is_visual_clip(clip) and not HaizFlowController._editor_track_locked(document, clip.track_id):
+                moved = manual_position.move_point(clip, original_ms, target_ms)
+
+        changed = self._apply_editor_mutation("manual_position_move", move)
+        return moved if changed and moved is not None else -1
+
+    @Slot(str, str, str, int, result=bool)
+    def reorderManualImage(self, video_id, source_key, clip_id, direction):
+        if direction not in {-1, 1} or not self._manual_visual_owner(video_id, source_key):
+            return False
+
+        def update(document):
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if manual_images.is_visual_clip(clip) and not HaizFlowController._editor_track_locked(document, clip.track_id):
+                manual_images.reorder(document, clip.track_id, direction)
+
+        return self._apply_editor_mutation("image_order", update)
+
+    @Slot(str, str, str, str, bool, result=bool)
+    def moveManualVisualTrack(self, video_id, source_key, track_id, anchor_id, in_front):
+        if not self._manual_visual_owner(video_id, source_key):
+            return False
+        def reorder(document):
+            if not HaizFlowController._editor_track_locked(document, track_id):
+                manual_images.move_relative(document, track_id, anchor_id, in_front)
+
+        return self._apply_editor_mutation("image_order", reorder)
+
+    @Slot(str, result="QVariantMap")
+    def manualTitleSettings(self, clip_id):
+        from haizflow.services import manual_titles
+
+        video = self._editor_video()
+        document = self._manual_editor_document.document_object
+        if not video or not document or document.video_id != video.video_id:
+            return {}
+        data = {"videoId": video.video_id, "sourceKey": self._video_source_key(video),
+                "durationMs": document.sequence.duration_ms}
+        if clip_id:
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if not clip or clip.track_id != manual_titles.TRACK:
+                return {}
+            data.update(manual_titles.title_payload(document, clip).model_dump())
+        return data
+
+    @Slot(str, str, str, "QVariantMap", result=str)
+    def saveManualTitle(self, video_id, source_key, clip_id, data):
+        from haizflow.services import manual_titles
+
+        if not self._manual_visual_owner(video_id, source_key):
+            return ""
+        owner = ""
+
+        def commit(document):
+            nonlocal owner
+            owner = manual_titles.put_title(document, data, clip_id)
+
+        changed = self._apply_editor_mutation("edit_title" if clip_id else "add_title", commit)
+        if changed:
+            return owner
+        # If saving was a no-op, only report success if the current document
+        # actually has the submitted payload (a failed disk write is not saved).
+        if owner and owner == clip_id:
+            current = editor_documents.load(video_id)
+            clip = editor_documents.clip_by_id(current, owner) if current else None
+            if clip and manual_titles.title_payload(current, clip).model_dump() == data:
+                return owner
+        return ""
+
+    @Slot(result="QVariantList")
+    def manualLayouts(self):
+        from haizflow.services import manual_titles
+
+        try:
+            return [{"id": item.id, "name": item.name} for item in manual_titles.load_layouts()]
+        except (OSError, ValueError):
+            return []
+
+    @Slot(str, str, str, result=str)
+    def saveManualLayout(self, video_id, source_key, name):
+        from haizflow.services import manual_titles
+
+        video = self._manual_visual_owner(video_id, source_key)
+        if not video:
+            return ""
+        try:
+            return manual_titles.save_layout(name, video, editor_documents.ensure(video))
+        except (OSError, ValueError):
+            return ""
+
+    @Slot(str, result=bool)
+    def deleteManualLayout(self, layout_id):
+        from haizflow.services import manual_titles
+
+        try:
+            return manual_titles.delete_layout(layout_id)
+        except (OSError, ValueError):
+            return False
+
+    def _commit_manual_layout_state(self, video_id, source_key, document_payload, settings):
+        video = self._manual_visual_owner(video_id, source_key)
+        if not video:
+            return False
+        current_document = editor_documents.load(video_id)
+        if not current_document:
+            return False
+        old_settings = {name: getattr(video, name) for name in settings}
+        try:
+            next_document = EditorDocument.model_validate(document_payload)
+            next_document.revision = current_document.revision
+            refreshed = video_store.update_video(video_id, **settings)
+            if not refreshed:
+                return False
+            try:
+                stored = editor_documents.save(refreshed, next_document)
+            except (OSError, ValueError):
+                video_store.update_video(video_id, **old_settings)
+                raise
+        except (OSError, ValueError):
+            return False
+        self._selected_video_snapshot = video_store.get_video(video_id) or refreshed
+        self._subtitle_style = refreshed.subtitle_style
+        self._subtitle_layout_override = refreshed.subtitle_layout_override
+        self._manual_settings_drafts.pop(video_id, None)
+        self._manual_editor_document.set_document(stored)
+        self.outputFormat = refreshed.output_format
+        self.subtitleSettingsChanged.emit()
+        self.manualToolStateChanged.emit("")
+        return True
+
+    @Slot(str, str, str, result=bool)
+    def applyManualLayout(self, video_id, source_key, layout_id):
+        from haizflow.services import manual_titles
+
+        video = self._manual_visual_owner(video_id, source_key)
+        if not video:
+            return False
+        try:
+            layout = next((item for item in manual_titles.load_layouts() if item.id == layout_id), None)
+            if not layout:
+                return False
+            document = editor_documents.ensure(video)
+            before = document.model_dump()
+            before_settings = {name: getattr(video, name) for name in
+                               ("output_format", "subtitle_style", "subtitle_layout_override")}
+            after_settings = {name: getattr(layout, name) for name in before_settings}
+            changed = document.model_copy(deep=True)
+            manual_titles.apply_layout(changed, layout)
+        except (OSError, ValueError):
+            return False
+        after = changed.model_dump()
+        if before == after and before_settings == after_settings:
+            return True
+        if not self._commit_manual_layout_state(video_id, source_key, after, after_settings):
+            return False
+        self._manual_edit_history.record(
+            "apply_layout", lambda: self._commit_manual_layout_state(video_id, source_key, before, before_settings),
+            lambda: self._commit_manual_layout_state(video_id, source_key, after, after_settings),
+            context_id=f"video:{video_id}",
+        )
+        return True
 
     @Slot(str, int, result=bool)
     def splitResultClip(self, clip_id, time_ms):
@@ -6227,6 +6826,28 @@ class HaizFlowController(QObject):
                 result_segments.split_at(document, int(time_ms), editor_documents.new_id("result"))
 
         return self._apply_editor_mutation("split_result", split)
+
+    @Slot(int, int, result=bool)
+    def excludeManualExportRange(self, start_ms, end_ms):
+        from haizflow.services import result_segments
+
+        if (self._project_type != "manual" or self.isSelectedVideoProcessing or self.isSelectedVideoQueued
+                or self.videoExportBusy):
+            return False
+
+        def exclude(document):
+            result_segments.exclude_window(document, start_ms, end_ms, lambda: editor_documents.new_id("result"))
+
+        changed = self._apply_editor_mutation("exclude_result_range", exclude)
+        if not changed:
+            vi = self._settings_language == "vi"
+            self.appAlertRequested.emit(
+                "Không thể bỏ vùng" if vi else "Cannot exclude range",
+                ("Vùng phải cắt qua phần giữ lại và còn ít nhất một đoạn để xuất." if vi else
+                 "Select part of the kept footage and leave at least one segment to export."),
+                "warning",
+            )
+        return changed
 
     @Slot(str, result=bool)
     def duplicateClip(self, clip_id: str) -> bool:
@@ -6258,6 +6879,11 @@ class HaizFlowController(QObject):
             return False
         if any(clip.metadata.get("primary_ocr") for clip in selected_clips):
             return False
+        if any(clip.track_id == "titles" or manual_images.is_visual_clip(clip)
+               or manual_media_layers.is_media_clip(clip) for clip in selected_clips):
+            video = self._editor_video()
+            if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
+                return False
         if any(clip.kind == "ocr" for clip in selected_clips):
             video = self._editor_video()
             if not video or self._processing_queue.contains(video.video_id):
@@ -6277,10 +6903,18 @@ class HaizFlowController(QObject):
             if source_targets and not ripple:
                 return
             document.clips = [clip for clip in document.clips if clip.clip_id not in selected]
-            empty_ocr_tracks = {clip.track_id for clip in targets if clip.kind == "ocr"}
+            removable_tracks = {clip.track_id for clip in targets
+                                if clip.kind == "ocr" or manual_images.is_visual_clip(clip)
+                                or manual_media_layers.is_media_clip(clip)}
             occupied = {clip.track_id for clip in document.clips}
             document.tracks = [track for track in document.tracks
-                               if track.track_id not in empty_ocr_tracks or track.track_id in occupied]
+                               if track.track_id not in removable_tracks or track.track_id in occupied]
+            removed_images = {clip.asset_id for clip in targets if manual_images.is_visual_clip(clip)
+                              or manual_media_layers.is_media_clip(clip)}
+            if removed_images:
+                retained_assets = {clip.asset_id for clip in document.clips}
+                document.assets = [asset for asset in document.assets
+                                   if asset.asset_id not in removed_images or asset.asset_id in retained_assets]
             if ripple:
                 for removed in source_targets:
                     cut_start = removed.start_ms
@@ -6332,32 +6966,55 @@ class HaizFlowController(QObject):
 
     @Slot(int, result=str)
     def addSubtitleSegment(self, time_ms: int) -> str:
+        return self._insert_subtitle_segment(time_ms, "Phụ đề mới")
+
+    @Slot(str, str, int, str, result=str)
+    def addManualSubtitle(self, video_id, source_key, time_ms, text):
+        content = str(text or "").strip()
+        if (not content or len(content) > 1000
+                or not self._manual_visual_owner(video_id, source_key)
+                or self._manual_subtitles.video_id != video_id):
+            return ""
+        return self._insert_subtitle_segment(time_ms, content)
+
+    def _insert_subtitle_segment(self, time_ms, content):
         segment_id = editor_documents.new_id("segment")
 
         def add(document):
             if self._editor_track_locked(document, "subtitles"):
                 return
-            start = max(0, min(int(time_ms), max(0, document.sequence.duration_ms - 1)))
-            duration = max(1, min(2000, document.sequence.duration_ms - start))
+            duration_ms = document.sequence.duration_ms
+            start = min(max(0, int(time_ms)), max(0, duration_ms - 120))
+            end = min(start + 2000, duration_ms)
+            for clip in document.clips:
+                if clip.track_id != "subtitles" or not clip.enabled:
+                    continue
+                if clip.start_ms <= start < clip.start_ms + clip.duration_ms:
+                    return
+                if clip.start_ms > start:
+                    end = min(end, clip.start_ms)
+            duration = end - start
+            if duration < 120:
+                return
             document.clips.extend([
                 EditorClip(
                     clip_id=f"subtitle-{segment_id}",
                     track_id="subtitles",
                     kind="subtitle",
                     segment_id=segment_id,
-                    name="Phụ đề mới",
+                    name=content,
                     start_ms=start,
                     duration_ms=duration,
                     source_out_ms=duration,
                     style_id=document.default_subtitle_style_id,
-                    metadata={"segment_payload": {"segment_id": segment_id, "revision": 0}},
+                    metadata={"segment_payload": {"segment_id": segment_id, "revision": 0, "manual_origin": True}},
                 ),
                 EditorClip(
                     clip_id=f"voice-{segment_id}",
                     track_id="voice",
                     kind="voice",
                     segment_id=segment_id,
-                    name="Phụ đề mới",
+                    name=content,
                     start_ms=start,
                     duration_ms=duration,
                     source_out_ms=duration,
@@ -6503,6 +7160,16 @@ class HaizFlowController(QObject):
     def updateClipProperties(self, clip_id: str, patch) -> bool:
         clip_id = str(clip_id or "")
         values = dict(patch or {})
+        document = self._manual_editor_document.document_object
+        current = editor_documents.clip_by_id(document, clip_id) if document else None
+        if manual_media_layers.is_media_clip(current):
+            video = self._editor_video()
+            if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
+                return False
+            values = {key: value for key, value in values.items()
+                      if key in {"muted", "volume_percent", "fade_in_ms", "fade_out_ms"}}
+            if not manual_media_layers.has_audio(current):
+                return False
         allowed = {
             "start_ms",
             "duration_ms",
@@ -6802,6 +7469,11 @@ class HaizFlowController(QObject):
         model = getattr(self, "_manual_editor_document", None)
         document = model.document_object if model else None
         track = next((item for item in document.tracks if item.track_id == track_id), None) if document else None
+        if track and (manual_images.is_visual_track(track.track_id)
+                      or track.track_id.startswith(manual_media_layers.AUDIO_PREFIX)):
+            video = self._editor_video()
+            if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
+                return False
         if track and track.kind == "ocr":
             video = self._editor_video()
             if not video or self._processing_queue.contains(video.video_id):

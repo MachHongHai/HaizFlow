@@ -6,6 +6,7 @@ from bisect import bisect_right
 from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
 
 from haizflow.pipeline.text_overlay_sprite import render_text_overlay_sprite, sprite_key
+from haizflow.services.manual_images import ordered_overlays
 from haizflow.core.interval_index import IntervalIndex
 from haizflow.services import editor_documents
 
@@ -49,6 +50,11 @@ class ManualPreviewCompositionController(QObject):
     def overlays(self) -> list:
         return list(self._frame["overlays"])
 
+    @Slot()
+    def refreshTitleCanvas(self) -> None:
+        if any(clip.track_id == "titles" for clip in self._overlay_clips):
+            self.refresh()
+
     @Slot(float)
     def setTime(self, seconds: float) -> None:
         next_time = max(0, round(float(seconds or 0) * 1000))
@@ -62,11 +68,7 @@ class ManualPreviewCompositionController(QObject):
         # Index document edits, not every playback tick. Long projects can
         # contain thousands of captions/voice clips that never render here.
         document = self._model.document_object
-        visible_tracks = {track.track_id for track in document.tracks if track.visible} if document else set()
-        self._overlay_clips = [
-            clip for clip in document.clips
-            if clip.track_id == "overlays" and clip.track_id in visible_tracks and clip.enabled
-        ] if document else []
+        self._overlay_clips = ordered_overlays(document)
         self._assets = {asset.asset_id: asset for asset in document.assets} if document else {}
         self._decisions = sorted(
             (item for item in document.sequence.edit_decisions if item.source_end_ms > item.source_start_ms),
@@ -83,18 +85,36 @@ class ManualPreviewCompositionController(QObject):
             source = self._assets.get(document.sequence.source_asset_id)
             width = max(1, int(source.width if source else 0) or 1920)
             height = max(1, int(source.height if source else 0) or 1080)
+            title_dimensions = (width, height)
+            if any(clip.track_id == "titles" for clip in self._overlay_clips):
+                from haizflow.pipeline.render import _crop_geometry, effective_output_format
+                from haizflow.services import video_store
+
+                video = video_store.get_video(document.video_id)
+                if video is not None:
+                    if effective_output_format(width, height, video.output_format, video.crop) != "keep_ratio":
+                        title_dimensions = (1080, 1920)
+                    else:
+                        _, _, cropped_width, cropped_height = _crop_geometry(width, height, video.crop)
+                        title_dimensions = (max(2, int(cropped_width) // 2 * 2), max(2, int(cropped_height) // 2 * 2))
             for clip in self._overlay_clips:
                 asset = self._assets.get(clip.asset_id)
                 asset_payload = asset.model_dump() if asset else {}
                 asset_payload["sourceUrl"] = QUrl.fromLocalFile(asset.path) if asset and asset.path else QUrl()
                 style = editor_documents.resolved_text_style(document, clip) if clip.kind == "text" else None
-                key = sprite_key(clip.name, style, width, height) if style else ""
+                clip_width, clip_height = width, height
+                if style and clip.track_id == "titles":
+                    from haizflow.services.manual_titles import canvas_style
+
+                    clip_width, clip_height = title_dimensions
+                    style = canvas_style(style, clip_width, clip_height)
+                key = sprite_key(clip.name, style, clip_width, clip_height) if style else ""
                 payload = {
                     **clip.model_dump(exclude={"transform", "keyframes"}),
                     "asset": asset_payload,
                     "style": style.model_dump() if style else {},
-                    "referenceWidth": width,
-                    "referenceHeight": height,
+                    "referenceWidth": clip_width,
+                    "referenceHeight": clip_height,
                 }
                 self._overlay_payloads.append((clip, payload, clip.transform.model_dump(), key, style))
                 self._keyframe_indices[clip.clip_id] = editor_documents.keyframe_index(clip)

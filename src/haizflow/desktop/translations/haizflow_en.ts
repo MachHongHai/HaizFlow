@@ -688,6 +688,7 @@
 </context>
 <context>
     <name>AudioClipInspector</name>
+    <message><source>Giọng đọc</source><translation>Voiceover</translation></message>
     <message>
         <location filename="../qml/AudioClipInspector.qml" line="+26"/>
         <source>Âm thanh</source>
@@ -1814,6 +1815,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>EditorDockGroup</name>
+    <message><source>Tư liệu</source><translation>Media</translation></message>
+    <message><source>Mở bảng bên</source><translation>Show side panel</translation></message>
+    <message><source>Thu gọn bảng bên</source><translation>Collapse side panel</translation></message>
     <message>
         <location filename="../qml/EditorDockGroup.qml" line="+21"/>
         <source>Công cụ</source>
@@ -1972,6 +1976,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>Main</name>
+    <message><source>Đang xuất âm thanh</source><translation>Exporting audio</translation></message>
     <message><source>Đang dựng video</source><translation>Rendering video</translation></message>
     <message><source>Đang hoàn thiện và lưu video</source><translation>Finalizing and saving video</translation></message>
     <message><source>Đang chuẩn bị xuất</source><translation>Preparing export</translation></message>
@@ -2083,6 +2088,14 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualComparePreview</name>
+    <message><source>Lùi một khung hình</source><translation>Previous frame</translation></message>
+    <message><source>Tiến một khung hình</source><translation>Next frame</translation></message>
+    <message><source>So sánh</source><translation>Compare</translation></message>
+    <message><source>Thu nhỏ khung xem</source><translation>Zoom out of preview</translation></message>
+    <message><source>Phóng to khung xem</source><translation>Zoom into preview</translation></message>
+    <message><source>Tùy chọn tua</source><translation>Seek options</translation></message>
+    <message><source>Tua lùi %1 giây</source><translation>Back %1 seconds</translation></message>
+    <message><source>Tua tới %1 giây</source><translation>Forward %1 seconds</translation></message>
     <message><source>Áp dụng</source><translation>Apply</translation></message>
     <message><source>Bỏ thay đổi</source><translation>Discard changes</translation></message>
     <message>
@@ -2180,6 +2193,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualEditorToolbar</name>
+    <message><source>Thêm chữ</source><translation>Add title</translation></message>
+    <message><source>Đặt điểm chuyển động</source><translation>Add motion keyframe</translation></message>
+    <message><source>Xóa điểm chuyển động</source><translation>Remove motion keyframe</translation></message>
     <message><source>Chia đoạn tại vị trí phát (S)</source><translation>Split segment at playhead (S)</translation></message>
     <message><source>Thu nhỏ preview</source><translation>Zoom out preview</translation></message>
     <message><source>Phóng to preview</source><translation>Zoom in preview</translation></message>
@@ -2247,6 +2263,10 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualSelectionPanel</name>
+    <message><source>Chọn một đoạn trên timeline để chỉnh.</source><translation>Select a clip on the timeline to edit it.</translation></message>
+    <message><source>Chữ trên video</source><translation>Video title</translation></message>
+    <message><source>Chỉnh chữ…</source><translation>Edit title…</translation></message>
+    <message><source>Xóa chữ</source><translation>Remove title</translation></message>
     <message>
         <location filename="../qml/ManualSelectionPanel.qml" line="+33"/>
         <source>Chọn phụ đề hoặc âm thanh trên timeline để chỉnh.</source>
@@ -2523,6 +2543,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualSubtitleToolPanel</name>
+    <message><source>Chỉ câu cần kiểm tra</source><translation>Only cues to review</translation></message>
     <message><source>Mở rộng</source><translation>Expand editor</translation></message>
     <message><source>Nội dung</source><translation>Content</translation></message>
     <message><source>Kiểu chữ</source><translation>Style</translation></message>
@@ -2571,6 +2592,10 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualToolNavigator</name>
+    <message><source>Tệp phụ đề</source><translation>Subtitle files</translation></message>
+    <message><source>Nhập SRT…</source><translation>Import SRT…</translation></message>
+    <message><source>Xuất SRT…</source><translation>Export SRT…</translation></message>
+    <message><source>Xóa SRT</source><translation>Remove SRT</translation></message>
     <message>
         <location filename="../qml/ManualToolNavigator.qml" line="+52"/>
         <source>Lỗi</source>
@@ -2785,6 +2810,14 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualWorkspace</name>
+    <message><source>Chưa thể cập nhật bản ghép</source><translation>Could not update the assembly</translation></message>
+    <message><source>Kiểm tra vị trí cắt hoặc số đoạn trên hàng Video chính.</source><translation>Check the cut position or number of clips on Main video.</translation></message>
+    <message><source>Dự án đã thay đổi. Hãy thử lại.</source><translation>The project changed. Try again.</translation></message>
+    <message><source>Kiểm tra tệp nguồn và dung lượng ổ đĩa. Bản dựng trước vẫn được giữ.</source><translation>Check the source files and free disk space. The previous cut was kept.</translation></message>
+    <message><source>Đang ghép video…</source><translation>Assembling video…</translation></message>
+    <message><source>Đã giữ kết quả của đoạn đầu. Đoạn nối thêm chưa được xử lý.</source><translation>Existing results were kept. The appended section has not been processed.</translation></message>
+    <message><source>Bản ghép · %1 đoạn</source><translation>Assembly · %1 clips</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
     <message>
         <source>Xuất SRT</source>
         <translation>Export SRT</translation>
@@ -2958,6 +2991,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>NavigationRail</name>
+    <message><source>Thư viện</source><translation>Library</translation></message>
     <message>
         <location filename="../qml/NavigationRail.qml" line="+70"/>
         <source>Trang chủ</source>
@@ -3342,6 +3376,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ProjectHeaderActions</name>
+    <message><source>Mở phụ đề bản trước</source><translation>Open previous captions</translation></message>
+    <message><source>Bố cục video…</source><translation>Video layout…</translation></message>
     <message>
         <location filename="../qml/ProjectHeaderActions.qml" line="+9"/>
         <source>Mở thư mục dự án</source>
@@ -4597,6 +4633,24 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitleTimeline</name>
+    <message><source>Dán tại vị trí phát</source><translation>Paste at playhead</translation></message>
+    <message><source>Đổi thời điểm…</source><translation>Change time…</translation></message>
+    <message><source>Sửa mốc ghi chú…</source><translation>Edit note marker…</translation></message>
+    <message><source>Xóa mốc ghi chú</source><translation>Delete note marker</translation></message>
+    <message><source>Tách tại vị trí phát</source><translation>Split at playhead</translation></message>
+    <message><source>Sao chép</source><translation>Copy</translation></message>
+    <message><source>Nhân bản</source><translation>Duplicate</translation></message>
+    <message><source>Xóa và khép khoảng trống</source><translation>Delete and close gap</translation></message>
+    <message><source>Xóa điểm chuyển động</source><translation>Remove motion keyframe</translation></message>
+    <message><source>%1%</source><translation>%1%</translation></message>
+    <message><source>Thu về vừa timeline</source><translation>Fit timeline</translation></message>
+    <message><source>Mức zoom %1 · Thu về vừa timeline</source><translation>Zoom %1 · Fit timeline</translation></message>
+    <message><source>Video chính</source><translation>Main video</translation></message>
+    <message><source>Hình &amp; chữ</source><translation>Visuals &amp; titles</translation></message>
+    <message><source>Lời thoại</source><translation>Dialogue</translation></message>
+    <message><source>Âm thanh</source><translation>Audio</translation></message>
+    <message><source>Vùng che phụ đề</source><translation>Subtitle masking</translation></message>
+    <message><source>Chữ</source><translation>Titles</translation></message>
     <message><source>Đoạn %1</source><translation>Segment %1</translation></message>
     <message><source>Chia tại vị trí phát</source><translation>Split at playhead</translation></message>
     <message><source>Xóa đoạn</source><translation>Delete segment</translation></message>
@@ -4666,6 +4720,17 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>TrackHeader</name>
+    <message><source>%1 · %2 đoạn</source><translation>%1 · %2 clips</translation></message>
+    <message><source>Đổi tên hàng…</source><translation>Rename track…</translation></message>
+    <message><source>Mở khóa hàng</source><translation>Unlock track</translation></message>
+    <message><source>Khóa hàng</source><translation>Lock track</translation></message>
+    <message><source>%1 · Đã khóa</source><translation>%1 · Locked</translation></message>
+    <message><source>Phụ đề</source><translation>Subtitles</translation></message>
+    <message><source>Giọng đọc</source><translation>Voiceover</translation></message>
+    <message><source>Tùy chọn lớp</source><translation>Track options</translation></message>
+    <message><source>Tùy chọn lớp · %1</source><translation>Track options · %1</translation></message>
+    <message><source>Đưa lớp lên</source><translation>Move layer up</translation></message>
+    <message><source>Đưa lớp xuống</source><translation>Move layer down</translation></message>
     <message><source>Xóa lớp</source><translation>Delete layer</translation></message>
     <message><source>Ẩn lớp</source><translation>Hide layer</translation></message>
     <message><source>Hiện lớp</source><translation>Show layer</translation></message>
@@ -4973,6 +5038,15 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>VideoExportDialog</name>
+    <message><source>Định dạng</source><translation>Format</translation></message>
+    <message><source>Video · MP4</source><translation>Video · MP4</translation></message>
+    <message><source>Bản phối âm thanh · WAV</source><translation>Audio mix · WAV</translation></message>
+    <message><source>Xuất âm thanh</source><translation>Export audio</translation></message>
+    <message><source>Đường dẫn xuất âm thanh</source><translation>Audio export path</translation></message>
+    <message><source>Vùng chọn · %1 – %2</source><translation>Selection · %1 – %2</translation></message>
+    <message><source>Chỉ phần giữ lại</source><translation>Kept footage only</translation></message>
+    <message><source>Nối phần giữ lại · %1 đoạn</source><translation>Join kept footage · %1 segments</translation></message>
+    <message><source>Bỏ qua khoảng trống trên track Kết quả · %1 trên timeline.</source><translation>Skips gaps on the Result track · %1 on the timeline.</translation></message>
     <message><source>Phạm vi xuất</source><translation>Export range</translation></message>
     <message><source>Toàn bộ video</source><translation>Entire video</translation></message>
     <message><source>Đoạn %1 · %2 – %3</source><translation>Segment %1 · %2 – %3</translation></message>
@@ -5069,6 +5143,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>VideoExportJobsDialog</name>
+    <message><source>Xuất âm thanh</source><translation>Export audio</translation></message>
+    <message><source>Xuất âm thanh chưa hoàn tất</source><translation>Audio export incomplete</translation></message>
+    <message><source>Không thể xuất tệp.</source><translation>Could not export the file.</translation></message>
     <message><source>%1 thành công · %2 lỗi · %3 đã hủy</source><translation>%1 succeeded · %2 failed · %3 cancelled</translation></message>
     <message>
         <location filename="../qml/VideoExportJobsDialog.qml" line="+10"/>
@@ -5684,6 +5761,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitleCueList</name>
+    <message><source>Không có câu cần kiểm tra</source><translation>No cues to review</translation></message>
     <message><source>Tại con trỏ</source><translation>At playhead</translation></message>
     <message><source>Không tìm thấy</source><translation>No matches</translation></message>
     <message><source>Tìm phụ đề…</source><translation>Find captions…</translation></message>
@@ -5995,6 +6073,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>MediaSourceImportButton</name>
+    <message><source>Thư viện</source><translation>Library</translation></message>
+    <message><source>Nhập từ tệp, thư viện, liên kết hoặc dự án tải xuống</source><translation>Import a file, a library item, a link or a download project</translation></message>
     <message><source>Từ dự án tải xuống</source><translation>From download project</translation></message>
 </context>
 <context>
@@ -6006,5 +6086,302 @@ Author and owner of HaizFlow.</translation>
     <message><source>Thử lại</source><translation>Retry</translation></message>
     <message><source>Chờ lượt xuất hiện tại kết thúc để thử lại.</source><translation>Wait for the current export to finish before retrying.</translation></message>
     <message><source>Thử lại các tệp lỗi hoặc đã hủy</source><translation>Retry failed or cancelled files</translation></message>
+</context>
+<context>
+    <name>ManualRangeTools</name>
+    <message><source>Thêm mốc ghi chú (M)</source><translation>Add note marker (M)</translation></message>
+    <message><source>Chia đoạn</source><translation>Split</translation></message>
+    <message><source>Bắt dính</source><translation>Snap</translation></message>
+    <message><source>Vào</source><translation>In</translation></message>
+    <message><source>Ra</source><translation>Out</translation></message>
+    <message><source>Vào %1</source><translation>In %1</translation></message>
+    <message><source>Ra %1</source><translation>Out %1</translation></message>
+    <message><source>Chưa đánh dấu</source><translation>No range marked</translation></message>
+    <message><source>Đi tới thời điểm · %1</source><translation>Go to time · %1</translation></message>
+    <message><source>Chia đoạn tại vị trí phát (S)</source><translation>Split segment at playhead (S)</translation></message>
+    <message><source>Tắt bắt dính</source><translation>Turn snapping off</translation></message>
+    <message><source>Bật bắt dính</source><translation>Turn snapping on</translation></message>
+    <message><source>Tùy chọn vùng</source><translation>Range options</translation></message>
+    <message><source>%1 – %2</source><translation>%1 – %2</translation></message>
+    <message><source>Đi tới thời điểm…</source><translation>Go to time…</translation></message>
+    <message><source>Đi tới thời điểm</source><translation>Go to time</translation></message>
+    <message><source>Mốc thời gian</source><translation>Timecode</translation></message>
+    <message><source>Từ 00:00 đến %1</source><translation>From 00:00 to %1</translation></message>
+    <message><source>Đi tới</source><translation>Go to</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+    <message><source>Đặt điểm vào (I)</source><translation>Set in point (I)</translation></message>
+    <message><source>Đặt điểm ra (O)</source><translation>Set out point (O)</translation></message>
+    <message><source>Tắt phát lặp</source><translation>Stop looping</translation></message>
+    <message><source>Phát lặp vùng</source><translation>Loop range</translation></message>
+    <message><source>Xuất vùng…</source><translation>Export range…</translation></message>
+    <message><source>Bỏ vùng khi xuất</source><translation>Exclude range from export</translation></message>
+    <message><source>Xóa dấu vùng</source><translation>Clear range markers</translation></message>
+</context>
+<context>
+    <name>ManualInsertTools</name>
+    <message><source>Nối vào Video chính</source><translation>Append to Main video</translation></message>
+    <message><source>Chèn vào Video chính</source><translation>Insert into Main video</translation></message>
+    <message><source>Thêm chữ…</source><translation>Add title…</translation></message>
+    <message><source>Thêm vào timeline</source><translation>Add to timeline</translation></message>
+    <message><source>Không thêm được ảnh</source><translation>Could not add image</translation></message>
+    <message><source>Kiểm tra tệp ảnh và số lớp hình trong dự án.</source><translation>Check the image file and the number of visual layers in this project.</translation></message>
+    <message><source>Đang nhập tệp…</source><translation>Importing media…</translation></message>
+    <message><source>Không thêm được tệp</source><translation>Could not add media</translation></message>
+    <message><source>Kiểm tra định dạng tệp và số lớp trong dự án, rồi thử lại.</source><translation>Check the file format and number of layers, then try again.</translation></message>
+    <message><source>Thêm ảnh</source><translation>Add image</translation></message>
+    <message><source>Thêm video chèn</source><translation>Add overlay video</translation></message>
+    <message><source>Thêm âm thanh</source><translation>Add audio</translation></message>
+    <message><source>Chèn vào timeline</source><translation>Insert into timeline</translation></message>
+    <message><source>Thêm phụ đề…</source><translation>Add subtitle…</translation></message>
+    <message><source>Thêm phụ đề</source><translation>Add subtitle</translation></message>
+    <message><source>Bắt đầu tại %1</source><translation>Starts at %1</translation></message>
+    <message><source>Nhập lời thoại…</source><translation>Enter dialogue…</translation></message>
+    <message><source>Nội dung phụ đề</source><translation>Subtitle text</translation></message>
+    <message><source>Tối đa 1.000 ký tự.</source><translation>Up to 1,000 characters.</translation></message>
+    <message><source>Không thêm được phụ đề. Hãy chọn một khoảng trống trên timeline.</source><translation>Could not add subtitle. Choose a gap on the timeline.</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+</context>
+<context>
+    <name>ManualMediaSourceMenu</name>
+    <message><source>Từ tệp…</source><translation>From file…</translation></message>
+    <message><source>Từ Thư viện…</source><translation>From Library…</translation></message>
+</context>
+<context>
+    <name>ManualImageInspector</name>
+    <message><source>Đặt lại biến đổi</source><translation>Reset transform</translation></message>
+    <message><source>Biến đổi</source><translation>Transform</translation></message>
+    <message><source>Góc xoay (°)</source><translation>Rotation (°)</translation></message>
+    <message><source>Đoạn âm thanh</source><translation>Audio clip</translation></message>
+    <message><source>Video chèn</source><translation>Overlay video</translation></message>
+    <message><source>Đưa lớp ra sau</source><translation>Send layer backward</translation></message>
+    <message><source>Đưa lớp ra trước</source><translation>Bring layer forward</translation></message>
+    <message><source>Xóa đoạn âm thanh</source><translation>Remove audio clip</translation></message>
+    <message><source>Xóa video chèn</source><translation>Remove overlay video</translation></message>
+    <message><source>Lớp ảnh</source><translation>Image layer</translation></message>
+    <message><source>Đưa ảnh ra sau</source><translation>Send image backward</translation></message>
+    <message><source>Đưa ảnh ra trước</source><translation>Bring image forward</translation></message>
+    <message><source>Xóa lớp ảnh</source><translation>Remove image layer</translation></message>
+    <message><source>%1 – %2</source><translation>%1 – %2</translation></message>
+    <message><source>Ngang (%)</source><translation>Horizontal (%)</translation></message>
+    <message><source>Dọc (%)</source><translation>Vertical (%)</translation></message>
+    <message><source>Kích thước (%)</source><translation>Scale (%)</translation></message>
+    <message><source>Độ trong suốt (%)</source><translation>Transparency (%)</translation></message>
+</context>
+<context>
+    <name>ManualPositionControls</name>
+    <message><source>Điểm %1/%2</source><translation>Keyframe %1/%2</translation></message>
+    <message><source>Xóa điểm</source><translation>Remove keyframe</translation></message>
+    <message><source>Chuyển động</source><translation>Motion</translation></message>
+    <message><source>Đến điểm chuyển động trước</source><translation>Go to previous motion keyframe</translation></message>
+    <message><source>Đến điểm chuyển động sau</source><translation>Go to next motion keyframe</translation></message>
+    <message><source>Xóa điểm chuyển động</source><translation>Remove motion keyframe</translation></message>
+    <message><source>Đặt điểm đầu trên thanh công cụ, rồi chỉnh lớp ở mốc khác.</source><translation>Add the first keyframe from the toolbar, then edit the layer at another time.</translation></message>
+    <message><source>%1 điểm</source><translation>%1 points</translation></message>
+</context>
+<context>
+    <name>TimelineGroupHeader</name>
+    <message><source>Mở nhóm %1</source><translation>Expand %1</translation></message>
+    <message><source>Thu gọn nhóm %1</source><translation>Collapse %1</translation></message>
+</context>
+<context>
+    <name>InspectorClipSummary</name>
+    <message><source>%1 – %2</source><translation>%1 – %2</translation></message>
+</context>
+<context>
+    <name>OutputSpeedButton</name>
+    <message><source>Tốc độ đầu ra %1</source><translation>Output speed %1</translation></message>
+    <message><source>Tốc độ %1</source><translation>Speed %1</translation></message>
+    <message><source>Tốc độ video khi xuất</source><translation>Export playback speed</translation></message>
+</context>
+<context>
+    <name>PlaybackSpeedButton</name>
+    <message><source>Tốc độ xem</source><translation>Preview speed</translation></message>
+    <message><source>Tốc độ xem %1</source><translation>Preview speed %1</translation></message>
+    <message><source>Tốc độ phát %1</source><translation>Playback speed %1</translation></message>
+</context>
+<context>
+    <name>TimelineLayerGrip</name>
+    <message><source>Đổi thứ tự lớp (↑/↓)</source><translation>Reorder layer (↑/↓)</translation></message>
+</context>
+<context>
+    <name>TimelinePositionMark</name>
+    <message><source>%1 · Kéo để đổi mốc, nhấp phải để xóa</source><translation>%1 · Drag to retime, right-click to remove</translation></message>
+    <message><source>Điểm chuyển động · %1</source><translation>Motion keyframe · %1</translation></message>
+</context>
+<context>
+    <name>ManualVisualHandle</name>
+    <message><source>Kéo để xoay</source><translation>Drag to rotate</translation></message>
+    <message><source>Kéo để đổi kích thước · Alt: giữ tâm</source><translation>Drag to resize · Alt: keep center</translation></message>
+</context>
+<context>
+    <name>ManualLayerAudioControls</name>
+    <message><source>Âm thanh</source><translation>Audio</translation></message>
+    <message><source>Đã tắt tiếng</source><translation>Muted</translation></message>
+    <message><source>Bật tiếng</source><translation>Unmute</translation></message>
+    <message><source>Tắt tiếng</source><translation>Mute</translation></message>
+    <message><source>Âm lượng (%)</source><translation>Volume (%)</translation></message>
+    <message><source>Tăng dần (ms)</source><translation>Fade in (ms)</translation></message>
+    <message><source>Giảm dần (ms)</source><translation>Fade out (ms)</translation></message>
+</context>
+<context>
+    <name>ManualTitleInspector</name>
+    <message><source>Phần …</source><translation>Part …</translation></message>
+    <message><source>Giới thiệu</source><translation>Intro</translation></message>
+    <message><source>Tên nhân vật</source><translation>Lower third</translation></message>
+    <message><source>Nhãn góc</source><translation>Corner label</translation></message>
+    <message><source>Màu nền</source><translation>Background colour</translation></message>
+    <message><source>Độ đậm nền (%)</source><translation>Background opacity (%)</translation></message>
+    <message><source>Căn chữ</source><translation>Text alignment</translation></message>
+    <message><source>Trái</source><translation>Left</translation></message>
+    <message><source>Giữa</source><translation>Centre</translation></message>
+    <message><source>Phải</source><translation>Right</translation></message>
+    <message><source>Phần 1</source><translation>Part 1</translation></message>
+    <message><source>Nhãn vàng</source><translation>Gold badge</translation></message>
+    <message><source>Điện ảnh</source><translation>Cinema</translation></message>
+    <message><source>Dải màu</source><translation>Colour band</translation></message>
+    <message><source>Chữ trần</source><translation>Plain text</translation></message>
+    <message><source>Đóng phần chỉnh chữ</source><translation>Close title editor</translation></message>
+    <message><source>Xóa chữ</source><translation>Delete title</translation></message>
+    <message><source>Mẫu chữ</source><translation>Title styles</translation></message>
+    <message><source>Thời gian, vị trí và kiểu chữ</source><translation>Timing, position and style</translation></message>
+    <message><source>Thêm vào timeline</source><translation>Add to timeline</translation></message>
+    <message><source>Kiểm tra lại thời gian xuất hiện của chữ.</source><translation>Check the title start and end times.</translation></message>
+    <message><source>Chỉnh chữ</source><translation>Edit title</translation></message>
+    <message><source>Thêm chữ</source><translation>Add title</translation></message>
+    <message><source>Ví dụ: Phần 2</source><translation>Example: Part 2</translation></message>
+    <message><source>Nội dung chữ</source><translation>Title text</translation></message>
+    <message><source>Bắt đầu</source><translation>Start</translation></message>
+    <message><source>Kết thúc</source><translation>End</translation></message>
+    <message><source>Thời điểm bắt đầu</source><translation>Start time</translation></message>
+    <message><source>Thời điểm kết thúc</source><translation>End time</translation></message>
+    <message><source>Ngang (%)</source><translation>Horizontal (%)</translation></message>
+    <message><source>Dọc (%)</source><translation>Vertical (%)</translation></message>
+    <message><source>Vị trí ngang</source><translation>Horizontal position</translation></message>
+    <message><source>Vị trí dọc</source><translation>Vertical position</translation></message>
+    <message><source>Cỡ chữ</source><translation>Text size</translation></message>
+    <message><source>Màu chữ</source><translation>Text colour</translation></message>
+    <message><source>Đậm</source><translation>Bold</translation></message>
+    <message><source>Nội dung tối đa 160 ký tự.</source><translation>Use up to 160 characters.</translation></message>
+    <message><source>Lưu</source><translation>Save</translation></message>
+    <message><source>Không lưu được chữ. Kiểm tra video và số lớp chữ.</source><translation>Could not save the title. Check the video and number of titles.</translation></message>
+</context>
+<context>
+    <name>ManualLayoutDialog</name>
+    <message><source>Bố cục video</source><translation>Video layout</translation></message>
+    <message><source>Bố cục đã lưu</source><translation>Saved layouts</translation></message>
+    <message><source>Chưa có bố cục đã lưu.</source><translation>No saved layouts yet.</translation></message>
+    <message><source>Xóa bố cục đã lưu</source><translation>Delete saved layout</translation></message>
+    <message><source>Lưu bố cục hiện tại</source><translation>Save current layout</translation></message>
+    <message><source>Lưu khung hình, kiểu phụ đề và các lớp chữ để dùng cho video khác.</source><translation>Save the frame, subtitle style and titles for another video.</translation></message>
+    <message><source>Tên bố cục</source><translation>Layout name</translation></message>
+    <message><source>Lưu</source><translation>Save</translation></message>
+    <message><source>Đã lưu bố cục.</source><translation>Layout saved.</translation></message>
+    <message><source>Không lưu được. Thử một tên khác hoặc kiểm tra video.</source><translation>Could not save. Try another name or check the video.</translation></message>
+    <message><source>Xóa bố cục đã lưu?</source><translation>Delete this saved layout?</translation></message>
+    <message><source>Các dự án đã áp dụng bố cục này sẽ không thay đổi.</source><translation>Projects already using this layout will not change.</translation></message>
+    <message><source>Không xóa được bố cục.</source><translation>Could not delete the layout.</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+    <message><source>Xóa</source><translation>Delete</translation></message>
+    <message><source>Đóng</source><translation>Close</translation></message>
+    <message><source>Áp dụng</source><translation>Apply</translation></message>
+    <message><source>Không áp dụng được bố cục cho video này.</source><translation>Could not apply the layout to this video.</translation></message>
+</context>
+<context>
+    <name>MediaLibraryPage</name>
+    <message><source>Thư viện</source><translation>Library</translation></message>
+    <message><source>Ảnh, video và âm thanh dùng lại trong các dự án.</source><translation>Images, video and audio to reuse across projects.</translation></message>
+</context>
+<context>
+    <name>MediaLibraryButton</name>
+    <message><source>Thư viện</source><translation>Library</translation></message>
+</context>
+<context>
+    <name>MediaLibraryBrowser</name>
+    <message><source>Ảnh</source><translation>Images</translation></message>
+    <message><source>Video</source><translation>Video</translation></message>
+    <message><source>Âm thanh</source><translation>Audio</translation></message>
+    <message><source>%1 GB</source><translation>%1 GB</translation></message>
+    <message><source>%1 MB</source><translation>%1 MB</translation></message>
+    <message><source>%1 KB</source><translation>%1 KB</translation></message>
+    <message><source>Tìm theo tên tệp</source><translation>Search by file name</translation></message>
+    <message><source>Thêm tệp</source><translation>Add files</translation></message>
+    <message><source>Tất cả</source><translation>All</translation></message>
+    <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
+    <message><source>Đang mở thư viện…</source><translation>Loading library…</translation></message>
+    <message><source>Không tìm thấy tệp phù hợp</source><translation>No matching files</translation></message>
+    <message><source>Chưa có tệp phù hợp. Bấm Thêm tệp để bắt đầu.</source><translation>No compatible files yet. Select Add files to get started.</translation></message>
+    <message><source>Đang thêm tệp…</source><translation>Adding files…</translation></message>
+    <message><source>Đang xóa khỏi thư viện…</source><translation>Removing from library…</translation></message>
+    <message><source>Không thể hoàn tất thao tác với thư viện.</source><translation>Could not complete the library action.</translation></message>
+    <message><source>Đã thêm %1 · Trùng %2 · Không đọc được %3</source><translation>%1 added · %2 duplicates · %3 unreadable</translation></message>
+    <message><source>%1 tệp</source><translation>%1 files</translation></message>
+    <message><source>Xóa khỏi thư viện</source><translation>Remove from library</translation></message>
+    <message><source>Xóa khỏi thư viện?</source><translation>Remove from the library?</translation></message>
+    <message><source>Xóa “%1” khỏi thư viện. Tệp gốc và các bản đã nhập vào dự án được giữ lại.</source><translation>Remove “%1” from the library. The original and any project copies are kept.</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+    <message><source>Xóa</source><translation>Remove</translation></message>
+</context>
+<context>
+    <name>MediaLibraryPreview</name>
+    <message><source>Xem trước</source><translation>Preview</translation></message>
+    <message><source>Dừng</source><translation>Stop</translation></message>
+    <message><source>Bật tiếng</source><translation>Unmute</translation></message>
+    <message><source>Tắt tiếng</source><translation>Mute</translation></message>
+    <message><source>Chọn một mục để xem trước</source><translation>Select an item to preview</translation></message>
+    <message><source>Nghe thử âm thanh</source><translation>Listen to audio</translation></message>
+    <message><source>Không mở được ảnh</source><translation>Could not open image</translation></message>
+    <message><source>Bấm Phát để xem video</source><translation>Select Play to watch the video</translation></message>
+    <message><source>Tạm dừng</source><translation>Pause</translation></message>
+    <message><source>Phát</source><translation>Play</translation></message>
+    <message><source>Vị trí phát</source><translation>Playback position</translation></message>
+    <message><source>Không phát được bản xem trước của tệp này.</source><translation>Could not play the preview for this file.</translation></message>
+</context>
+<context>
+    <name>MediaLibraryPickerLoader</name>
+    <message><source>Chọn ảnh từ Thư viện</source><translation>Choose an image from Library</translation></message>
+    <message><source>Chọn video từ Thư viện</source><translation>Choose a video from Library</translation></message>
+    <message><source>Chọn âm thanh từ Thư viện</source><translation>Choose audio from Library</translation></message>
+    <message><source>Chọn từ thư viện</source><translation>Choose from library</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+    <message><source>Sử dụng</source><translation>Use</translation></message>
+    <message><source>Tệp không còn khả dụng. Hãy chọn tệp khác.</source><translation>The file is no longer available. Choose another file.</translation></message>
+</context>
+<context>
+    <name>TimelineTextEditDialog</name>
+    <message><source>Đổi tên hàng</source><translation>Rename track</translation></message>
+    <message><source>Đổi thời điểm chuyển động</source><translation>Change keyframe time</translation></message>
+    <message><source>Sửa mốc ghi chú</source><translation>Edit note marker</translation></message>
+    <message><source>Thêm mốc ghi chú</source><translation>Add note marker</translation></message>
+    <message><source>Tên</source><translation>Name</translation></message>
+    <message><source>Thời điểm</source><translation>Time</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+    <message><source>Lưu</source><translation>Save</translation></message>
+</context>
+<context>
+    <name>ManualProjectMediaPanel</name>
+    <message><source>Mở Thư viện</source><translation>Open Library</translation></message>
+    <message><source>Thêm ảnh</source><translation>Add image</translation></message>
+    <message><source>Thêm video chèn</source><translation>Add overlay video</translation></message>
+    <message><source>Thêm âm thanh</source><translation>Add audio</translation></message>
+    <message><source>Trong dự án</source><translation>In this project</translation></message>
+    <message><source>Video nguồn</source><translation>Source video</translation></message>
+    <message><source>Chọn video nguồn</source><translation>Choose source video</translation></message>
+    <message><source>Không tìm thấy tệp của đoạn đã chọn.</source><translation>The selected clip's file is missing.</translation></message>
+    <message><source>Tìm lại tệp…</source><translation>Locate file…</translation></message>
+</context>
+<context>
+    <name>TimelineAudioFadeHandle</name>
+    <message><source>Tăng dần · %1 ms</source><translation>Fade in · %1 ms</translation></message>
+    <message><source>Giảm dần · %1 ms</source><translation>Fade out · %1 ms</translation></message>
+</context>
+<context>
+    <name>MainTrackClipMenu</name>
+    <message><source>Đi tới đầu đoạn</source><translation>Go to clip start</translation></message>
+    <message><source>Đi tới cuối đoạn</source><translation>Go to clip end</translation></message>
+    <message><source>Nhân bản đoạn</source><translation>Duplicate clip</translation></message>
+    <message><source>Tách tại vị trí phát</source><translation>Split at playhead</translation></message>
+    <message><source>Đưa về trước</source><translation>Move earlier</translation></message>
+    <message><source>Đưa về sau</source><translation>Move later</translation></message>
+    <message><source>Xóa đoạn</source><translation>Delete clip</translation></message>
 </context>
 </TS>

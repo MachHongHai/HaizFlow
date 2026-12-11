@@ -153,6 +153,7 @@ AppSurface {
             Layout.preferredWidth: 132
             enabled: AppController.canEditSelectedVideo
             onFileRequested: AppController.browseVideo()
+            onLibraryMediaChosen: path => AppController.importLibrarySource(path)
             onLinkRequested: root.requestUrlImport()
             onDownloadProjectRequested: root.requestDownloadProjectImport()
         }
@@ -163,6 +164,7 @@ AppSurface {
             iconGlyph: "\uE8B7"
             enabled: AppController.canEditSelectedVideo
             onFileRequested: AppController.browseVideo()
+            onLibraryMediaChosen: path => AppController.importLibrarySource(path)
             onLinkRequested: root.requestUrlImport()
             onDownloadProjectRequested: root.requestDownloadProjectImport()
         }

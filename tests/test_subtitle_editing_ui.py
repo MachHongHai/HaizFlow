@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, Qt, QUrl, Property, Slot, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, Qt, QUrl, Property, Slot, Signal
 from PySide6.QtGui import QFontDatabase, QGuiApplication, QInputMethodEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlPropertyMap, QQmlExpression
 from PySide6.QtQuick import QQuickItem
@@ -51,6 +51,7 @@ class SubtitleEditingUiTests(unittest.TestCase):
         self.component = component
         component.setData((f'''import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import "{QML_DIR.as_uri()}"
 ApplicationWindow {{ id: root; width: 1120; height: 720; visible: true; color: Theme.window
 {content}
@@ -61,6 +62,95 @@ ApplicationWindow {{ id: root; width: 1120; height: 720; visible: true; color: T
         QQmlEngine.setObjectOwnership(self.window, QQmlEngine.CppOwnership)
         QTest.qWait(80)
         return self.window
+
+    def test_named_timeline_note_dialog_accepts_precise_time_without_touching_clip_state(self):
+        window = self.create_window('''
+property var submittedNote: []
+TimelineTextEditDialog {
+    durationMs: 3000
+    onSubmitted: (request, value, ms) => { root.submittedNote = [request.kind, value, ms]; }
+    Component.onCompleted: edit({kind: "note", id: "", name: "", timeMs: 1234})
+}
+''')
+        name = window.findChild(QQuickItem, "timelineTextName")
+        time_input = window.findChild(QQuickItem, "timelineTextTime")
+        save = window.findChild(QQuickItem, "timelineTextSave")
+        self.assertFalse(save.isEnabled())
+        name.setProperty("text", "  Cảnh chính  ")
+        time_input.setProperty("text", "00:03.200")
+        self.assertFalse(save.isEnabled())
+        time_input.setProperty("text", "00:01.234")
+        self.assertTrue(save.isEnabled())
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         save.mapToScene(QPointF(save.width() / 2, save.height() / 2)).toPoint())
+        self.assertEqual(window.property("submittedNote").toVariant(), ["note", "Cảnh chính", 1234])
+
+    def test_review_filter_emits_the_original_index_and_keeps_the_full_cue_data(self):
+        window = self.create_window('''
+property int selectedCue: -1
+SubtitleCueList {
+    anchors.fill: parent
+    segments: [{text: "normal"}, {text: "flag one"}, {text: "normal"}, {text: "flag two"}]
+    reviewIndices: [1, 3]
+    selectedIndex: root.selectedCue
+    onSegmentSelected: index => { root.selectedCue = index; }
+}
+''')
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        first_flag = visual(window.contentItem(), "subtitleCue_1")
+        self.assertIsNotNone(first_flag)
+        self.assertIsNone(visual(window.contentItem(), "subtitleCue_0"))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         first_flag.mapToScene(QPointF(30, 23)).toPoint())
+        self.assertEqual(window.property("selectedCue"), 1)
+        first_flag.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Down)
+        self.assertEqual(window.property("selectedCue"), 3)
+
+    def test_dragging_primary_clip_requests_reorder_not_secondary_clip_movement(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+property var calls: []
+property string picked: ""
+SubtitleTimeline {
+    anchors.fill: parent
+    duration: 5
+    mainTrackEditable: true
+    selectedMainClip: root.picked
+    editorClips: [
+        {clip_id: "first", main_source: true, track_id: "source-video", start_ms: 0, duration_ms: 1500},
+        {clip_id: "second", main_source: true, track_id: "source-video", start_ms: 1500, duration_ms: 3500}
+    ]
+    onMainClipSelected: id => { root.picked = id; }
+    onMainClipCommand: (command, id, value) => { root.calls = [...root.calls, [command, id, value]]; }
+    onClipMoveCommitted: (id, ms, track) => { root.calls = [...root.calls, ["wrong-clip", id]]; }
+}
+''')
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        first = visual(window.contentItem(), "timelineSourceClip-first")
+        second = visual(window.contentItem(), "timelineSourceClip-second")
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        start = first.mapToScene(QPointF(first.width() / 2, first.height() / 2)).toPoint()
+        end = second.mapToScene(QPointF(second.width() * .85, second.height() / 2)).toPoint()
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, end)
+        self.assertEqual(window.property("calls").toVariant(), [])
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertEqual(window.property("picked"), "first")
+        self.assertEqual(window.property("calls").toVariant(), [["move", "first", 1]])
 
     def test_dialog_save_stays_open_and_footer_does_not_move_across_segments(self):
         window = self.create_window('''
@@ -125,7 +215,11 @@ ManualEditorToolbar {
 }
 ''')
         group = window.findChild(QQuickItem, "manualHistoryGroup")
-        export = window.findChild(QQuickItem, "manualExportButton")
+        output = window.findChild(QQuickItem, "manualOutputControlsGroup")
+        insert = window.findChild(QQuickItem, "manualInsertButton")
+        keyframe = window.findChild(QQuickItem, "manualAddPositionPoint")
+        self.assertEqual(insert.parentItem(), group)
+        self.assertEqual(keyframe.parentItem(), group)
         for width in (800, 1120, 1600):
             window.setWidth(width)
             QTest.qWait(30)
@@ -134,7 +228,810 @@ ManualEditorToolbar {
                                        width / 2, delta=1)
             self.assertGreaterEqual(group.mapToScene(QPointF()).x(), 0)
             self.assertLess(group.mapToScene(QPointF()).x() + group.width(),
-                            export.mapToScene(QPointF()).x())
+                            output.mapToScene(QPointF()).x())
+
+    def test_manual_range_timecode_and_keyboard_jump(self):
+        window = self.create_window('''
+SubtitleTimeline {
+    objectName: "testManualTimeline"
+    anchors.fill: parent
+    anchors.topMargin: 310
+    duration: 99
+    showTimelineToolbar: true
+    workRangeStart: region.startMs / 1000
+    workRangeEnd: region.endMs / 1000
+    toolbarContent: ManualRangeTools {
+        id: region
+        Layout.fillWidth: true
+        positionSeconds: 4.25
+        durationSeconds: 99
+        exportEnabled: true
+        splitEnabled: true
+        property int splits: 0
+        onSplitRequested: splits++
+        onSnappingToggled: snappingEnabled = !snappingEnabled
+        property int titleIn: -1
+        property int titleOut: -1
+        property int exportedStart: -1
+        property int excludedEnd: -1
+        onTitleRequested: (start, end) => { titleIn = start; titleOut = end; }
+        onRangeExportRequested: (start, end) => { exportedStart = start; }
+        onRangeExcludeRequested: (start, end) => { excludedEnd = end; }
+        onPositionRequested: seconds => { positionSeconds = seconds; }
+    }
+}
+''')
+        tools = window.findChild(QQuickItem, "manualRangeTools")
+        toolbar = window.findChild(QQuickItem, "timelineToolbar")
+        zoom = window.findChild(QQuickItem, "timelineZoomInButton")
+        self.assertAlmostEqual(zoom.mapToScene(QPointF(0, zoom.height() / 2)).y(),
+                               toolbar.mapToScene(QPointF(0, toolbar.height() / 2)).y(), delta=1)
+
+        icons = [window.findChild(QQuickItem, name) for name in (
+            "timelineZoomOutButton", "timelineZoomInButton", "manualSplitResultButton",
+            "timelineSnapButton", "timelineJumpButton",
+            "timelineMarkInButton", "timelineMarkOutButton", "timelineLoopRangeButton",
+            "timelineRangeActionsButton", "timelineZoomFitButton",
+        )]
+        def geometry():
+            QTest.qWait(40)
+            return [(icon.mapToScene(QPointF()).x(), icon.width()) for icon in icons]
+
+        initial_geometry = geometry()
+        jump = tools.findChild(QQuickItem, "timelineJumpButton")
+        status = tools.findChild(QQuickItem, "timelineRangeReadout")
+        self.assertEqual(jump.property("text"), "00:04.250")
+        self.assertEqual(status.property("text"), "Chưa đánh dấu")
+        self.assertLess(jump.mapToScene(QPointF()).x(), zoom.mapToScene(QPointF()).x())
+
+        def click(name):
+            button = tools.findChild(QQuickItem, name)
+            self.assertTrue(button.isEnabled(), name)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint())
+
+        export = tools.findChild(QQuickItem, "timelineExportRangeButton")
+        self.assertFalse(export.isEnabled())
+        click("manualSplitResultButton")
+        self.assertEqual(tools.property("splits"), 1)
+        click("timelineSnapButton")
+        self.assertFalse(tools.property("snappingEnabled"))
+        click("timelineMarkInButton")
+        self.assertIn("00:04.250", status.property("text"))
+        self.assertFalse(export.isEnabled())
+        self.assertEqual(geometry(), initial_geometry, "Placing one marker moved the toolbar icons.")
+        tools.setProperty("positionSeconds", 15)
+        click("timelineMarkOutButton")
+        self.assertEqual(geometry(), initial_geometry, "Completing the range moved the toolbar icons.")
+        self.assertTrue(tools.property("hasRange"))
+        self.assertIn("00:15.000", status.property("text"))
+        self.assertEqual((tools.property("startMs"), tools.property("endMs")), (4250, 15000))
+        tools.requestTitle()
+        self.assertEqual((tools.property("titleIn"), tools.property("titleOut")), (4250, 15000))
+        click("timelineLoopRangeButton")
+        self.assertTrue(tools.property("looping"))
+        for action in ("timelineExportRangeButton", "timelineExcludeRangeButton"):
+            click("timelineRangeActionsButton")
+            QTest.qWait(130)
+            self.assertTrue(tools.findChild(QQuickItem, action).isVisible())
+            click(action)
+            QTest.qWait(130)
+        self.assertEqual((tools.property("exportedStart"), tools.property("excludedEnd")), (4250, 15000))
+        tools.setProperty("exportEnabled", False)
+        self.assertFalse(export.isEnabled())
+        tools.setProperty("exportEnabled", True)
+        if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-timeline-toolbar.png")))
+        dialog = tools.findChild(QObject, "manualJumpDialog")
+        click("timelineJumpButton")
+        QTest.qWait(250)
+        field = dialog.findChild(QQuickItem, "manualJumpTimecode")
+        self.assertTrue(field.hasActiveFocus())
+        field.setProperty("text", "01:58.125")
+        QTest.keyClick(window, Qt.Key_Return)
+        self.assertTrue(dialog.property("visible"))
+        field.setProperty("text", "01:23,125")
+        QTest.keyClick(window, Qt.Key_Return)
+        QTest.qWait(180)
+        self.assertFalse(dialog.property("visible"))
+        self.assertEqual(tools.property("positionSeconds"), 83.125)
+        self.assertFalse(tools.property("looping"))
+        click("timelineRangeActionsButton")
+        QTest.qWait(130)
+        click("timelineClearRangeButton")
+        self.assertFalse(tools.property("hasRange"))
+        self.assertEqual(geometry(), initial_geometry, "Clearing the range moved the toolbar icons.")
+        tools.setProperty("positionSeconds", 98)
+        tools.requestTitle()
+        self.assertEqual((tools.property("titleIn"), tools.property("titleOut")), (98000, 99000))
+        timeline = window.findChild(QQuickItem, "testManualTimeline")
+        zoom.clicked.emit()
+        QTest.qWait(80)
+        self.assertGreater(timeline.property("zoomFactor"), 1)
+        window.findChild(QQuickItem, "timelineZoomFitButton").clicked.emit()
+        QTest.qWait(80)
+        self.assertEqual(timeline.property("zoomFactor"), 1)
+        for width in (680, 800, 1120, 1600):
+            window.setWidth(width)
+            QTest.qWait(40)
+            self.assertLessEqual(zoom.mapToScene(QPointF(zoom.width(), 0)).x(), window.width(),
+                                 (width, window.width(), toolbar.width(), tools.width()))
+            self.assertGreaterEqual(jump.mapToScene(QPointF()).x(),
+                tools.findChild(QQuickItem, "timelineRangeActionsButton").mapToScene(QPointF(34, 0)).x())
+        timeline.setProperty("showTimelineToolbar", False)
+        self.assertFalse(toolbar.isVisible())
+        self.assertTrue(zoom.isVisible())
+
+    def test_insert_menu_creates_caption_and_imports_image_at_playhead(self):
+        window = self.create_window('''
+QtObject {
+    id: backend
+    objectName: "insertBackend"
+    property var added: []
+    signal appAlertRequested(string title, string message, string severity)
+    signal manualMediaImportFinished(string videoId, string sourceKey, string id)
+    function addManualSubtitle(video, key, ms, text) {
+        if (video !== "video" || key !== "source")
+            return "";
+        added = [video, key, ms, text];
+        return "subtitle-1";
+    }
+    function chooseManualImage() { return "D:/image.png"; }
+    function addManualImage(video, key, path, ms) {
+        added = [video, key, path, ms];
+        return "image-1";
+    }
+    function chooseManualLayerMedia(kind) { return "D:/" + kind + ".test"; }
+    function addManualLayerMedia(video, key, kind, path, ms) {
+        added = [video, key, kind, path, ms];
+        return true;
+    }
+}
+ManualInsertTools {
+    x: 92; y: 20
+    controller: backend
+    videoId: "video"
+    sourceKey: "source"
+    timeMs: 2500
+    titleEnabled: true
+    property bool titleOpened: false
+    property string activeLayer: ""
+    onSubtitleAdded: id => { activeLayer = id; }
+    onImageAdded: id => { activeLayer = id; }
+    onTitleRequested: titleOpened = true
+}
+''')
+        button = window.findChild(QQuickItem, "manualInsertButton")
+        backend = window.findChild(QObject, "insertBackend")
+        button.clicked.emit()
+        QTest.qWait(60)
+        title = button.findChild(QQuickItem, "manualAddTitleAction")
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         title.mapToScene(QPointF(18, title.height() / 2)).toPoint())
+        self.assertTrue(button.property("titleOpened"))
+        QTest.qWait(120)
+        button.clicked.emit()
+        QTest.qWait(60)
+        action = button.findChild(QQuickItem, "manualInsertSubtitleAction")
+        self.assertTrue(action.isVisible())
+        self.assertGreater(action.mapToScene(QPointF()).y(), button.mapToScene(QPointF()).y())
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         action.mapToScene(QPointF(18, action.height() / 2)).toPoint())
+        QTest.qWait(260)
+        edit = button.findChild(QQuickItem, "manualInsertSubtitleText")
+        save = button.findChild(QQuickItem, "manualInsertSubtitleSave")
+        self.assertTrue(edit.hasActiveFocus())
+        self.assertFalse(save.isEnabled())
+        edit.setProperty("text", "Câu bị bỏ sót")
+        save.clicked.emit()
+        QTest.qWait(220)
+        self.assertEqual(backend.property("added").toVariant(), ["video", "source", 2500, "Câu bị bỏ sót"])
+        self.assertEqual(button.property("activeLayer"), "subtitle-1")
+        def choose_file(kind):
+            button.clicked.emit()
+            QTest.qWait(70)
+            category = button.findChild(QQuickItem, "manualInsertCategory-" + kind)
+            self.assertIsNotNone(category, kind)
+            action = button.findChild(QQuickItem, "manualInsert" + kind + "File")
+            self.assertFalse(action.isVisible())
+            self.assertTrue(category.isVisible())
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             category.mapToScene(QPointF(18, category.height() / 2)).toPoint())
+            QTest.qWait(350)
+            self.assertTrue(action.isVisible(), kind)
+            library = button.findChild(QQuickItem, "manualInsert" + kind + "Library")
+            self.assertTrue(library.isVisible())
+            if kind == "image" and (directory := os.getenv("HAIZFLOW_UI_PREVIEWS")):
+                Path(directory).mkdir(parents=True, exist_ok=True)
+                self.assertTrue(window.grabWindow().save(str(Path(directory) / "compact-insert-menu.png")))
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             action.mapToScene(QPointF(18, action.height() / 2)).toPoint())
+
+        choose_file("image")
+        self.assertEqual(backend.property("added").toVariant(), ["video", "source", "D:/image.png", 2500])
+        self.assertEqual(button.property("activeLayer"), "image-1")
+        for kind in ("video", "audio"):
+            choose_file(kind)
+            self.assertEqual(backend.property("added").toVariant(), ["video", "source", kind, f"D:/{kind}.test", 2500])
+            previous = button.property("activeLayer")
+            backend.manualMediaImportFinished.emit("video", "previous-source", "outdated")
+            self.assertEqual(button.property("activeLayer"), previous)
+            backend.manualMediaImportFinished.emit("video", "source", kind + "-1")
+            self.assertEqual(button.property("activeLayer"), kind + "-1")
+
+    def test_layer_inspector_reveals_sound_fields_only_when_unmuted(self):
+        window = self.create_window('''
+ManualImageInspector {
+    objectName: "compactLayerInspector"
+    x: 30; y: 30; width: 256
+    editable: true
+    clipData: ({kind: "video", name: "Video chèn", start_ms: 300, duration_ms: 9000,
+        muted: true, volume_percent: 75, fade_in_ms: 300, fade_out_ms: 200,
+        metadata: {has_audio: true}, transform: {position_x_percent: 77, position_y_percent: 22}})
+    onAudioEdited: patch => { clipData = Object.assign({}, clipData, patch); }
+}
+''')
+        inspector = window.findChild(QQuickItem, "compactLayerInspector")
+        mute = inspector.findChild(QQuickItem, "manualLayerMuteButton")
+        fields = inspector.findChild(QQuickItem, "manualLayerSoundFields")
+        self.assertFalse(fields.isVisible())
+        muted_height = inspector.implicitHeight()
+        if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "compact-layer-inspector.png")))
+        mute.clicked.emit()
+        QTest.qWait(50)
+        self.assertTrue(fields.isVisible())
+        self.assertGreater(inspector.implicitHeight(), muted_height)
+        self.assertEqual(inspector.property("clipData").toVariant()["fade_in_ms"], 300)
+        mute.clicked.emit()
+        QTest.qWait(50)
+        self.assertFalse(fields.isVisible())
+        self.assertEqual(inspector.implicitHeight(), muted_height)
+
+    def test_position_keyframe_controls_place_seek_and_remove_at_the_expected_time(self):
+        window = self.create_window('''
+ManualEditorToolbar {
+    width: parent.width
+    hasVideo: true
+    atPositionPoint: controls.current >= 0
+    positionPointEnabled: !atPositionPoint
+    positionPointRemoveEnabled: controls.editable && atPositionPoint
+    onPositionPointRequested: root.placedAt = controls.playheadMs
+    onPositionPointRemoveRequested: root.toolbarRemovedAt = controls.startMs + controls.current
+}
+property int placedAt: -1
+property int toolbarRemovedAt: -1
+ManualPositionControls {
+    id: controls
+    y: 72
+    width: 300
+    playheadMs: 600
+    clipData: ({start_ms: 200, duration_ms: 1400, keyframes: [
+        {property_name: "position_x", time_ms: 100},
+        {property_name: "position_y", time_ms: 100},
+        {property_name: "position_x", time_ms: 900},
+        {property_name: "position_y", time_ms: 900}]})
+    property int removedAt: -1
+    property int soughtTo: -1
+    onRemoveRequested: timeMs => { removedAt = timeMs; }
+    onSeekRequested: timeMs => { soughtTo = timeMs; }
+}
+''')
+        controls = window.findChild(QQuickItem, "manualPositionControls")
+        add = window.findChild(QQuickItem, "manualAddPositionPoint")
+        remove = controls.findChild(QQuickItem, "manualRemovePositionPoint")
+        self.assertTrue(add.isEnabled())
+        self.assertFalse(remove.isEnabled())
+        add.clicked.emit()
+        self.assertEqual(window.property("placedAt"), 600)
+        controls.findChild(QQuickItem, "manualNextPositionPoint").clicked.emit()
+        self.assertEqual(controls.property("soughtTo"), 1100)
+        controls.setProperty("playheadMs", 1108)
+        self.assertTrue(add.isEnabled())
+        self.assertEqual(add.property("toolTipText"), "Xóa điểm chuyển động")
+        add.clicked.emit()
+        self.assertEqual(window.property("toolbarRemovedAt"), 1100)
+        self.assertEqual(window.property("placedAt"), 600)
+        self.assertTrue(remove.isEnabled())
+        remove.clicked.emit()
+        self.assertEqual(controls.property("removedAt"), 1100)
+
+    def test_subtitle_file_menu_keeps_srt_actions_separate_from_the_workflow(self):
+        window = self.create_window('''
+ManualToolNavigator {
+    objectName: "testToolNavigator"
+    width: 180; height: 350
+    srtEnabled: true
+    tools: [{label: "Nguồn"}, {label: "Phụ đề", stageIndex: 2}]
+    property int activated: -1
+    onToolSelected: index => { activated = index; }
+}
+''')
+        navigator = window.findChild(QQuickItem, "testToolNavigator")
+        menu_button = navigator.findChild(QQuickItem, "manualSrtMenuButton")
+        remove = menu_button.findChild(QQuickItem, "manualSrtRemoveAction")
+        self.assertFalse(remove.isEnabled())
+        for name, index in (("manualSrtImportAction", 9), ("manualSrtExportAction", 8),
+                            ("manualSrtRemoveAction", 10)):
+            navigator.setProperty("canRemoveSrt", index == 10)
+            menu_button.forceActiveFocus()
+            QTest.keyClick(window, Qt.Key_Space)
+            QTest.qWait(120)
+            action = menu_button.findChild(QQuickItem, name)
+            self.assertTrue(action.isVisible() and action.isEnabled())
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             action.mapToScene(QPointF(18, action.height() / 2)).toPoint())
+            self.assertEqual(navigator.property("activated"), index)
+            QTest.qWait(120)
+
+    def test_timeline_drag_reorders_visual_rows_but_does_not_move_clips(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+SubtitleTimeline {
+    anchors.fill: parent
+    layerReorderEnabled: true
+    groupedTracks: true
+    editorTracks: [
+        {track_id: "manual-image-a", kind: "overlay", name: "A", visible: true},
+        {track_id: "manual-video-b", kind: "overlay", name: "B", visible: true},
+        {track_id: "manual-image-c", kind: "overlay", name: "C", visible: true},
+        {track_id: "manual-audio-d", kind: "music", name: "D", visible: true}]
+    onLayerOrderRequested: (id, anchor, inFront) => {
+        root.requests += 1; root.move = [id, anchor, inFront];
+    }
+    onClipMoveCommitted: () => { root.movedClip = true; }
+    onTrackSelected: () => { root.selectedTrack = true; }
+}
+property int requests: 0
+property var move
+property bool movedClip: false
+property bool selectedTrack: false
+''')
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        def row(name):
+            return visual(window.contentItem(), "timelineTrack-manual-" + name)
+
+        back, middle, front = row("image-a"), row("video-b"), row("image-c")
+        self.assertGreater(back.y(), middle.y())
+        self.assertGreater(middle.y(), front.y())
+        self.assertIsNone(visual(row("audio-d"), "timelineLayerGrip"))
+        grip = visual(back, "timelineLayerGrip")
+        start = grip.mapToScene(QPointF(grip.width() / 2, grip.height() / 2)).toPoint()
+        end = front.mapToScene(QPointF(start.x(), 3)).toPoint()
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, end)
+        self.assertTrue(visual(window.contentItem(), "timelineLayerDropGuide").isVisible())
+        self.assertEqual(window.property("requests"), 0)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertEqual(window.property("requests"), 1)
+        self.assertEqual(window.property("move").toVariant(), ["manual-image-a", "manual-image-c", True])
+        self.assertFalse(window.property("movedClip"))
+        self.assertFalse(visual(window.contentItem(), "timelineLayerDropGuide").isVisible())
+        QTest.keyClick(window, Qt.Key_Up)
+        self.assertEqual(window.property("move").toVariant(), ["manual-image-a", "manual-video-b", True])
+        menu = visual(back, "trackMenuButton")
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         menu.mapToScene(QPointF(menu.width() / 2, menu.height() / 2)).toPoint())
+        QTest.qWait(130)
+        raise_layer = back.findChild(QQuickItem, "timelineRaiseLayerAction")
+        lower_layer = back.findChild(QQuickItem, "timelineLowerLayerAction")
+        self.assertTrue(raise_layer.isEnabled())
+        self.assertFalse(lower_layer.isEnabled())
+        self.assertFalse(window.property("selectedTrack"))
+        previous = window.property("requests")
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         raise_layer.mapToScene(QPointF(22, raise_layer.height() / 2)).toPoint())
+        self.assertEqual(window.property("requests"), previous + 1)
+
+    def test_timeline_groups_fold_their_rows_without_moving_other_media(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+ManualEditorToolbar {
+    width: parent.width
+    projectTitle: "Dự án minh họa"
+    hasVideo: true
+}
+SubtitleTimeline {
+    objectName: "groupedTestTimeline"
+    anchors.fill: parent
+    anchors.topMargin: 70
+    groupedTracks: true
+    showTimelineToolbar: true
+    layerReorderEnabled: true
+    duration: 50
+    editorTracks: [
+        {track_id: "result", kind: "result", name: "Kết quả", visible: true},
+        {track_id: "manual-image-a", kind: "overlay", name: "Ảnh minh họa", visible: true},
+        {track_id: "manual-video-b", kind: "overlay", name: "Video chèn", visible: true},
+        {track_id: "voice", kind: "voice", name: "Giọng đọc", visible: true},
+        {track_id: "source-audio", kind: "source_audio", name: "Âm thanh nguồn", visible: true},
+        {track_id: "ocr-source", kind: "ocr", name: "Vùng nhận diện", visible: true}]
+    editorClips: [
+        {clip_id: "manual-image-a", track_id: "manual-image-a", kind: "image", name: "Ảnh minh họa",
+            enabled: true, start_ms: 7000, duration_ms: 12000},
+        {clip_id: "manual-video-b", track_id: "manual-video-b", kind: "video", name: "Video chèn",
+            enabled: true, start_ms: 12000, duration_ms: 21000},
+        {clip_id: "voice-1", track_id: "voice", start_ms: 4000, duration_ms: 4000, enabled: true},
+        {clip_id: "ocr-source-region", track_id: "ocr-source", start_ms: 0, duration_ms: 50000,
+            enabled: true, name: "Vùng nhận diện"}]
+    segments: [{start: 4, end: 8, text: "Lời thoại minh họa", segment_id: "subtitle-1"}]
+    toolbarContent: ManualRangeTools { durationSeconds: 50; splitEnabled: true }
+    onLayerOrderRequested: () => { root.edits++; }
+    onClipMoveCommitted: () => { root.edits++; }
+    onTimingCommitted: () => { root.edits++; }
+}
+property int edits: 0
+''')
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        def item(name):
+            return visual(window.contentItem(), name)
+
+        timeline = item("groupedTestTimeline")
+        names = ["picture", "visual", "dialogue", "audio", "mask"]
+        group_y = [item("timelineGroup-" + name).parentItem().y() for name in names]
+        self.assertEqual(group_y, sorted(group_y))
+        self.assertIsNone(item("timelineTrack-ocr-source"))
+        self.assertGreater(item("timelineTrack-voice").y(), item("subtitleTimelineClip-0").y())
+        header = item("timelineDialogueHeader")
+        captions = visual(header, "timelineTrackPrimaryLabel")
+        voice = visual(header, "timelineTrackSecondaryLabel")
+        self.assertEqual(captions.property("text"), "Phụ đề")
+        self.assertEqual(voice.property("text"), "Giọng đọc")
+        self.assertLess(captions.mapToScene(QPointF()).y(), voice.mapToScene(QPointF()).y())
+        self.assertLessEqual(voice.mapToScene(QPointF(0, voice.height())).y(),
+                             header.mapToScene(QPointF(0, header.height())).y())
+        height = timeline.property("trackCanvasHeight")
+        media = timeline.property("editorClips").toVariant()
+
+        if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-grouped-timeline.png")))
+
+        def toggle_group(name):
+            button = item("timelineGroup-" + name)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             button.mapToScene(QPointF(20, button.height() / 2)).toPoint())
+            QTest.qWait(40)
+
+        toggle_group("visual")
+        self.assertIsNone(item("timelineTrack-manual-image-a"))
+        self.assertLess(timeline.property("trackCanvasHeight"), height)
+        timeline.setProperty("selectedClipIds", ["manual-video-b"])
+        QTest.qWait(40)
+        self.assertIsNotNone(item("timelineTrack-manual-image-a"))
+        self.assertEqual(timeline.property("trackCanvasHeight"), height)
+        toggle_group("dialogue")
+        self.assertIsNone(item("timelineTrack-voice"))
+        self.assertIsNone(item("subtitleTimelineClip-0"))
+        toggle_group("mask")
+        self.assertIsNotNone(item("timelineTrack-ocr-source"))
+        self.assertEqual(timeline.property("editorClips").toVariant(), media)
+        self.assertEqual(window.property("edits"), 0)
+
+    def create_position_timeline(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+Item {
+    id: workspaceFixture
+    anchors.fill: parent
+    Keys.onDeletePressed: root.clipDeletes++
+    SubtitleTimeline {
+        anchors.fill: parent
+        duration: 5
+        positionPointsEditable: root.pointsEditable
+        positionPointOwner: root.sourceKey
+        editorTracks: [{track_id: "manual-image-test", kind: "overlay", name: "Layer", visible: true}]
+        editorClips: [{
+            clip_id: "manual-image-test", track_id: "manual-image-test", kind: "image",
+            enabled: true, name: "Layer", start_ms: 500, duration_ms: 2200,
+            keyframes: root.keyframes
+        }]
+        onClipSelected: (id, additive) => {
+            root.selected = id;
+            workspaceFixture.forceActiveFocus();
+        }
+        onSeekRequested: seconds => { root.sought = seconds; }
+        onClipTrimCommitted: (id, edge, ms) => { root.trimmed = true; }
+        onClipMoveCommitted: (id, ms, track) => { root.movedClips++; }
+        onPositionPointMoveRequested: (id, fromMs, toMs) => {
+            root.movedPoints = [...root.movedPoints, [id, fromMs, toMs]];
+            root.keyframes = root.keyframes.map(point => point.time_ms === fromMs - 500
+                ? Object.assign({}, point, {time_ms: toMs - 500}) : point);
+        }
+        onPositionPointRemoveRequested: (id, timeMs) => {
+            root.deletedPoints = [...root.deletedPoints, [id, timeMs]];
+            root.keyframes = root.keyframes.filter(point => point.time_ms !== timeMs - 500);
+        }
+    }
+}
+function focusClipTools() { workspaceFixture.forceActiveFocus(); }
+property string sourceKey: "source-1"
+property bool pointsEditable: true
+property var keyframes: [{property_name: "position_x", time_ms: 700},
+    {property_name: "position_y", time_ms: 700}, {property_name: "rotation", time_ms: 1400}]
+property var deletedPoints: []
+property var movedPoints: []
+property int movedClips: 0
+property int clipDeletes: 0
+property string selected: ""
+property real sought: -1
+property bool trimmed: false
+''')
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        return window, lambda name: visual(window.contentItem(), name)
+
+    def test_timeline_diamond_seek_delete_and_context_menu_do_not_delete_the_clip(self):
+        window, visual = self.create_position_timeline()
+        marker = visual("timelinePositionMark-1200")
+        self.assertIsNotNone(marker)
+        point = marker.mapToScene(QPointF(marker.width() / 2, marker.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+        self.assertEqual(window.property("selected"), "manual-image-test")
+        self.assertEqual(window.property("sought"), 1.2)
+        self.assertFalse(window.property("trimmed"))
+        self.assertTrue(marker.hasActiveFocus())
+        QTest.keyClick(window, Qt.Key_Delete, Qt.ShiftModifier)
+        self.assertEqual(window.property("deletedPoints").toVariant(), [])
+        self.assertEqual(window.property("clipDeletes"), 0)
+        QTest.keyClick(window, Qt.Key_Delete)
+        QTest.qWait(40)
+        self.assertEqual(window.property("deletedPoints").toVariant(), [["manual-image-test", 1200]])
+        self.assertIsNone(visual("timelinePositionMark-1200"))
+        QTest.keyClick(window, Qt.Key_Delete)
+        self.assertEqual(window.property("clipDeletes"), 0)
+        second = visual("timelinePositionMark-1900")
+        second_point = second.mapToScene(QPointF(second.width() / 2, second.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, second_point)
+        QTest.qWait(130)
+        menu = window.findChild(QObject, "timelinePositionPointMenu")
+        self.assertTrue(menu.property("opened"))
+        window.setProperty("sourceKey", "source-2")
+        QTest.qWait(130)
+        self.assertFalse(menu.property("visible"))
+        self.assertEqual(len(window.property("deletedPoints").toVariant()), 1)
+        QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, second_point)
+        QTest.qWait(130)
+        action = menu.findChild(QQuickItem, "timelineRemovePointAction")
+        self.assertTrue(action.isEnabled() and action.isVisible())
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         action.mapToScene(QPointF(20, action.height() / 2)).toPoint())
+        QTest.qWait(130)
+        self.assertEqual(window.property("deletedPoints").toVariant(), [["manual-image-test", 1200], ["manual-image-test", 1900]])
+        self.assertEqual(window.property("sought"), 1.2)
+        QTest.keyClick(window, Qt.Key_Delete)
+        self.assertEqual(window.property("clipDeletes"), 0)
+        window.focusClipTools()
+        QTest.keyClick(window, Qt.Key_Delete)
+        self.assertEqual(window.property("clipDeletes"), 1)
+
+    def test_timeline_diamond_drag_previews_then_moves_once_without_moving_the_clip(self):
+        window, visual = self.create_position_timeline()
+        marker = visual("timelinePositionMark-1200")
+        point = marker.mapToScene(QPointF(marker.width() / 2, marker.height() / 2)).toPoint()
+        far = point + QPoint(100, 0)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+        QTest.mouseMove(window, far)
+        self.assertTrue(marker.property("dragging"))
+        self.assertEqual(marker.property("displayTimeMs"), 1875)
+        self.assertEqual(window.property("movedPoints").toVariant(), [])
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, far)
+        QTest.qWait(35)
+        self.assertEqual(window.property("movedPoints").toVariant(), [["manual-image-test", 1200, 1875]])
+        self.assertIsNotNone(visual("timelinePositionMark-1875"))
+        self.assertIsNotNone(visual("timelinePositionMark-1900"))
+        self.assertEqual(window.property("movedClips"), 0)
+        self.assertFalse(window.property("trimmed"))
+
+    def test_timeline_diamond_escape_owner_change_and_lock_cancel_drag(self):
+        window, visual = self.create_position_timeline()
+        marker = visual("timelinePositionMark-1200")
+        point = marker.mapToScene(QPointF(marker.width() / 2, marker.height() / 2)).toPoint()
+        far = point + QPoint(24, 0)
+        for cancel in (
+            lambda: QTest.keyClick(window, Qt.Key_Escape),
+            lambda: window.setProperty("sourceKey", "source-2"),
+            lambda: window.setProperty("pointsEditable", False),
+        ):
+            QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+            QTest.mouseMove(window, far)
+            self.assertTrue(marker.property("dragging"))
+            cancel()
+            self.assertFalse(marker.property("dragging"))
+            self.assertEqual(marker.property("displayTimeMs"), 1200)
+            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, far)
+        self.assertEqual(window.property("movedPoints").toVariant(), [])
+        self.assertEqual(window.property("movedClips"), 0)
+        self.assertFalse(window.property("trimmed"))
+
+    def test_manual_image_drag_commits_once_and_preserves_stacking(self):
+        window = self.create_window('''
+EditorOverlayLayer {
+    anchors.fill: parent
+    objectName: "layerStack"
+    videoRect: Qt.rect(0, 0, 800, 480)
+    imageEditingEnabled: true
+    property var committed: []
+    onImagePositionEdited: (id, x, y) => { committed = [id, x, y]; }
+    overlays: [
+        {clip_id: "manual-image-a", track_id: "manual-image-a", kind: "image", asset: {width: 40, height: 20}},
+        {clip_id: "manual-image-b", track_id: "manual-image-b", kind: "image", asset: {width: 40, height: 20}}]
+}
+''')
+        layer = window.findChild(QQuickItem, "layerStack")
+        center = QPoint(400, 240)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, center)
+        QTest.mouseMove(window, center + QPoint(120, -48), 40)
+        self.assertEqual(layer.property("committed").toVariant(), [])
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, center + QPoint(120, -48))
+        QTest.qWait(30)
+        self.assertEqual(layer.property("committed").toVariant(), ["manual-image-b", 65, 40])
+
+    def test_manual_image_handles_preview_and_commit_rotation_and_scale_once(self):
+        window = self.create_window('''
+EditorOverlayLayer {
+    anchors.fill: parent
+    objectName: "animatedLayer"
+    videoRect: Qt.rect(0, 0, 800, 480)
+    imageEditingEnabled: true
+    property var edits: []
+    onClipSelected: id => { selectedClipIds = [id]; }
+    onImageTransformEdited: (id, patch) => { edits = [...edits, [id, patch]]; }
+    overlays: [{clip_id: "manual-image-test", track_id: "manual-image-test", kind: "image",
+        asset: {width: 160, height: 80}, transform: {opacity_percent: 10}}]
+}
+''')
+        layer = window.findChild(QQuickItem, "animatedLayer")
+
+        def find(item, name):
+            if item.objectName() == name:
+                return item
+            return next((match for child in item.childItems() if (match := find(child, name))), None)
+
+        center = QPoint(400, 240)
+        overlay = find(layer, "editorOverlay-manual-image-test")
+        self.assertIsNone(find(layer, "manualVisualRotateHandle"))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center)
+        QTest.qWait(25)
+        rotation = find(layer, "manualVisualRotateHandle")
+        self.assertIsNotNone(rotation)
+        grip = rotation.mapToScene(QPointF(rotation.width() / 2, rotation.height() / 2)).toPoint()
+        end = center + QPoint(center.y() - grip.y(), 0)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, grip)
+        QTest.mouseMove(window, end, 35)
+        self.assertAlmostEqual(overlay.rotation(), 90, delta=1)
+        self.assertEqual(layer.property("edits").toVariant(), [])
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertEqual(layer.property("edits").toVariant(),
+                         [["manual-image-test", {"rotation_degrees": 90}]])
+        corners = [find(layer, "manualVisualScaleHandle" + str(i)) for i in range(4)]
+        self.assertTrue(all(corners))
+        scale = corners[3]
+        fixed = corners[0]
+        fixed_point = fixed.mapToScene(QPointF(fixed.width() / 2, fixed.height() / 2))
+        grip = scale.mapToScene(QPointF(scale.width() / 2, scale.height() / 2)).toPoint()
+        end = center + (grip - center) * 3
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, grip)
+        QTest.mouseMove(window, end, 35)
+        self.assertAlmostEqual(overlay.property("ratioX"), 2, delta=.02)
+        self.assertEqual(fixed_point, fixed.mapToScene(QPointF(fixed.width() / 2, fixed.height() / 2)))
+        self.assertEqual(len(layer.property("edits").toVariant()), 1)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        clip_id, patch = layer.property("edits").toVariant()[-1]
+        self.assertEqual(clip_id, "manual-image-test")
+        self.assertEqual(patch["scale_x_percent"], 200)
+        self.assertAlmostEqual(patch["position_x_percent"], 60)
+        self.assertAlmostEqual(patch["position_y_percent"], 58.3333333333)
+        end = center + (grip - center) * 2
+        QTest.mousePress(window, Qt.LeftButton, Qt.AltModifier, grip)
+        QTest.mouseMove(window, end, 35)
+        self.assertAlmostEqual(overlay.x() + overlay.width() / 2, center.x(), delta=1)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.AltModifier, end)
+        self.assertEqual(layer.property("edits").toVariant()[-1], ["manual-image-test", {"scale_x_percent": 200}])
+        layer.setProperty("playing", True)
+        self.assertIsNone(find(layer, "manualVisualScaleHandle3"))
+
+    def test_manual_title_inspector_and_layout_send_only_current_project_and_fields(self):
+        window = self.create_window('''
+QtObject {
+    id: backend
+    objectName: "layoutsBackend"
+    property string titleText: ""
+    property int titleStart: -1
+    property string titlePreset: ""
+    property string appliedId: ""
+    function manualTitleSettings(id) { return {videoId: "manual", sourceKey: "source-1", durationMs: 3500}; }
+    function saveManualTitle(video, key, id, data) {
+        if (video !== "manual" || key !== "source-1" || data.end_ms !== 1500)
+            return "";
+        titleText = data.text;
+        titleStart = data.start_ms;
+        titlePreset = data.preset;
+        return "title-1";
+    }
+    function manualLayouts() { return [{id: "layout-1", name: "Series dọc"}]; }
+    function applyManualLayout(video, key, id) {
+        if (video !== "manual" || key !== "source-1")
+            return false;
+        appliedId = id;
+        return true;
+    }
+}
+ManualTitleInspector {
+    width: 284; x: parent.width - width - 18; y: 18
+    controller: backend
+    request: ({sourceKey: "old-source", clipId: "", startMs: 400, endMs: 1500})
+    onSaved: (id, startMs) => { visible = false; }
+}
+ManualLayoutDialog { controller: backend }
+''')
+        dialog = window.findChild(QObject, "manualTitleInspector")
+        layout = window.findChild(QObject, "manualLayoutDialog")
+        backend = window.findChild(QObject, "layoutsBackend")
+        button = window.findChild(QQuickItem, "saveManualTitleButton")
+        self.assertTrue(dialog.property("visible"))
+        self.assertFalse(button.isEnabled())
+        dialog.setProperty("request", {"sourceKey": "source-1", "clipId": "", "startMs": 400, "endMs": 1500})
+        title = window.findChild(QQuickItem, "manualTitleText")
+        self.assertEqual(title.property("text"), "Phần 1")
+        title.setProperty("text", "Phần 2")
+        QTest.qWait(30)
+        self.assertTrue(button.isEnabled())
+        if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-title-inspector.png")))
+        def find_visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := find_visual(child, name))), None)
+
+        cinema = find_visual(window.contentItem(), "manualTitlePreset-cinema")
+        self.assertIsNotNone(cinema)
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         cinema.mapToScene(QPointF(cinema.width() / 2, cinema.height() / 2)).toPoint())
+        self.assertEqual(dialog.property("preset"), "cinema")
+        button.clicked.emit()
+        QTest.qWait(200)
+        self.assertEqual(backend.property("titleText"), "Phần 2")
+        self.assertEqual(backend.property("titleStart"), 400)
+        self.assertEqual(backend.property("titlePreset"), "cinema")
+        self.assertFalse(dialog.property("visible"))
+        layout.openFor("old-source")
+        self.assertFalse(layout.property("visible"))
+        layout.openFor("source-1")
+        QTest.qWait(220)
+        picker = window.findChild(QQuickItem, "manualLayoutPicker")
+        self.assertEqual(picker.property("currentValue"), "layout-1")
+        if directory:
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-layout-dialog.png")))
+        window.findChild(QQuickItem, "applyManualLayoutButton").clicked.emit()
+        QTest.qWait(150)
+        self.assertEqual(backend.property("appliedId"), "layout-1")
 
     def test_auto_settings_fit_without_any_scrolling(self):
         controller = QQmlPropertyMap()
@@ -619,6 +1516,8 @@ property int selectedStageIndex: 0
 property int subtitleToolIndex: 2
 property bool watermarkTransformActive: false
 property bool subtitleTransformActive: false
+property var titleRequest: null
+property string selectedMainClipId: ""
 readonly property var selectedEditorClip: fakeController.manualEditorDocumentModel.selectedClip
 readonly property string inspectorText: selectedSubtitleIndex >= 0 ? segments[selectedSubtitleIndex].text : ""
 function activatePanel(panel, side) {}
@@ -640,7 +1539,7 @@ QtObject {
 function selectSecondClip() { root.selectEditorClip("subtitle-second"); }
 function selectFirstDirectly() { fakeController.manualEditorDocumentModel.selectClip("subtitle-first", false); }
 SubtitleTimeline {
-    id: timeline
+    id: manualSubtitleTimeline
     anchors.fill: parent
     segments: root.segments
     selectedIndex: root.selectedSubtitleIndex

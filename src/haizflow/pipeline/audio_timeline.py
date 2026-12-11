@@ -346,6 +346,7 @@ def build_audio_timeline(
     ducking_release_ms: int = 420,
     range_ms: tuple[int, int] | None = None,
     timeline_duration_ms: int | None = None,
+    added_audio_layers=(),
 ):
     """Compose cached audio layers without invoking a speech model.
 
@@ -536,7 +537,8 @@ def build_audio_timeline(
                     pass
     
     arguments = (segments, voice_parts_dir, video_id, cancellation_id, video_dur_ms,
-                 window_start, window_end, output_duration_ms, output_wav_path, tts_volume, require_voice_parts)
+                 window_start, window_end, output_duration_ms, output_wav_path, tts_volume, require_voice_parts,
+                 added_audio_layers)
     if range_ms is None and output_duration_ms >= 120000:
         from haizflow.pipeline.disk_audio_mix import DiskAudioMix
 
@@ -554,7 +556,20 @@ def build_audio_timeline(
 
 def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, cancellation_id,
                            video_dur_ms, window_start, window_end, output_duration_ms,
-                           output_wav_path, tts_volume, require_voice_parts):
+                           output_wav_path, tts_volume, require_voice_parts, added_audio_layers=()):
+    for clip, asset in added_audio_layers:
+        start = max(window_start, clip.start_ms)
+        end = min(window_end, clip.start_ms + clip.duration_ms)
+        # Keep decode allocations bounded even for long imported files.
+        for part_start in range(start, end, 30_000):
+            offset = part_start - clip.start_ms
+            samples = _decode_window(asset.path, clip.source_in_ms + offset,
+                min(30_000, end - part_start), cancellation_id)
+            if not len(samples):
+                continue
+            samples = samples + 20 * math.log10(clip.volume_percent / 100)
+            samples = _window_fades(samples, offset, clip.duration_ms, clip.fade_in_ms, clip.fade_out_ms)
+            base_audio = base_audio.overlay(samples, position=part_start - window_start)
     total = len(segments)
     for idx, seg in enumerate(segments, 1):
         if not bool(seg.get("_voice_enabled", True)):

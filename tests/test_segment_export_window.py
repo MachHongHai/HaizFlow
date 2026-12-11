@@ -96,6 +96,21 @@ def test_real_bounded_render_without_any_full_export_or_audio_cache(tmp_path, mo
     assert progress == sorted(progress) and progress[-1] == 98
     assert document.model_dump() == before
     whole_render.assert_not_called()
+    if not edited and window == (0, 1500) and speed == 1:
+        # Also join two independently staged renders without a composed cache.
+        monkeypatch.setattr(editor_documents, "load", lambda _: document)
+        monkeypatch.setattr(video_store, "get_video", lambda _: video)
+        monkeypatch.setattr(video_store, "update_video", Mock())
+        monkeypatch.setattr(video_export, "render_revision", lambda _: "current")
+        progress.clear()
+        output = tmp_path / "joined.mp4"
+        video_export.export_video(video, output, ranges_ms=((0, 750), (2800, 3550)), progress=progress.append)
+        assert get_media_stream_types(str(output)) == {"video", "audio"}
+        assert get_video_duration(str(output)) == pytest.approx(1.5, abs=.1)
+        assert [call["source_start_seconds"] for call in calls[-2:]] == [0, 2.8]
+        assert progress == sorted(progress) and progress[-1] == 100
+        assert document.model_dump() == before
+        assert not list(tmp_path.glob(".haizflow-segment-*"))
 
 
 def test_audio_cut_keeps_full_voice_slot_then_crops_audio_instead_of_refitting(tmp_path, monkeypatch):
@@ -140,9 +155,56 @@ def test_atomic_segment_export_without_full_render_releases_pins_on_cancel(tmp_p
 
     monkeypatch.setattr(segment_export, "render_segment", cancelled)
     with pytest.raises(video_export.ExportCancelled):
-        video_export._export_editor_range(video, target, (1000, 2500), overwrite=True,
-                                          cancel=token, progress=None, expected_target=None)
+        video_export._export_editor_ranges(video, target, ((1000, 2500),), overwrite=True,
+                                           cancel=token, progress=None, expected_target=None)
     assert target.read_bytes() == b"old output"
     pinned.assert_called_once()
     released.assert_called_once()
     assert not list(tmp_path.glob(".haizflow-segment-*"))
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_real_audio_export_keeps_selected_tones_and_no_picture(tmp_path, monkeypatch, cached):
+    import numpy as np
+
+    source = tmp_path / "source.mp4"
+    subprocess.run([_binary("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i",
+        "color=s=64x64:r=25:d=4", "-f", "lavfi", "-i",
+        "aevalsrc=0.3*sin(2*PI*if(lt(t\\,1)\\,220\\,if(lt(t\\,3)\\,440\\,660))*t):s=48000:d=4",
+        "-c:v", "libx264", "-c:a", "aac", str(source)], check=True, capture_output=True)
+    config = VideoConfig(output_speed=2)
+    video = SimpleNamespace(**{name: getattr(config, name) for name in VideoConfig.model_fields},
+        video_id="bounded-export", files={"video_input": str(source)}, active_artifacts={}, export_history=[])
+    video.project_type = "manual"
+    document = document_for()
+    monkeypatch.setattr(video_store, "get_video_dir", lambda _: str(tmp_path))
+    monkeypatch.setattr(video_store, "get_video", lambda _: video)
+    save_history = Mock()
+    monkeypatch.setattr(video_store, "update_video", save_history)
+    monkeypatch.setattr(editor_documents, "load", lambda _: document)
+    monkeypatch.setattr(manual_tools, "_audio_background", lambda *args, **kwargs: (str(source), "", []))
+    monkeypatch.setattr(manual_tools, "published_voice_record", lambda *args, **kwargs: None)
+    signature = manual_tools.manual_artifacts.signature("test mix")
+    monkeypatch.setattr(manual_tools, "audio_signature", lambda *args, **kwargs: signature)
+    if cached:
+        folder = manual_tools.manual_artifacts.artifact_directory(video.video_id, "audio_mix", signature)
+        folder.mkdir(parents=True)
+        monkeypatch.setattr(manual_tools.manual_artifacts, "resolve", lambda *args: {"resolved_outputs": {"audio": str(source)}})
+        monkeypatch.setattr(manual_tools, "_compose_manual_audio", Mock(side_effect=AssertionError("Mix is already cached")))
+    monkeypatch.setattr(manual_tools, "render_video", Mock(side_effect=AssertionError("WAV must not render video")))
+    monkeypatch.setattr(video_export, "render_revision", Mock(side_effect=AssertionError("No video revision for WAV")))
+    target = tmp_path / "export.wav"
+    progress = []
+    video_export.export_video(video, target, audio_only=True, ranges_ms=((0, 900), (3100, 4000)), progress=progress.append)
+    assert get_media_stream_types(str(target)) == {"audio"}
+    with wave.open(str(target)) as stream:
+        assert (stream.getframerate(), stream.getnchannels(), stream.getsampwidth()) == (48000, 2, 2)
+        assert stream.getnframes() == pytest.approx(43200, abs=12)
+        samples = np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2")[::2]
+    for start, tone in ((.10, 220), (.60, 660)):
+        block = samples[round(start * 48000):round((start + .1) * 48000)]
+        frequencies = np.fft.rfftfreq(len(block), 1 / 48000)
+        assert frequencies[np.argmax(abs(np.fft.rfft(block)))] == pytest.approx(tone, abs=10)
+    assert save_history.call_args.kwargs["export_history"][-1]["format"] == "wav"
+    assert progress == sorted(progress) and progress[-1] == 100
+    assert not manual_tools.manual_artifacts.has_runtime_pins(video.video_id)

@@ -2,6 +2,7 @@ import json
 import math
 import shutil
 import subprocess
+import tempfile
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -12,6 +13,25 @@ from haizflow.config import BIN_DIR
 
 
 _PROBE_BATCH = local()
+
+
+@contextmanager
+def ffmpeg_filtergraph_args(command, directory):
+    """Put unusually large overlay graphs in a file, below Windows' command limit."""
+    if "-filter_complex" not in command or len(subprocess.list2cmdline(command).encode("utf-16-le")) < 56_000:
+        yield command
+        return
+    index = command.index("-filter_complex")
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix=".filtergraph-",
+                                         suffix=".txt", dir=directory, delete=False) as script:
+            path = Path(script.name).resolve()
+            script.write(command[index + 1])
+        yield [*command[:index], "-/filter_complex", str(path), *command[index + 2:]]
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
 
 
 @contextmanager

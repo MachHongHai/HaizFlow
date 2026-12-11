@@ -11,8 +11,8 @@ from haizflow.desktop.manual_edit_history import AppEditHistory
 from haizflow.desktop.editor_preview_controller import EditorPreviewController
 from haizflow.desktop.qml_controller import HaizFlowController
 from haizflow.pipeline.render import _ordered_subtitle_removal_prefix
-from haizflow.schemas.editor import EditorDocument, EditorSequence
-from haizflow.services import editor_documents, ocr_layers, translation
+from haizflow.schemas.editor import EditorDocument, EditorSequence, MainSourceClip
+from haizflow.services import editor_documents, ocr_layers, translation, video_store
 from haizflow.utils.ffmpeg import _binary
 
 
@@ -119,6 +119,105 @@ def test_restore_primary_preserves_added_layers_and_keep_only_disables_primary()
     value.tracks[-1].visible = False
     with patch.object(editor_documents, "load", return_value=value):
         assert ocr_layers.render_region(video, REGION) is None
+
+
+def test_retained_mask_preview_matches_export_and_only_covers_original_window(tmp_path, monkeypatch):
+    value = document()
+    monkeypatch.setattr(editor_documents, "load", lambda *_: value)
+    video = SimpleNamespace(video_id=value.video_id, project_type="manual", manual_assembly_id="assembled",
+        remove_original_subtitles=True, original_subtitle_removal_mode="patch",
+        original_subtitle_region_override={},
+        files={"assembly_prefix_ocr": {"start_ms": 1000, "end_ms": 3000, "region": REGION}})
+    missing_detection = EditorPreviewController._ocr_region(tmp_path, "", legacy=False)
+    assert missing_detection == {}
+    preview = ocr_layers.render_region(video, missing_detection)
+    assert preview == ocr_layers.render_region(video, None)
+    assert preview == ocr_layers.render_region(video, {"confidence": 0})
+    settings = dict(video_id=value.video_id, source_identity={"size": 1}, crop={},
+        output_format="keep_ratio", remove_original_subtitles=True, removal_mode="patch",
+        watermark_text="", watermark_scale_percent=100, preview_encoding="test", ocr_region={})
+    assert EditorPreviewController._source_effects_key({**settings, "ocr_region": preview}) != (
+        EditorPreviewController._source_effects_key(settings))
+
+    for offset, masked in ((0, False), (1, True), (2, True), (3, False)):
+        graph = _ordered_subtitle_removal_prefix(preview, 128, 96, "patch", offset)
+        args = [_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i",
+                "color=black:s=128x96:r=1:d=1,drawbox=x=30:y=60:w=66:h=12:c=white:t=fill"]
+        if graph:
+            args += ["-filter_complex_threads", "1", "-filter_complex", graph + "[source_without_original]null[out]",
+                     "-map", "[out]"]
+        pcm = subprocess.run([*args, "-threads", "1", "-frames:v", "1", "-pix_fmt", "rgb24",
+                              "-f", "rawvideo", "-"], check=True, capture_output=True, timeout=15).stdout
+        frame = np.frombuffer(pcm, dtype=np.uint8).reshape(96, 128, 3)
+        assert (int(frame[65, 60, 0]) < 100) == masked
+
+    video.original_subtitle_region_override = dict(REGION, x_percent=12)
+    scoped = ocr_layers.render_region(video, {})["treatment_layers"][0]
+    assert (scoped["start_ms"], scoped["duration_ms"], scoped["region"]["x_percent"]) == (1000, 2000, 12)
+    full = ocr_layers.render_region(video, REGION)["treatment_layers"][0]
+    assert (full["start_ms"], full["duration_ms"]) == (0, 4000)
+    video.remove_original_subtitles = False
+    assert ocr_layers.render_region(video, {}) is None
+
+
+def test_retained_mask_timeline_matches_preview_without_rewriting_document(tmp_path, monkeypatch):
+    from PySide6.QtCore import QCoreApplication
+
+    from haizflow.desktop.manual_editor_document_model import ManualEditorDocumentModel
+
+    app = QCoreApplication.instance()
+    if app is None:
+        from PySide6.QtGui import QGuiApplication
+
+        monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+        app = QGuiApplication([])
+    value = document()
+    value.sequence.main_source_clips = [MainSourceClip(clip_id="original", asset_id="source", source_in_ms=0, frames=120)]
+    video = SimpleNamespace(video_id=value.video_id, manual_assembly_id="current", remove_original_subtitles=True,
+        original_subtitle_removal_mode="patch",
+        files={"assembly_prefix_ocr": {"start_ms": 1000, "end_ms": 3000, "region": REGION}})
+    monkeypatch.setattr(video_store, "get_video", lambda _: video)
+    model = ManualEditorDocumentModel()
+    try:
+        model.set_document(value)
+        assert [(clip["start_ms"], clip["duration_ms"]) for clip in model.clips] == [(1000, 2000)]
+        assert [(layer["start_ms"], layer["duration_ms"]) for layer in model.ocrLayers] == [(1000, 2000)]
+        model.selectClip(ocr_layers.PRIMARY_CLIP)
+        assert (model.selectedClip["start_ms"], model.selectedClip["duration_ms"]) == (1000, 2000)
+        assert (value.clips[0].start_ms, value.clips[0].duration_ms) == (0, 4000)
+        fresh = tmp_path / "ocr.json"
+        fresh.write_text(json.dumps(REGION), encoding="utf-8")
+        video.files["ocr_region"] = str(fresh)
+        model.ocrLayersChanged.emit()
+        assert [(clip["start_ms"], clip["duration_ms"]) for clip in model.clips] == [(0, 4000)]
+        assert (model.selectedClip["start_ms"], model.selectedClip["duration_ms"]) == (0, 4000)
+        video.files.pop("ocr_region")
+        model.ocrLayersChanged.emit()
+        assert [(clip["start_ms"], clip["duration_ms"]) for clip in model.clips] == [(1000, 2000)]
+    finally:
+        model.close()
+        app.processEvents()
+
+
+def test_retained_mask_trim_and_move_follow_timeline_visible_edges():
+    value = document()
+    host, history = host_for(value)
+    host._editor_video = lambda: SimpleNamespace(video_id=value.video_id, manual_assembly_id="current",
+        files={"assembly_prefix_ocr": {"start_ms": 1000, "end_ms": 3000, "region": REGION}})
+    clip_id = ocr_layers.PRIMARY_CLIP
+    assert HaizFlowController.trimClip(host, clip_id, "left", 1500)
+    clip = editor_documents.clip_by_id(value, clip_id)
+    assert (clip.start_ms, clip.duration_ms) == (1500, 1500)
+    assert HaizFlowController.trimClip(host, clip_id, "right", 2500)
+    assert (clip.start_ms, clip.duration_ms) == (1500, 1000)
+    assert HaizFlowController.moveClip(host, clip_id, 2700, ocr_layers.PRIMARY_TRACK)
+    assert (clip.start_ms, clip.duration_ms) == (2000, 1000)
+    assert not HaizFlowController.trimClip(host, clip_id, "right", 3700)
+    assert HaizFlowController.setOcrLayerRange(host, clip_id, 1200, 2200)
+    assert (clip.start_ms, clip.duration_ms) == (1200, 1000)
+    assert history.undo()
+    restored = editor_documents.clip_by_id(host._manual_editor_document.document_object, clip_id)
+    assert (restored.start_ms, restored.duration_ms) == (2000, 1000)
 
 
 def test_invalid_regions_and_methods_do_not_mutate_document():
@@ -272,15 +371,22 @@ def test_auto_blocks_corrupt_text_without_overwriting_previous_output(tmp_path):
     assert output.read_text(encoding="utf-8") == "previous result"
 
 
-def test_layer_order_commands_are_not_exposed_in_ui():
+def test_ocr_layer_order_cannot_be_changed_by_visual_track_commands():
     from pathlib import Path
 
     directory = Path(__file__).resolve().parents[1] / "src/haizflow/desktop/qml"
     for filename in ("OcrLayerList.qml", "SubtitleTimeline.qml", "TrackHeader.qml", "ManualWorkspace.qml"):
         text = (directory / filename).read_text(encoding="utf-8")
         assert "moveOcrLayer" not in text
-        assert "layerOrderRequested" not in text
     assert not hasattr(HaizFlowController, "moveOcrLayer")
+    value = document()
+    host, _ = host_for(value)
+    other_mask = HaizFlowController.addOcrLayer(host)
+    host._manual_visual_owner = lambda *_: True
+    snapshot = value.model_dump()
+    assert not HaizFlowController.moveManualVisualTrack(
+        host, value.video_id, "source", other_mask, ocr_layers.PRIMARY_TRACK, True)
+    assert value.model_dump() == snapshot
 
 
 def test_new_layer_is_a_draft_until_apply_and_does_not_change_render_request():

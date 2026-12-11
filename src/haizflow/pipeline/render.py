@@ -27,6 +27,7 @@ from haizflow.pipeline.process_registry import check_cancellation, communicate_p
 from haizflow.schemas.video import CropSettings, SubtitleStyle
 from haizflow.services.video_store import log_to_video
 from haizflow.utils.ffmpeg import (
+    ffmpeg_filtergraph_args,
     get_media_stream_types,
     get_video_dimensions,
     get_video_duration,
@@ -1924,7 +1925,8 @@ def render_video(
     if editor_document is not None:
         from haizflow.pipeline.sequence_compiler import _active_overlays, apply_overlays
         if _active_overlays(editor_document):
-            plan = apply_overlays(video_path, output_path, editor_document, process_key, _return_graph=True)
+            plan = apply_overlays(video_path, output_path, editor_document, process_key,
+                                  overlay_canvas=(subtitle_width, subtitle_height), _return_graph=True)
             if isinstance(plan, dict):
                 import re
                 first_overlay_input = 3 if use_media_watermark else 2
@@ -2066,17 +2068,18 @@ def render_video(
         if progress_callback:
             monitor.start()
         try:
-            process = subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                encoding="utf-8", errors="replace", cwd=video_temp_dir,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            _stdout, process_stderr = communicate_process(
-                process_key,
-                process,
-                label="FFmpeg video render",
-                timeout_seconds=MEDIA_PROCESS_TIMEOUT_SECONDS,
-            )
+            with ffmpeg_filtergraph_args(command, video_temp_dir) as args:
+                process = subprocess.Popen(
+                    args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    encoding="utf-8", errors="replace", cwd=video_temp_dir,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                _stdout, process_stderr = communicate_process(
+                    process_key,
+                    process,
+                    label="FFmpeg video render",
+                    timeout_seconds=MEDIA_PROCESS_TIMEOUT_SECONDS,
+                )
             check_cancellation(process_key)
             if process.returncode == 0 and progress_callback:
                 progress_callback(1.0)

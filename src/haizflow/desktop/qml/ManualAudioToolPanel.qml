@@ -111,6 +111,12 @@ ColumnLayout {
             enabled: root.inspector.editable
             onClicked: AppController.browseBackgroundMusic()
         }
+        MediaLibraryButton {
+            Layout.fillWidth: true
+            usage: "audio"
+            enabled: root.inspector.editable
+            onMediaChosen: path => AppController.setLibraryBackgroundMusic(path)
+        }
         StudioButton {
             Layout.fillWidth: true
             text: qsTr("Từ liên kết")

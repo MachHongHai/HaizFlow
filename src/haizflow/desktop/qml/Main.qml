@@ -38,6 +38,7 @@ ApplicationWindow {
     readonly property string routeDownloadWorkspace: "download-workspace"
     readonly property string routePublishProjects: "publish-projects"
     readonly property string routePublishWorkspace: "publish-workspace"
+    readonly property string routeLibrary: "media-library"
     property string currentRoute: routeHome
     property string workspaceReturnRoute: routeHome
     property var routeHistory: [routeHome]
@@ -112,6 +113,8 @@ ApplicationWindow {
             return "downloads";
         if (currentRoute === routePublishProjects)
             return "social";
+        if (currentRoute === routeLibrary)
+            return "library";
         return "home";
     }
 
@@ -127,7 +130,7 @@ ApplicationWindow {
     }
 
     function routeIsAvailable(route) {
-        if (route === routeHome || route === routeProjects || route === routeSettings || route === routeApiKeys || route === routePackages || route === routeMcp || route === routeSingleProjects || route === routeManualProjects || route === routeBatchProjects || route === routeDownloadProjects || route === routePublishProjects)
+        if (route === routeHome || route === routeProjects || route === routeSettings || route === routeApiKeys || route === routePackages || route === routeMcp || route === routeSingleProjects || route === routeManualProjects || route === routeBatchProjects || route === routeDownloadProjects || route === routePublishProjects || route === routeLibrary)
             return true;
         if (!AppController.hasOpenProject)
             return false;
@@ -327,6 +330,9 @@ ApplicationWindow {
     Connections {
         target: AppController
         function onVideoExportRequested() { videoExportDialogLoader.invoke("openForSelection", []); }
+        function onManualRangeExportRequested(videoId, startMs, endMs, generation) {
+            videoExportDialogLoader.invoke("openForManualRange", [videoId, startMs, endMs, generation]);
+        }
         function onAutoProcessingRequested() { videoExportDialogLoader.invoke("openForProcessing", []); }
         function onBatchProcessingRequested(processFirst) { videoExportDialogLoader.invoke("openForBatch", [processFirst]); }
         function onVideoExportStarted() { videoExportJobsDialogLoader.invoke("openForVideos", [AppController.videoExportScope]); }
@@ -596,6 +602,8 @@ ApplicationWindow {
                         root.navigate(root.routeDownloadProjects);
                     else if (section === "social")
                         root.navigate(root.routePublishProjects);
+                    else if (section === "library")
+                        root.navigate(root.routeLibrary);
                     else
                         root.navigate(root.routeHome);
                 }
@@ -645,7 +653,8 @@ ApplicationWindow {
             message: root.selectedTaskFailed ? AppController.selectedFailureMessage
                 : root.exportWorking ? (root.activeExportJob.status === "rendering"
                     ? qsTr("Đang dựng video") : root.activeExportJob.status === "exporting"
-                    ? qsTr("Đang hoàn thiện và lưu video") : qsTr("Đang chuẩn bị xuất"))
+                    ? (root.activeExportJob.audioOnly ? qsTr("Đang xuất âm thanh") : qsTr("Đang hoàn thiện và lưu video"))
+                    : qsTr("Đang chuẩn bị xuất"))
                 : root.videoProcessing ? (AppController.isSelectedVideoProcessing
                     ? AppController.selectedStageLabel
                     : qsTr("Đang xử lý video khác"))
