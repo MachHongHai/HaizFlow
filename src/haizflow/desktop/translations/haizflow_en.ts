@@ -1814,27 +1814,6 @@ Author and owner of HaizFlow.</translation>
     </message>
 </context>
 <context>
-    <name>EditorDockGroup</name>
-    <message><source>Tư liệu</source><translation>Media</translation></message>
-    <message><source>Mở bảng bên</source><translation>Show side panel</translation></message>
-    <message><source>Thu gọn bảng bên</source><translation>Collapse side panel</translation></message>
-    <message>
-        <location filename="../qml/EditorDockGroup.qml" line="+21"/>
-        <source>Công cụ</source>
-        <translation>Tools</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Thuộc tính</source>
-        <translation>Properties</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Tác vụ</source>
-        <translation>Tasks</translation>
-    </message>
-</context>
-<context>
     <name>ExportCompletedDialog</name>
     <message>
         <location filename="../qml/ExportCompletedDialog.qml" line="+15"/>
@@ -2543,7 +2522,6 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualSubtitleToolPanel</name>
-    <message><source>Chỉ câu cần kiểm tra</source><translation>Only cues to review</translation></message>
     <message><source>Mở rộng</source><translation>Expand editor</translation></message>
     <message><source>Nội dung</source><translation>Content</translation></message>
     <message><source>Kiểu chữ</source><translation>Style</translation></message>
@@ -2810,13 +2788,12 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualWorkspace</name>
-    <message><source>Chưa thể cập nhật bản ghép</source><translation>Could not update the assembly</translation></message>
-    <message><source>Kiểm tra vị trí cắt hoặc số đoạn trên hàng Video chính.</source><translation>Check the cut position or number of clips on Main video.</translation></message>
+    <message><source>Chưa thể tách âm thanh</source><translation>Could not detach audio</translation></message>
+    <message><source>Đoạn cần có tiếng và hàng Âm thanh nguồn không khóa, không cắt hoặc làm mờ tiếng.</source><translation>The clip needs audio. Unlock Source audio and remove its trim or fades before detaching.</translation></message>
+    <message><source>Đang tách âm thanh…</source><translation>Detaching audio…</translation></message>
     <message><source>Dự án đã thay đổi. Hãy thử lại.</source><translation>The project changed. Try again.</translation></message>
-    <message><source>Kiểm tra tệp nguồn và dung lượng ổ đĩa. Bản dựng trước vẫn được giữ.</source><translation>Check the source files and free disk space. The previous cut was kept.</translation></message>
-    <message><source>Đang ghép video…</source><translation>Assembling video…</translation></message>
+    <message><source>Kiểm tra tệp nguồn và dung lượng ổ đĩa.</source><translation>Check the source file and free disk space.</translation></message>
     <message><source>Đã giữ kết quả của đoạn đầu. Đoạn nối thêm chưa được xử lý.</source><translation>Existing results were kept. The appended section has not been processed.</translation></message>
-    <message><source>Bản ghép · %1 đoạn</source><translation>Assembly · %1 clips</translation></message>
     <message><source>Hủy</source><translation>Cancel</translation></message>
     <message>
         <source>Xuất SRT</source>
@@ -3376,8 +3353,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ProjectHeaderActions</name>
+    <message><source>Chất lượng xem trước…</source><translation>Preview quality…</translation></message>
     <message><source>Mở phụ đề bản trước</source><translation>Open previous captions</translation></message>
-    <message><source>Bố cục video…</source><translation>Video layout…</translation></message>
     <message>
         <location filename="../qml/ProjectHeaderActions.qml" line="+9"/>
         <source>Mở thư mục dự án</source>
@@ -4633,14 +4610,13 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitleTimeline</name>
-    <message><source>Dán tại vị trí phát</source><translation>Paste at playhead</translation></message>
+    <message><source>%1 · Đã tách âm thanh</source><translation>%1 · Audio detached</translation></message>
+    <message><source>Tách âm thanh</source><translation>Detach audio</translation></message>
+    <message><source>Tìm lại tệp…</source><translation>Locate file…</translation></message>
+    <message><source>%1 · Đã liên kết</source><translation>%1 · Linked</translation></message>
     <message><source>Đổi thời điểm…</source><translation>Change time…</translation></message>
     <message><source>Sửa mốc ghi chú…</source><translation>Edit note marker…</translation></message>
     <message><source>Xóa mốc ghi chú</source><translation>Delete note marker</translation></message>
-    <message><source>Tách tại vị trí phát</source><translation>Split at playhead</translation></message>
-    <message><source>Sao chép</source><translation>Copy</translation></message>
-    <message><source>Nhân bản</source><translation>Duplicate</translation></message>
-    <message><source>Xóa và khép khoảng trống</source><translation>Delete and close gap</translation></message>
     <message><source>Xóa điểm chuyển động</source><translation>Remove motion keyframe</translation></message>
     <message><source>%1%</source><translation>%1%</translation></message>
     <message><source>Thu về vừa timeline</source><translation>Fit timeline</translation></message>
@@ -5761,7 +5737,6 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitleCueList</name>
-    <message><source>Không có câu cần kiểm tra</source><translation>No cues to review</translation></message>
     <message><source>Tại con trỏ</source><translation>At playhead</translation></message>
     <message><source>Không tìm thấy</source><translation>No matches</translation></message>
     <message><source>Tìm phụ đề…</source><translation>Find captions…</translation></message>
@@ -6089,6 +6064,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualRangeTools</name>
+    <message><source>Bật tiếng xem trước</source><translation>Unmute preview</translation></message>
+    <message><source>Tắt tiếng xem trước</source><translation>Mute preview</translation></message>
     <message><source>Thêm mốc ghi chú (M)</source><translation>Add note marker (M)</translation></message>
     <message><source>Chia đoạn</source><translation>Split</translation></message>
     <message><source>Bắt dính</source><translation>Snap</translation></message>
@@ -6119,8 +6096,6 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualInsertTools</name>
-    <message><source>Nối vào Video chính</source><translation>Append to Main video</translation></message>
-    <message><source>Chèn vào Video chính</source><translation>Insert into Main video</translation></message>
     <message><source>Thêm chữ…</source><translation>Add title…</translation></message>
     <message><source>Thêm vào timeline</source><translation>Add to timeline</translation></message>
     <message><source>Không thêm được ảnh</source><translation>Could not add image</translation></message>
@@ -6266,27 +6241,6 @@ Author and owner of HaizFlow.</translation>
     <message><source>Không lưu được chữ. Kiểm tra video và số lớp chữ.</source><translation>Could not save the title. Check the video and number of titles.</translation></message>
 </context>
 <context>
-    <name>ManualLayoutDialog</name>
-    <message><source>Bố cục video</source><translation>Video layout</translation></message>
-    <message><source>Bố cục đã lưu</source><translation>Saved layouts</translation></message>
-    <message><source>Chưa có bố cục đã lưu.</source><translation>No saved layouts yet.</translation></message>
-    <message><source>Xóa bố cục đã lưu</source><translation>Delete saved layout</translation></message>
-    <message><source>Lưu bố cục hiện tại</source><translation>Save current layout</translation></message>
-    <message><source>Lưu khung hình, kiểu phụ đề và các lớp chữ để dùng cho video khác.</source><translation>Save the frame, subtitle style and titles for another video.</translation></message>
-    <message><source>Tên bố cục</source><translation>Layout name</translation></message>
-    <message><source>Lưu</source><translation>Save</translation></message>
-    <message><source>Đã lưu bố cục.</source><translation>Layout saved.</translation></message>
-    <message><source>Không lưu được. Thử một tên khác hoặc kiểm tra video.</source><translation>Could not save. Try another name or check the video.</translation></message>
-    <message><source>Xóa bố cục đã lưu?</source><translation>Delete this saved layout?</translation></message>
-    <message><source>Các dự án đã áp dụng bố cục này sẽ không thay đổi.</source><translation>Projects already using this layout will not change.</translation></message>
-    <message><source>Không xóa được bố cục.</source><translation>Could not delete the layout.</translation></message>
-    <message><source>Hủy</source><translation>Cancel</translation></message>
-    <message><source>Xóa</source><translation>Delete</translation></message>
-    <message><source>Đóng</source><translation>Close</translation></message>
-    <message><source>Áp dụng</source><translation>Apply</translation></message>
-    <message><source>Không áp dụng được bố cục cho video này.</source><translation>Could not apply the layout to this video.</translation></message>
-</context>
-<context>
     <name>MediaLibraryPage</name>
     <message><source>Thư viện</source><translation>Library</translation></message>
     <message><source>Ảnh, video và âm thanh dùng lại trong các dự án.</source><translation>Images, video and audio to reuse across projects.</translation></message>
@@ -6358,30 +6312,14 @@ Author and owner of HaizFlow.</translation>
     <message><source>Lưu</source><translation>Save</translation></message>
 </context>
 <context>
-    <name>ManualProjectMediaPanel</name>
-    <message><source>Mở Thư viện</source><translation>Open Library</translation></message>
-    <message><source>Thêm ảnh</source><translation>Add image</translation></message>
-    <message><source>Thêm video chèn</source><translation>Add overlay video</translation></message>
-    <message><source>Thêm âm thanh</source><translation>Add audio</translation></message>
-    <message><source>Trong dự án</source><translation>In this project</translation></message>
-    <message><source>Video nguồn</source><translation>Source video</translation></message>
-    <message><source>Chọn video nguồn</source><translation>Choose source video</translation></message>
-    <message><source>Không tìm thấy tệp của đoạn đã chọn.</source><translation>The selected clip's file is missing.</translation></message>
-    <message><source>Tìm lại tệp…</source><translation>Locate file…</translation></message>
-</context>
-<context>
     <name>TimelineAudioFadeHandle</name>
     <message><source>Tăng dần · %1 ms</source><translation>Fade in · %1 ms</translation></message>
     <message><source>Giảm dần · %1 ms</source><translation>Fade out · %1 ms</translation></message>
 </context>
 <context>
-    <name>MainTrackClipMenu</name>
-    <message><source>Đi tới đầu đoạn</source><translation>Go to clip start</translation></message>
-    <message><source>Đi tới cuối đoạn</source><translation>Go to clip end</translation></message>
-    <message><source>Nhân bản đoạn</source><translation>Duplicate clip</translation></message>
-    <message><source>Tách tại vị trí phát</source><translation>Split at playhead</translation></message>
-    <message><source>Đưa về trước</source><translation>Move earlier</translation></message>
-    <message><source>Đưa về sau</source><translation>Move later</translation></message>
-    <message><source>Xóa đoạn</source><translation>Delete clip</translation></message>
+    <name>ManualPreviewQualityDialog</name>
+    <message><source>Chất lượng xem trước</source><translation>Preview quality</translation></message>
+    <message><source>Tự động</source><translation>Automatic</translation></message>
+    <message><source>Proxy nhẹ hơn cho khung Kết quả. Nhận dạng và xuất vẫn dùng nguồn gốc.</source><translation>Use a lighter proxy in the Result monitor. Recognition and export still use the original media.</translation></message>
 </context>
 </TS>

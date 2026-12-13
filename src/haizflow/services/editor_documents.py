@@ -870,7 +870,7 @@ def resolved_text_style(document: EditorDocument, clip: EditorClip) -> EditorTex
     return EditorTextStyle.model_validate(payload)
 
 
-def import_asset(video_id: str, source_path: str, kind: str) -> EditorAsset:
+def import_asset(video_id: str, source_path: str, kind: str, *, cancel=None) -> EditorAsset:
     source = Path(str(source_path or "")).resolve()
     if kind not in {"image", "video", "audio", "font"}:
         raise ValueError("Unsupported editor asset type.")
@@ -881,8 +881,30 @@ def import_asset(video_id: str, source_path: str, kind: str) -> EditorAsset:
     destination_dir.mkdir(parents=True, exist_ok=True)
     destination = destination_dir / f"{asset_id}{source.suffix.lower()}"
     temporary = destination.with_suffix(destination.suffix + ".part")
-    shutil.copy2(source, temporary)
-    os.replace(temporary, destination)
+    try:
+        if cancel is None:
+            shutil.copy2(source, temporary)
+        else:
+            with source.open("rb") as incoming, temporary.open("xb") as outgoing:
+                initial = os.fstat(incoming.fileno())
+                while not cancel.is_set():
+                    chunk = incoming.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    outgoing.write(chunk)
+                final = os.fstat(incoming.fileno())
+            if cancel.is_set():
+                raise RuntimeError("Asset import cancelled.")
+            if (initial.st_size, initial.st_mtime_ns) != (final.st_size, final.st_mtime_ns):
+                raise OSError("Asset changed while it was being imported.")
+            # Preserve the timestamp for the owned copy, not a read-only
+            # permission bit that would prevent cleanup on Windows.
+            os.utime(temporary, ns=(initial.st_atime_ns, initial.st_mtime_ns))
+        if cancel is not None and cancel.is_set():
+            raise RuntimeError("Asset import cancelled.")
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
     return EditorAsset(
         asset_id=asset_id,
         kind=kind,

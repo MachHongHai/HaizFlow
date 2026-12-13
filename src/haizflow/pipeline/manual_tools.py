@@ -863,6 +863,7 @@ def _audio_background(video, *, validate: bool = True) -> tuple[str, str, list[s
 
 def audio_signature(video, *, validate: bool = True) -> str:
     from haizflow.services.manual_media_layers import has_audio
+    from haizflow.services.primary_audio import mute_windows
 
     subtitle = _current_subtitle_record(video, validate=validate)
     voice = published_voice_record(video, validate=validate)
@@ -899,6 +900,8 @@ def audio_signature(video, *, validate: bool = True) -> str:
                 if asset.asset_id in voice_asset_ids
             ],
         }
+        if windows := mute_windows(editor_document):
+            audio_document["primary_mute_windows"] = windows
     return manual_artifacts.signature(
         str((voice or {}).get("signature") or "no-voice"),
         background_token,
@@ -2402,6 +2405,7 @@ def _compose_manual_audio(video, output_path: Path, work_dir: Path, reporter=Non
     if reporter:
         reporter.update(5, "manual_audio", "Đang cập nhật các lớp âm thanh")
     from haizflow.services.manual_media_layers import audio_layers
+    from haizflow.services.primary_audio import mute_windows
 
     build_audio_timeline(
         str(segments_path),
@@ -2433,6 +2437,7 @@ def _compose_manual_audio(video, output_path: Path, work_dir: Path, reporter=Non
         ducking_release_ms=document.audio_ducking_release_ms,
         timeline_duration_ms=document.sequence.duration_ms,
         **({"added_audio_layers": layers} if (layers := audio_layers(document)) else {}),
+        **({"source_mute_windows": windows} if (windows := mute_windows(document)) else {}),
         **({"range_ms": range_ms,
             "process_registry_id": process_id} if range_ms is not None else {}),
     )
@@ -2492,7 +2497,6 @@ def _run_export(video, reporter) -> None:
         subtitle_style_overrides,
         write_subtitles,
     )
-
     reporter.update(0, "manual_export_preparing", "Đang kiểm tra dữ liệu xuất")
     editor_document = editor_documents.ensure(video)
     _audible_manual_voice_sources(video, editor_document)

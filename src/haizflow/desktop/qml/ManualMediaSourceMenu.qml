@@ -6,7 +6,7 @@ import "."
 TopBarPopupMenu {
     id: root
     required property string kind
-    readonly property string mediaIcon: kind.startsWith("main-") ? "video" : kind
+    readonly property string mediaIcon: kind
     signal fileRequested(string kind)
     signal libraryRequested(string kind)
 

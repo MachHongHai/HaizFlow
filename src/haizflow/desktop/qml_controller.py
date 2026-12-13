@@ -5649,6 +5649,13 @@ class HaizFlowController(QObject):
             payload, playhead_seconds, cache_only=self.isSelectedVideoQueued,
         )
 
+    @Slot(str, float, int, result=bool)
+    def requestManualProxyPreview(self, payload, playhead_seconds, profile):
+        if self._project_type != "manual" or profile not in (540, 720):
+            return False
+        return self._editor_preview.request(payload, playhead_seconds,
+            cache_only=self.isSelectedVideoQueued, proxy_edge=profile)
+
     @Slot()
     def releaseEditorPreview(self):
         self._manual_editor_active = False
@@ -6056,7 +6063,7 @@ class HaizFlowController(QObject):
             self._sync_subtitle_model_from_editor_document(restored)
         return True
 
-    def _apply_editor_mutation(self, label: str, callback, *, merge_key: str = "") -> bool:
+    def _apply_editor_mutation(self, label: str, callback, *, merge_key: str = "", allow_assembly_owner=False) -> bool:
         # Retired NLE commands remain loadable in existing documents, but the
         # localization editor must not create new instances of them.
         if label in {
@@ -6069,7 +6076,7 @@ class HaizFlowController(QObject):
         }:
             return False
         video = self._editor_video()
-        if not video or HaizFlowController._assembly_busy(self, video.video_id):
+        if not video or (not allow_assembly_owner and HaizFlowController._assembly_busy(self, video.video_id)):
             return False
         if self._manual_editor_document.video_id != video.video_id:
             self._manual_editor_document.load(video)
@@ -6094,9 +6101,10 @@ class HaizFlowController(QObject):
 
     @staticmethod
     def _editor_track_locked(document, track_id: str) -> bool:
-        # Legacy documents may still contain the retired lock flag. It must
-        # not make a track uneditable after its unlock control was removed.
-        return False
+        if track_id in manual_timeline.DIALOGUE_ROWS:
+            return any(row.locked and row.track_id in manual_timeline.DIALOGUE_ROWS for row in document.tracks)
+        row = manual_timeline.track(document, track_id)
+        return bool(row and row.locked and manual_timeline.lockable_track(track_id))
 
     @staticmethod
     def _refresh_source_sequence(document) -> None:
@@ -6253,6 +6261,9 @@ class HaizFlowController(QObject):
             clip = editor_documents.clip_by_id(document, clip_id)
             if clip is None or self._editor_track_locked(document, clip.track_id):
                 return
+            if clip.metadata.get(manual_timeline.AV_LINK):
+                manual_timeline.trim_linked(document, clip, edge, position)
+                return
             if ocr_bounds:
                 ocr_layers.edit_retained_timing(clip, ocr_bounds, edge, position)
                 return
@@ -6365,48 +6376,31 @@ class HaizFlowController(QObject):
 
     @Slot(str, str, str, "QVariantMap", result=bool)
     def editManualTimeline(self, video_id, source_key, command, options):
-        if command not in {"copy", "paste", "duplicate", "split", "ripple", "note", "remove_note", "lock", "rename"} \
-                or not self._manual_visual_owner(video_id, source_key):
+        if command not in {"note", "remove_note", "lock", "rename"} or not self._manual_visual_owner(video_id, source_key):
             return False
         args = dict(options or {})
-        ids = {str(value) for value in args.get("ids", [])}
         try:
             time_ms = int(args.get("timeMs", 0))
         except (TypeError, ValueError, OverflowError):
             return False
-        owner = (video_id, source_key)
-        current = self._manual_editor_document.document_object
-        if command == "copy":
-            clipboard = manual_timeline.capture(current, ids) if current and current.video_id == video_id else None
-            if clipboard is None:
-                return False
-            self._manual_timeline_clipboard = owner, clipboard
-            return True
-        clipboard_owner, clipboard = getattr(self, "_manual_timeline_clipboard", (None, None))
 
         def edit(document):
-            if command == "paste" and clipboard_owner == owner:
-                manual_timeline.paste(document, clipboard, time_ms)
-            elif command == "duplicate":
-                snapshot = manual_timeline.capture(document, ids)
-                if snapshot:
-                    manual_timeline.paste(document, snapshot, min(clip.start_ms for clip in snapshot[0]))
-            elif command == "split":
-                manual_timeline.split(document, ids, time_ms)
-            elif command == "ripple":
-                manual_timeline.ripple_delete(document, ids)
-            elif command in {"note", "remove_note"}:
+            if command in {"note", "remove_note"}:
                 manual_timeline.edit_note(document, str(args.get("id", "")), time_ms,
                                           str(args.get("name", "")), remove=command == "remove_note")
-            elif command in {"lock", "rename"}:
-                row = manual_timeline.track(document, str(args.get("id", "")))
-                if row and row.track_id.startswith(("manual-image-", "manual-video-", "manual-audio-")):
-                    if command == "lock":
-                        row.locked = bool(args.get("locked"))
-                    elif not row.locked:
-                        name = str(args.get("name", "")).strip()[:120]
-                        if name:
-                            row.name = name
+                return
+            row = manual_timeline.track(document, str(args.get("id", "")))
+            if not row or not manual_timeline.lockable_track(row.track_id):
+                return
+            if command == "lock":
+                selected = manual_timeline.DIALOGUE_ROWS if row.track_id in manual_timeline.DIALOGUE_ROWS else {row.track_id}
+                for item in document.tracks:
+                    if item.track_id in selected:
+                        item.locked = bool(args.get("locked"))
+            elif not row.locked and row.track_id.startswith("manual-"):
+                name = str(args.get("name", "")).strip()[:120]
+                if name:
+                    row.name = name
 
         return self._apply_editor_mutation(f"manual_timeline_{command}", edit)
 
@@ -6454,23 +6448,12 @@ class HaizFlowController(QObject):
             path = editor_documents.document_path(video.video_id, video).parent / "previous-subtitles.srt"
             self._open_path(str(path))
 
-    @Slot(str, str, str, str, int, str, result=bool)
-    def editMainTrack(self, video_id, source_key, command, clip_id, value, path):
-        if command not in {"append", "insert", "move", "split", "delete", "duplicate", "trim_left", "trim_right"}:
-            return False
-        if command == "split":
-            from haizflow.services import manual_assembly
-
-            if not self._manual_visual_owner(video_id, source_key):
-                return False
-            # Dividing an existing shot changes edit points, not the effective
-            # source. Keep the assembly, captions, and speech caches intact.
-            return self._apply_editor_mutation("split_main_track",
-                lambda document: manual_assembly.edit(document, command, clip_id=clip_id, value=value))
-        return self._main_assembly.submit(video_id, source_key, command, clip_id, value, path)
+    @Slot(str, str, str, result=bool)
+    def detachManualSourceAudio(self, video_id, source_key, clip_id):
+        return self._main_assembly.submit(video_id, source_key, clip_id)
 
     @Slot()
-    def cancelMainTrackEdit(self):
+    def cancelManualSourceAudio(self):
         if self._main_assembly.cancel is not None:
             self._main_assembly.cancel.set()
 
@@ -6513,10 +6496,12 @@ class HaizFlowController(QObject):
         clip = editor_documents.clip_by_id(document, clip_id) if document and document.video_id == video_id else None
         if not manual_timeline.editable_media(document, clip):
             return False
-        path = self.chooseManualImage() if clip.kind == "image" else self.chooseManualLayerMedia(clip.kind)
+        asset = editor_documents.asset_by_id(document, clip.asset_id)
+        kind = asset.kind if asset and asset.kind in {"video", "audio", "image"} else clip.kind
+        path = self.chooseManualImage() if kind == "image" else self.chooseManualLayerMedia(kind)
         if not path or not self._manual_visual_owner(video_id, source_key):
             return False
-        return self._prepare_manual_layer_media(video_id, source_key, clip.kind, path, clip.start_ms, clip.asset_id)
+        return self._prepare_manual_layer_media(video_id, source_key, kind, path, clip.start_ms, clip.asset_id)
 
     def _prepare_manual_layer_media(self, video_id, source_key, kind, path, start_ms, replace_asset_id=""):
         self._manual_media_importing = True
@@ -6722,99 +6707,6 @@ class HaizFlowController(QObject):
                 return owner
         return ""
 
-    @Slot(result="QVariantList")
-    def manualLayouts(self):
-        from haizflow.services import manual_titles
-
-        try:
-            return [{"id": item.id, "name": item.name} for item in manual_titles.load_layouts()]
-        except (OSError, ValueError):
-            return []
-
-    @Slot(str, str, str, result=str)
-    def saveManualLayout(self, video_id, source_key, name):
-        from haizflow.services import manual_titles
-
-        video = self._manual_visual_owner(video_id, source_key)
-        if not video:
-            return ""
-        try:
-            return manual_titles.save_layout(name, video, editor_documents.ensure(video))
-        except (OSError, ValueError):
-            return ""
-
-    @Slot(str, result=bool)
-    def deleteManualLayout(self, layout_id):
-        from haizflow.services import manual_titles
-
-        try:
-            return manual_titles.delete_layout(layout_id)
-        except (OSError, ValueError):
-            return False
-
-    def _commit_manual_layout_state(self, video_id, source_key, document_payload, settings):
-        video = self._manual_visual_owner(video_id, source_key)
-        if not video:
-            return False
-        current_document = editor_documents.load(video_id)
-        if not current_document:
-            return False
-        old_settings = {name: getattr(video, name) for name in settings}
-        try:
-            next_document = EditorDocument.model_validate(document_payload)
-            next_document.revision = current_document.revision
-            refreshed = video_store.update_video(video_id, **settings)
-            if not refreshed:
-                return False
-            try:
-                stored = editor_documents.save(refreshed, next_document)
-            except (OSError, ValueError):
-                video_store.update_video(video_id, **old_settings)
-                raise
-        except (OSError, ValueError):
-            return False
-        self._selected_video_snapshot = video_store.get_video(video_id) or refreshed
-        self._subtitle_style = refreshed.subtitle_style
-        self._subtitle_layout_override = refreshed.subtitle_layout_override
-        self._manual_settings_drafts.pop(video_id, None)
-        self._manual_editor_document.set_document(stored)
-        self.outputFormat = refreshed.output_format
-        self.subtitleSettingsChanged.emit()
-        self.manualToolStateChanged.emit("")
-        return True
-
-    @Slot(str, str, str, result=bool)
-    def applyManualLayout(self, video_id, source_key, layout_id):
-        from haizflow.services import manual_titles
-
-        video = self._manual_visual_owner(video_id, source_key)
-        if not video:
-            return False
-        try:
-            layout = next((item for item in manual_titles.load_layouts() if item.id == layout_id), None)
-            if not layout:
-                return False
-            document = editor_documents.ensure(video)
-            before = document.model_dump()
-            before_settings = {name: getattr(video, name) for name in
-                               ("output_format", "subtitle_style", "subtitle_layout_override")}
-            after_settings = {name: getattr(layout, name) for name in before_settings}
-            changed = document.model_copy(deep=True)
-            manual_titles.apply_layout(changed, layout)
-        except (OSError, ValueError):
-            return False
-        after = changed.model_dump()
-        if before == after and before_settings == after_settings:
-            return True
-        if not self._commit_manual_layout_state(video_id, source_key, after, after_settings):
-            return False
-        self._manual_edit_history.record(
-            "apply_layout", lambda: self._commit_manual_layout_state(video_id, source_key, before, before_settings),
-            lambda: self._commit_manual_layout_state(video_id, source_key, after, after_settings),
-            context_id=f"video:{video_id}",
-        )
-        return True
-
     @Slot(str, int, result=bool)
     def splitResultClip(self, clip_id, time_ms):
         from haizflow.services import result_segments
@@ -6849,25 +6741,6 @@ class HaizFlowController(QObject):
             )
         return changed
 
-    @Slot(str, result=bool)
-    def duplicateClip(self, clip_id: str) -> bool:
-        clip_id = str(clip_id or "")
-
-        def duplicate(document):
-            clip = editor_documents.clip_by_id(document, clip_id)
-            if clip is None or clip.track_id == "source-video" or self._editor_track_locked(document, clip.track_id):
-                return
-            copy = clip.model_copy(deep=True)
-            copy.clip_id = editor_documents.new_id("clip")
-            copy.name = f"{clip.name} · bản sao" if clip.name else "Bản sao"
-            copy.start_ms = min(
-                clip.start_ms + 250,
-                max(0, document.sequence.duration_ms - clip.duration_ms),
-            )
-            document.clips.append(copy)
-
-        return self._apply_editor_mutation("duplicate_clip", duplicate)
-
     @Slot("QVariantList", bool, result=bool)
     def removeClips(self, clip_ids, ripple: bool = False) -> bool:
         selected = {str(value) for value in (clip_ids or []) if str(value or "")}
@@ -6891,18 +6764,13 @@ class HaizFlowController(QObject):
 
         def remove(document):
             targets = [clip for clip in document.clips if clip.clip_id in selected]
+            targets = manual_timeline.linked_selection(document, targets)
             if not targets or any(self._editor_track_locked(document, clip.track_id) for clip in targets):
                 return
-            source_targets = sorted(
-                (clip for clip in targets if clip.track_id == "source-video"),
-                key=lambda item: item.start_ms,
-                reverse=True,
-            )
-            # Source removal is always ripple-based.  Leaving a gap in the
-            # single-source edit map would make preview and export disagree.
-            if source_targets and not ripple:
+            if any(clip.track_id in {"source-video", "overlays"} for clip in targets):
                 return
-            document.clips = [clip for clip in document.clips if clip.clip_id not in selected]
+            removed_ids = {clip.clip_id for clip in targets}
+            document.clips = [clip for clip in document.clips if clip.clip_id not in removed_ids]
             removable_tracks = {clip.track_id for clip in targets
                                 if clip.kind == "ocr" or manual_images.is_visual_clip(clip)
                                 or manual_media_layers.is_media_clip(clip)}
@@ -6915,42 +6783,8 @@ class HaizFlowController(QObject):
                 retained_assets = {clip.asset_id for clip in document.clips}
                 document.assets = [asset for asset in document.assets
                                    if asset.asset_id not in removed_images or asset.asset_id in retained_assets]
-            if ripple:
-                for removed in source_targets:
-                    cut_start = removed.start_ms
-                    cut_end = removed.start_ms + removed.duration_ms
-                    cut_duration = removed.duration_ms
-                    retained = []
-                    for clip in document.clips:
-                        if clip.track_id == "source-video":
-                            if clip.start_ms >= cut_end:
-                                clip.start_ms -= cut_duration
-                            retained.append(clip)
-                            continue
-                        clip_end = clip.start_ms + clip.duration_ms
-                        if clip.start_ms >= cut_end:
-                            clip.start_ms -= cut_duration
-                            retained.append(clip)
-                        elif clip_end <= cut_start:
-                            retained.append(clip)
-                        elif clip.start_ms >= cut_start and clip_end <= cut_end:
-                            continue
-                        elif clip.start_ms < cut_start < clip_end <= cut_end:
-                            clip.duration_ms = max(1, cut_start - clip.start_ms)
-                            retained.append(clip)
-                        elif cut_start <= clip.start_ms < cut_end < clip_end:
-                            delta = cut_end - clip.start_ms
-                            clip.start_ms = cut_start
-                            clip.duration_ms = max(1, clip_end - cut_end)
-                            clip.source_in_ms += delta
-                            retained.append(clip)
-                        else:
-                            clip.duration_ms = max(1, clip.duration_ms - cut_duration)
-                            retained.append(clip)
-                    document.clips = retained
-                self._refresh_source_sequence(document)
 
-        accepted = self._apply_editor_mutation("ripple_delete" if ripple else "delete_clip", remove)
+        accepted = self._apply_editor_mutation("delete_clip", remove)
         if accepted:
             self._manual_editor_document.clearSelection()
         return accepted
@@ -7826,6 +7660,10 @@ class HaizFlowController(QObject):
 
     @Slot(str, float, float, result=bool)
     def saveManualSubtitleTiming(self, segment_id, start, end):
+        model = getattr(self, "_manual_editor_document", None)
+        document = model.document_object if model else None
+        if document and HaizFlowController._editor_track_locked(document, "subtitles"):
+            return False
         return self._manual_subtitles.saveTiming(segment_id, start, end)
 
     @Slot(str, int, bool)

@@ -24,7 +24,7 @@ def exercise():
     from PySide6.QtCore import QByteArray, QUrl
     from PySide6.QtGui import QFontDatabase, QGuiApplication
     from PySide6.QtQml import QQmlComponent, QQmlEngine
-    from PySide6.QtQuick import QQuickWindow
+    from PySide6.QtQuick import QQuickItem, QQuickWindow
     from PySide6.QtTest import QTest
 
     from haizflow.desktop.qml_controller import HaizFlowController
@@ -104,6 +104,16 @@ def exercise():
                 if 5 <= index < 10:
                     warm_timings.setdefault(route, []).append(timings[route][-1])
                 QTest.qWait(35)
+        window.setProperty("requestedRoute", "manual-workspace")
+        deadline = time.monotonic() + 5
+        while window.findChild(QQuickItem, "manualInspectorColumn") is None and time.monotonic() < deadline:
+            QTest.qWait(25)
+        tools = window.findChild(QQuickItem, "manualToolColumn")
+        inspector = window.findChild(QQuickItem, "manualInspectorColumn")
+        assert tools and inspector and tools.isVisible() and inspector.isVisible(), warnings
+        assert tools.x() < inspector.x()
+        window.setProperty("requestedRoute", "settings")
+        QTest.qWait(150)
         # Background bindings must not start a model or alter project ownership.
         assert host.projectKey == selected["key"]
         assert not warnings, warnings

@@ -43,8 +43,8 @@ Rectangle {
     signal inputVideoRequested()
     signal videoFolderRequested()
     signal technicalLogRequested()
-    signal manualLayoutRequested()
     signal previousMainSubtitlesRequested()
+    signal previewQualityRequested()
     signal projectDeleteRequested()
     signal resetWorkspaceRequested()
 
@@ -207,16 +207,15 @@ Rectangle {
             videoFolderEnabled: root.hasVideo
             showTechnicalLog: true
             technicalLogEnabled: root.hasVideo
-            showManualLayout: root.hasVideo
             showPreviousMainSubtitles: root.previousMainSubtitlesAvailable
-            manualLayoutEnabled: root.exportEnabled && !root.exportBusy
+            showPreviewQuality: root.hasVideo
             deleteEnabled: root.hasProject
             onProjectFolderRequested: root.projectFolderRequested()
             onInputVideoRequested: root.inputVideoRequested()
             onVideoFolderRequested: root.videoFolderRequested()
             onTechnicalLogRequested: root.technicalLogRequested()
-            onManualLayoutRequested: root.manualLayoutRequested()
             onPreviousMainSubtitlesRequested: root.previousMainSubtitlesRequested()
+            onPreviewQualityRequested: root.previewQualityRequested()
             onDeleteRequested: root.projectDeleteRequested()
         }
     }

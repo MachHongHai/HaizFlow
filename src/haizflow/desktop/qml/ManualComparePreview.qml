@@ -35,6 +35,11 @@ Rectangle {
     property real previewProgress: 0
     property bool inputMuted: true
     property bool resultMuted: false
+    property bool previewSilenced: false
+    readonly property bool inputAudioMuted: previewSilenced || inputMuted
+    readonly property bool resultAudioMuted: previewSilenced || resultMuted
+    readonly property bool monitorAudioMuted: comparing ? inputAudioMuted && resultAudioMuted
+        : activeMonitor === "source" ? inputAudioMuted : resultAudioMuted
     property real playbackSpeed: 1.0
     onPlaybackSpeedChanged: {
         inputClockTickMs = Date.now();
@@ -235,6 +240,30 @@ Rectangle {
         return resultUsesSequenceTimeline ? resultMs : sequenceMsForSource(resultMs);
     }
 
+    function toggleMonitorAudio() {
+        if (!monitorAudioMuted) {
+            previewSilenced = true;
+            return;
+        }
+        previewSilenced = false;
+        if (monitorAudioMuted)
+            togglePaneAudio(!comparing && activeMonitor === "source");
+    }
+
+    function togglePaneAudio(source) {
+        const unmute = source ? inputAudioMuted : resultAudioMuted;
+        if (source) {
+            if (unmute)
+                resultMuted = true;
+            inputMuted = !unmute;
+        } else {
+            if (unmute)
+                inputMuted = true;
+            resultMuted = !unmute;
+        }
+        previewSilenced = false;
+    }
+
     function togglePlayback() {
         if (comparing)
             toggleSynchronizedPlayback();
@@ -308,9 +337,9 @@ Rectangle {
                 && root.resultPlaybackRequested
                 && resultPlayer.playbackState === MediaPlayer.PlayingState
                 && !root.resultPriming && !root.resultSourceSwitching && !scrubController.scrubbing,
-            root.resultMuted || root.suppressResultAudio, root.embeddedSourceAudio);
+            root.resultAudioMuted || root.suppressResultAudio, root.embeddedSourceAudio);
     }
-    onResultMutedChanged: syncAudio()
+    onResultAudioMutedChanged: syncAudio()
     onSuppressResultAudioChanged: syncAudio()
     onEmbeddedSourceAudioChanged: syncAudio()
     onPositionSecondsChanged: {
@@ -697,7 +726,7 @@ Rectangle {
             StudioIconButton {
                 visible: !root.comparing && !root.compactMonitor
                 enabled: transportButton.enabled
-                iconName: (transport.source ? root.inputMuted : root.resultMuted) ? "muted" : "volume"
+                iconName: (transport.source ? root.inputAudioMuted : root.resultAudioMuted) ? "muted" : "volume"
                 toolTipText: qsTr("Bật hoặc tắt tiếng")
                 showToolTip: true
                 onClicked: {
@@ -733,18 +762,14 @@ Rectangle {
                 Layout.minimumWidth: 0
                 paneTitle: qsTr("Nguồn")
                 player: inputPlayer
-                muted: root.inputMuted
+                muted: root.inputAudioMuted
                 mediaKey: String(root.inputSource)
                 onFirstFramePresented: {
                     root.finishFrameRefresh(true);
                 }
                 onPlayRequested: root.playOnly(inputPlayer)
                 onStopRequested: root.stopOnly(inputPlayer)
-                onMuteRequested: {
-                    root.inputMuted = !root.inputMuted;
-                    if (!root.inputMuted)
-                        root.resultMuted = true;
-                }
+                onMuteRequested: root.togglePaneAudio(true)
                 onFullscreenRequested: root.openFullscreen(false)
             }
 
@@ -757,7 +782,7 @@ Rectangle {
                 Layout.minimumWidth: 0
                 paneTitle: qsTr("Kết quả")
                 player: resultPlayer
-                muted: root.resultMuted
+                muted: root.resultAudioMuted
                 mediaKey: String(root.effectiveResultSource)
                 awaitingMedia: String(root.effectiveResultSource).length === 0
                 busy: root.previewBusy && (!root.audioPreparationBusy || root.audioPreparationNoticeReady)
@@ -769,11 +794,7 @@ Rectangle {
                 }
                 onPlayRequested: root.playOnly(resultPlayer)
                 onStopRequested: root.stopOnly(resultPlayer)
-                onMuteRequested: {
-                    root.resultMuted = !root.resultMuted;
-                    if (!root.resultMuted)
-                        root.inputMuted = true;
-                }
+                onMuteRequested: root.togglePaneAudio(false)
                 onFullscreenRequested: root.openFullscreen(true)
             }
         }
@@ -877,7 +898,7 @@ Rectangle {
                         }
                         AppMenuItem {
                             collapsed: root.comparing || !root.compactMonitor
-                            text: (transport.source ? root.inputMuted : root.resultMuted)
+                            text: (transport.source ? root.inputAudioMuted : root.resultAudioMuted)
                                 ? qsTr("Bật tiếng") : qsTr("Tắt tiếng")
                             onTriggered: transport.source ? inputPane.muteRequested() : resultPane.muteRequested()
                         }
@@ -1201,15 +1222,10 @@ Rectangle {
                             : root.stopOnly(inputPlayer)
                     }
                     StudioIconButton {
-                        iconName: (root.fullscreenResult ? root.resultMuted : root.inputMuted)
+                        iconName: (root.fullscreenResult ? root.resultAudioMuted : root.inputAudioMuted)
                             ? "muted" : "volume"
                         toolTipText: qsTr("Bật hoặc tắt tiếng")
-                        onClicked: {
-                            if (root.fullscreenResult)
-                                root.resultMuted = !root.resultMuted;
-                            else
-                                root.inputMuted = !root.inputMuted;
-                        }
+                        onClicked: root.togglePaneAudio(!root.fullscreenResult)
                     }
                     PlaybackSpeedButton {
                         objectName: "manualFullscreenSpeedButton"
@@ -1394,7 +1410,7 @@ Rectangle {
         videoOutput: fullscreenLayer.visible && !root.fullscreenResult
             ? fullscreenOutput.videoOutput : inputPane.videoOutputItem
         audioOutput: DefaultAudioOutput {
-            muted: root.inputMuted || root.inputPriming || root.inputSourceSwitching || root.sourceGap
+            muted: root.inputAudioMuted || root.inputPriming || root.inputSourceSwitching || root.sourceGap
         }
 
         onMediaStatusChanged: function() {
@@ -1449,7 +1465,7 @@ Rectangle {
         audioOutput: DefaultAudioOutput {
             volume: root.controller.manualPreviewAudio.nativeVolume === undefined
                 ? 0 : root.controller.manualPreviewAudio.nativeVolume
-            muted: !root.embeddedSourceAudio || root.resultMuted || root.suppressResultAudio
+            muted: !root.embeddedSourceAudio || root.resultAudioMuted || root.suppressResultAudio
                 || root.resultPriming || root.resultSourceSwitching
                 || (!root.comparing && root.activeMonitor !== "result")
         }

@@ -60,3 +60,52 @@ def test_real_preview_uses_compatible_cpu_encoder_without_probing_gpu(tmp_path, 
     duration, streams = ffmpeg.inspect_preview_media(str(output))
     assert duration >= .9 and {"video", "audio"}.issubset(streams)
     assert not list(tmp_path.glob(".render-*.mp4"))
+
+
+def test_manual_proxy_keeps_source_and_clock_separate(tmp_path, monkeypatch):
+    from pathlib import Path
+    from threading import Event
+
+    from PySide6.QtCore import QUrl
+
+    source = tmp_path / "source.mp4"
+    subprocess.run([ffmpeg._binary("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i",
+        "testsrc2=s=1280x960:r=30:d=0.8", "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", str(source)],
+        check=True, capture_output=True, timeout=25)
+    original = source.read_bytes()
+    video = VideoInfo(video_id="proxy-fixture", original_filename=source.name, status="manual_ready",
+        files={"video_input": str(source)}, video_width=1280, video_height=960,
+        created_at="2026-11-13", updated_at="2026-11-13",
+        **VideoConfig(project_type="manual", remove_original_subtitles=False).model_dump())
+    signal = Event()
+    controller = EditorPreviewController(SimpleNamespace(_selected_video=lambda: video,
+        _resolve_video_file=lambda *_: str(source), manualPreviewAudio=object(),
+        editorPreviewChanged=SimpleNamespace(emit=signal.set)))
+    monkeypatch.setattr("haizflow.services.video_store.get_video_dir", lambda *_: str(tmp_path))
+    monkeypatch.setattr("haizflow.services.editor_documents.load", lambda *_: None)
+    monkeypatch.setattr(render, "log_to_video", Mock())
+
+    def request(profile):
+        import time
+
+        assert controller.request("[]", 0, proxy_edge=profile)
+        deadline = time.monotonic() + 15
+        while controller.busy and time.monotonic() < deadline:
+            signal.wait(.1)
+            signal.clear()
+        assert controller.stage == "ready", controller.error
+        return Path(QUrl(controller.base_source or controller.source).toLocalFile())
+
+    try:
+        automatic = request(0)
+        preview_720 = request(720)
+        preview_540 = request(540)
+        assert len({automatic, preview_720, preview_540}) == 3
+        assert ffmpeg.get_video_dimensions(str(automatic)) == (1280, 960)
+        assert ffmpeg.get_video_dimensions(str(preview_720)) == (960, 720)
+        assert ffmpeg.get_video_dimensions(str(preview_540)) == (720, 540)
+        assert abs(ffmpeg.get_video_duration(str(preview_540)) - .8) <= 1 / 30
+        assert request(720) == preview_720
+        assert source.read_bytes() == original
+    finally:
+        controller.release()

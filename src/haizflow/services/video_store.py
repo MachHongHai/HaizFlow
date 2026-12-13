@@ -820,12 +820,12 @@ def _is_inside(path: str, root: str) -> bool:
 
 def activate_manual_assembly(video_id, expected_id, expected_generation, expected_revision, fields,
                              *, expected_snapshot=None):
-    """Switch source, result pointers, and the prepared editor document atomically."""
+    """Repair metadata for an existing baked source without switching revisions."""
     from haizflow.services.manual_assembly import ASSET_FILES, SOURCE_FIELDS, source_snapshot
 
     with managed_storage_guard, _video_lock(video_id):
         video = _get_video_unlocked(video_id)
-        if (not video or video.project_type != "manual" or video.status == "processing"
+        if (not expected_id or not video or video.project_type != "manual" or video.status == "processing"
                 or video.manual_assembly_id != expected_id
                 or int((video.manual_tool_generations or {}).get("source", 0)) != expected_generation
                 or (expected_revision is not None and video.editor_document_revision != expected_revision)):
@@ -834,13 +834,17 @@ def activate_manual_assembly(video_id, expected_id, expected_generation, expecte
         if expected_snapshot is not None and current != expected_snapshot:
             return None
         candidate = {key: value for key, value in fields.items() if key in SOURCE_FIELDS}
+        if candidate.get("manual_assembly_id") != video.manual_assembly_id:
+            return None
         files = dict(candidate.get("files") or {})
         folder = get_video_dir(video_id)
         input_path = str(files.get("video_input") or "")
         document_path = str(candidate.get("editor_document_path") or "")
         if (not input_path or not document_path or not _is_inside(input_path, folder)
                 or not _is_inside(document_path, folder) or not os.path.isfile(input_path)
-                or not os.path.isfile(document_path)):
+                or not os.path.isfile(document_path)
+                or input_path != (video.files or {}).get("video_input")
+                or document_path != video.editor_document_path):
             return None
         for field in ASSET_FILES:
             if field in (video.files or {}):

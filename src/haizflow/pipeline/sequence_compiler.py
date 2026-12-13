@@ -577,7 +577,6 @@ def export_preflight(
             "title": "Không tìm thấy video nguồn",
             "detail": "Chọn lại video nguồn trước khi xuất.",
         })
-
     missing_media: list[str] = []
     media_paths: set[Path] = set()
     for clip in document.clips:

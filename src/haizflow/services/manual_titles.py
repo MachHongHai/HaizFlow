@@ -1,25 +1,15 @@
-"""Timed titles and portable visual layouts for the Manual workspace."""
+"""Timed titles for the Manual workspace."""
 
-import json
-import threading
-from pathlib import Path
 from typing import Literal
-from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-from haizflow.config import RUNTIME_DATA_DIR
-from haizflow.schemas.editor import EditorClip, EditorTextStyle, EditorTrack, EditorTransform
-from haizflow.schemas.video import OutputFormat, SubtitleStyle
+from haizflow.schemas.editor import EditorClip, EditorTrack, EditorTransform
 from haizflow.services import editor_documents
-from haizflow.utils.atomic_file import atomic_json
 
 TRACK = "titles"
 MIN_DURATION = 80
 MAX_TITLES = 24
-MAX_LAYOUTS = 40
-LAYOUT_PATH = Path(RUNTIME_DATA_DIR) / "manual-layouts.json"
-_LOCK = threading.RLock()
 TITLE_BACKGROUNDS = {
     "badge": {"background_color": "#EBC084", "background_radius": 22, "background_padding": 22,
               "background_opacity_percent": 100, "outline_width": 0},
@@ -57,15 +47,6 @@ class Title(BaseModel):
     background_opacity: int | None = Field(default=None, ge=0, le=100)
 
 
-class Layout(BaseModel):
-    id: str
-    name: str = Field(min_length=1, max_length=48)
-    output_format: OutputFormat
-    subtitle_style: SubtitleStyle
-    subtitle_layout_override: bool
-    titles: list[Title] = Field(max_length=MAX_TITLES)
-
-
 def title_payload(document, clip):
     style = editor_documents.resolved_text_style(document, clip)
     return Title(text=clip.name, start_ms=clip.start_ms, end_ms=clip.start_ms + clip.duration_ms,
@@ -76,7 +57,7 @@ def title_payload(document, clip):
                  background_opacity=style.background_opacity_percent)
 
 
-def put_title(document, data, clip_id="", *, layout_slot=None):
+def put_title(document, data, clip_id=""):
     from haizflow.core.subtitle_fonts import subtitle_font_for_text
 
     draft = Title.model_validate(data)
@@ -106,75 +87,6 @@ def put_title(document, data, clip_id="", *, layout_slot=None):
     if draft.background_opacity is not None:
         clip.style_override["background_opacity_percent"] = draft.background_opacity
     clip.metadata["title_preset"] = draft.preset
-    if layout_slot is not None:
-        clip.metadata["layout_slot"] = layout_slot
     if current is None:
         document.clips.append(clip)
     return clip.clip_id
-
-
-def load_layouts():
-    with _LOCK:
-        try:
-            values = json.loads(LAYOUT_PATH.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return []
-        if not isinstance(values, list) or len(values) > MAX_LAYOUTS:
-            raise ValueError("Invalid saved layouts.")
-        return [Layout.model_validate(item) for item in values]
-
-
-def save_layout(name, video, document):
-    with _LOCK:
-        layouts = load_layouts()
-        name = name.strip()
-        if any(item.name.casefold() == name.casefold() for item in layouts) or len(layouts) >= MAX_LAYOUTS:
-            raise ValueError("Layout name already exists or the list is full.")
-        new = Layout(id=uuid4().hex, name=name, output_format=video.output_format,
-                     subtitle_style=video.subtitle_style, subtitle_layout_override=video.subtitle_layout_override,
-                     titles=[title_payload(document, clip) for clip in document.clips
-                             if clip.track_id == TRACK and clip.kind == "text" and clip.enabled])
-        atomic_json(LAYOUT_PATH, [item.model_dump() for item in (*layouts, new)], indent=2)
-        return new.id
-
-
-def delete_layout(layout_id):
-    with _LOCK:
-        layouts = load_layouts()
-        remaining = [item for item in layouts if item.id != layout_id]
-        if len(remaining) == len(layouts):
-            return False
-        atomic_json(LAYOUT_PATH, [item.model_dump() for item in remaining], indent=2)
-        return True
-
-
-def apply_layout(document, layout):
-    # Replace only earlier template-generated clips. Never remove a title the
-    # user added by hand or change subtitle timing, words or voice settings.
-    existing = {clip.metadata["layout_slot"]: clip for clip in document.clips
-                if clip.track_id == TRACK and clip.kind == "text" and "layout_slot" in clip.metadata}
-    document.clips = [clip for clip in document.clips if clip.track_id != TRACK or "layout_slot" not in clip.metadata]
-    for slot, title in enumerate(layout.titles):
-        end = min(title.end_ms, document.sequence.duration_ms)
-        if end - title.start_ms < MIN_DURATION:
-            continue
-        previous = existing.get(slot)
-        if previous:
-            document.clips.append(previous)
-        put_title(document, {**title.model_dump(), "end_ms": end}, previous.clip_id if previous else "", layout_slot=slot)
-    if any(clip.track_id == TRACK for clip in document.clips):
-        next(track for track in document.tracks if track.track_id == TRACK).visible = True
-
-    style = layout.subtitle_style
-    current = next((item for item in document.styles if item.style_id == document.default_subtitle_style_id), None)
-    if current is not None:
-        restored = EditorTextStyle.model_validate({**current.model_dump(),
-            "font_family": style.font_family, "font_fingerprint": "", "font_weight": 700 if style.bold else 400,
-            "italic": style.italic, "uppercase": style.uppercase, "font_size": style.font_size,
-            "text_color": style.text_color, "karaoke_color": style.karaoke_color, "outline_color": style.outline_color,
-            "outline_width": style.outline, "shadow_offset_x": style.shadow, "shadow_offset_y": style.shadow,
-            "letter_spacing": style.letter_spacing, "alignment": style.alignment,
-            "position_x_percent": style.position_x_percent, "position_y_percent": style.position_y_percent,
-            "max_width_percent": style.box_width_percent, "box_height_percent": max(2, style.box_height_percent),
-        })
-        document.styles = [restored if item is current else item for item in document.styles]

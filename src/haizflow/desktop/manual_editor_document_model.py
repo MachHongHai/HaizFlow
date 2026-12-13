@@ -131,13 +131,9 @@ class ManualEditorDocumentModel(QObject):
     def sourceEditDecisions(self) -> list[dict]:
         return [item.model_dump() for item in self._document.sequence.edit_decisions] if self._document else []
 
-    @Property("QVariantList", notify=changed)
-    def mainSourceClips(self) -> list[dict]:
-        if not self._document or not self._document.sequence.main_source_clips:
-            return []
-        from haizflow.services.manual_assembly import clip_rows
-
-        return clip_rows(self._document)
+    @Property(bool, notify=changed)
+    def hasLegacyAssembly(self) -> bool:
+        return bool(self._document and self._document.sequence.main_source_clips)
 
     @Property("QVariantList", notify=changed)
     def tracks(self) -> list[dict]:

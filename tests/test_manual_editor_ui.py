@@ -103,7 +103,6 @@ def test_manual_workspace_components_parse():
             "TextColorStrip.qml",
             "ColorPickerPopup.qml",
             "TrackHeader.qml",
-            "EditorDockGroup.qml",
             "ManualToolNavigator.qml",
             "ManualSelectionPanel.qml",
             "ManualSourceToolPanel.qml",
@@ -135,18 +134,18 @@ def test_export_panel_never_claims_ready_before_preflight_and_subtitle_style_is_
     assert "InspectorSection {" not in subtitle
 
 
-def test_editor_separates_media_and_tools_without_restoring_removed_subtitle_actions():
-    dock = (QML_DIR / "EditorDockGroup.qml").read_text(encoding="utf-8")
+def test_editor_shows_tools_and_inspector_directly_without_extra_tabs():
     workspace = (QML_DIR / "ManualWorkspace.qml").read_text(encoding="utf-8")
     dialog = (QML_DIR / "ManualSubtitleEditorDialog.qml").read_text(encoding="utf-8")
     editor = (QML_DIR / "SubtitleTextEditor.qml").read_text(encoding="utf-8")
     image = (QML_DIR / "ManualStageInspector.qml").read_text(encoding="utf-8")
     slider = (QML_DIR / "AppSlider.qml").read_text(encoding="utf-8")
-    assert "visible: root.panelIds.length > 1" in dock
-    assert 'return side === "left" ? ["media", "tools"] : [activePanelFor("right")];' in workspace
-    assert "ManualProjectMediaPanel {" in workspace
-    assert 'collapseSide: "left"' in workspace and 'collapseSide: "right"' in workspace
-    assert 'activatePanel("tasks", "right");' in workspace
+    assert "EditorDockGroup" not in workspace
+    assert 'objectName: "manualToolColumn"' in workspace
+    assert 'objectName: "manualInspectorColumn"' in workspace
+    assert "parent: leftDock" in workspace
+    assert "parent: rightDock" in workspace
+    assert 'qsTr("Tác vụ")' not in workspace
     assert "Tách tại vạch phát" not in dialog
     assert "Gộp với đoạn sau" not in dialog
     assert "Đã lưu" not in editor
@@ -173,17 +172,16 @@ def test_manual_layout_has_one_toolbar_and_on_demand_comparison():
     assert "ManualToolNavigator {" in workspace
     assert '{label: qsTr("Watermark"), stageIndex: 7}' in workspace
     assert 'label: qsTr("Che phụ đề")' in workspace
-    assert "EditorDockGroup {" in workspace
+    assert "EditorDockGroup" not in workspace
     assert 'if (!manualEditorToolbar.exportEnabled)' in workspace
     assert 'root.selectedStageIndex = 6;' not in workspace
     assert 'AppController.requestVideoExport();' in workspace
-    assert 'root.activatePanel("tasks", "right");' in workspace
+    assert 'root.showInspector("tasks");' in workspace
     assert '"voice": 4, "source-audio": 5, "music": 5' in workspace
     assert "ManualAssetPanel {" not in workspace
     assert "EditorFloatingDock {" not in workspace
-    assert "onPanelMoved:" not in (QML_DIR / "EditorDockGroup.qml").read_text(encoding="utf-8")
     assert 'objectName: "manualToolSelector"' not in inspector
-    assert "resetWorkspaceLayout()" in workspace
+    assert "groupedTracks:" not in workspace
     assert "CornerScaleHandle {" not in (QML_DIR / "EditorOverlayLayer.qml").read_text(encoding="utf-8")
     assert "RotationHandle {" not in (QML_DIR / "EditorOverlayLayer.qml").read_text(encoding="utf-8")
     assert "model: visibleTickModel" in timeline

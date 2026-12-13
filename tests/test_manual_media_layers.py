@@ -7,12 +7,39 @@ from haizflow.pipeline.audio_timeline import build_audio_timeline
 from haizflow.pipeline.process_registry import clean_video, start_video
 from haizflow.pipeline.sequence_compiler import apply_overlays
 from haizflow.schemas.editor import EditorDocument, EditorSequence
-from haizflow.services import manual_images, manual_media_layers, video_store
+from haizflow.schemas.video import VideoConfig
+from haizflow.services import editor_documents, manual_images, manual_media_layers, video_store
 from haizflow.utils.ffmpeg import _binary, get_media_stream_types
 
 
 def _run(*args):
     return subprocess.check_output([_binary("ffmpeg"), "-nostdin", "-y", "-v", "error", *map(str, args)])
+
+
+def test_imported_audio_has_an_editable_timeline_row_after_reopening(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(video_store, "_project_video_dir", lambda *_: str(tmp_path))
+    monkeypatch.setattr(video_store, "get_video_dir", lambda *_: str(tmp_path))
+    video = video_store.create_video("audio-row", "Example.mp4", VideoConfig(project_type="manual"))
+    _run("-f", "lavfi", "-i", "color=black:s=64x64:r=25:d=2", "-c:v", "libx264", video.files["video_input"])
+    source = tmp_path / "Cue.wav"
+    _run("-f", "lavfi", "-i", "sine=frequency=400:duration=1", source)
+    asset, sound_present = manual_media_layers.import_media(video.video_id, str(source), "audio")
+    assert sound_present
+    document = editor_documents.ensure(video)
+    clip_id = manual_media_layers.add_audio(document, asset, 500)
+    editor_documents.save(video, document)
+
+    reopened = editor_documents.load(video.video_id)
+    clip = editor_documents.clip_by_id(reopened, clip_id)
+    track = next(track for track in reopened.tracks if track.track_id == clip.track_id)
+    assert track.visible and track.name == asset.name
+    assert (clip.kind, clip.start_ms, clip.duration_ms) == ("audio", 500, 1000)
+    assert Path(editor_documents.asset_by_id(reopened, clip.asset_id).path).is_file()
+    clip.volume_percent = 45
+    editor_documents.save(video, reopened)
+    assert editor_documents.clip_by_id(editor_documents.load(video.video_id), clip_id).volume_percent == 45
 
 
 def test_picture_in_picture_and_two_independent_sound_layers(tmp_path, monkeypatch):

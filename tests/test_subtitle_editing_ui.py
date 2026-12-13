@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, QPointF, Qt, QUrl, Property, Slot, Signal
-from PySide6.QtGui import QFontDatabase, QGuiApplication, QInputMethodEvent
+from PySide6.QtGui import QFontDatabase, QGuiApplication, QInputMethodEvent, QWheelEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlPropertyMap, QQmlExpression
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
@@ -85,13 +85,12 @@ TimelineTextEditDialog {
                          save.mapToScene(QPointF(save.width() / 2, save.height() / 2)).toPoint())
         self.assertEqual(window.property("submittedNote").toVariant(), ["note", "Cảnh chính", 1234])
 
-    def test_review_filter_emits_the_original_index_and_keeps_the_full_cue_data(self):
+    def test_cue_list_displays_all_rows_and_preserves_cue_indices(self):
         window = self.create_window('''
 property int selectedCue: -1
 SubtitleCueList {
     anchors.fill: parent
     segments: [{text: "normal"}, {text: "flag one"}, {text: "normal"}, {text: "flag two"}]
-    reviewIndices: [1, 3]
     selectedIndex: root.selectedCue
     onSegmentSelected: index => { root.selectedCue = index; }
 }
@@ -103,35 +102,31 @@ SubtitleCueList {
 
         first_flag = visual(window.contentItem(), "subtitleCue_1")
         self.assertIsNotNone(first_flag)
-        self.assertIsNone(visual(window.contentItem(), "subtitleCue_0"))
+        self.assertIsNotNone(visual(window.contentItem(), "subtitleCue_0"))
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
                          first_flag.mapToScene(QPointF(30, 23)).toPoint())
         self.assertEqual(window.property("selectedCue"), 1)
         first_flag.forceActiveFocus()
         QTest.keyClick(window, Qt.Key_Down)
-        self.assertEqual(window.property("selectedCue"), 3)
+        self.assertEqual(window.property("selectedCue"), 2)
 
-    def test_dragging_primary_clip_requests_reorder_not_secondary_clip_movement(self):
+    def test_dragging_the_source_does_not_edit_the_timeline(self):
         model = QQmlPropertyMap()
         model.insert("selectedTrackId", "")
         controller = QQmlPropertyMap()
         controller.insert("manualEditorDocumentModel", model)
         self.engine.rootContext().setContextProperty("AppController", controller)
         window = self.create_window('''
-property var calls: []
-property string picked: ""
+property int edits: 0
 SubtitleTimeline {
     anchors.fill: parent
     duration: 5
-    mainTrackEditable: true
-    selectedMainClip: root.picked
     editorClips: [
-        {clip_id: "first", main_source: true, track_id: "source-video", start_ms: 0, duration_ms: 1500},
-        {clip_id: "second", main_source: true, track_id: "source-video", start_ms: 1500, duration_ms: 3500}
+        {clip_id: "source-1", kind: "source_video", enabled: true, track_id: "source-video",
+         start_ms: 0, duration_ms: 5000}
     ]
-    onMainClipSelected: id => { root.picked = id; }
-    onMainClipCommand: (command, id, value) => { root.calls = [...root.calls, [command, id, value]]; }
-    onClipMoveCommitted: (id, ms, track) => { root.calls = [...root.calls, ["wrong-clip", id]]; }
+    onClipMoveCommitted: (id, ms, track) => root.edits += 1
+    onClipTrimCommitted: (id, edge, ms) => root.edits += 1
 }
 ''')
         def visual(item, name):
@@ -139,18 +134,72 @@ SubtitleTimeline {
                 return item
             return next((found for child in item.childItems() if (found := visual(child, name))), None)
 
-        first = visual(window.contentItem(), "timelineSourceClip-first")
-        second = visual(window.contentItem(), "timelineSourceClip-second")
-        self.assertIsNotNone(first)
-        self.assertIsNotNone(second)
-        start = first.mapToScene(QPointF(first.width() / 2, first.height() / 2)).toPoint()
-        end = second.mapToScene(QPointF(second.width() * .85, second.height() / 2)).toPoint()
+        source = visual(window.contentItem(), "timelineSourceClip-source-1")
+        self.assertIsNotNone(source)
+        start = source.mapToScene(QPointF(source.width() * .25, source.height() / 2)).toPoint()
+        end = source.mapToScene(QPointF(source.width() * .75, source.height() / 2)).toPoint()
         QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
         QTest.mouseMove(window, end)
-        self.assertEqual(window.property("calls").toVariant(), [])
         QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
-        self.assertEqual(window.property("picked"), "first")
-        self.assertEqual(window.property("calls").toVariant(), [["move", "first", 1]])
+        self.assertEqual(window.property("edits"), 0)
+        self.assertIsNotNone(visual(window.contentItem(), "timelineSourceClip-source-1"))
+
+    def test_added_audio_is_revealed_in_a_flat_timeline_and_can_be_found_again(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+property string picked: ""
+function addAudio() {
+    timeline.editorTracks = [...timeline.editorTracks,
+        {track_id: "manual-audio-test", kind: "music", name: "Hiệu ứng", visible: true}];
+    timeline.editorClips = [{clip_id: "audio-take", track_id: "manual-audio-test",
+        kind: "audio", name: "Hiệu ứng", start_ms: 800, duration_ms: 2000, enabled: true}];
+    timeline.selectedClipIds = ["audio-take"];
+}
+function clearSelection() { timeline.selectedClipIds = []; }
+SubtitleTimeline {
+    id: timeline
+    width: parent.width; height: 200
+    duration: 8
+    editorTracks: [
+        {track_id: "source-video", kind: "source_video", name: "Nguồn", visible: true},
+        {track_id: "source-audio", kind: "source_audio", name: "Âm thanh nguồn", visible: true},
+        {track_id: "music", kind: "music", name: "Nhạc nền", visible: true},
+        {track_id: "manual-image-a", kind: "overlay", name: "Ảnh A", visible: true},
+        {track_id: "manual-image-b", kind: "overlay", name: "Ảnh B", visible: true}
+    ]
+    onClipSelected: id => { root.picked = id; }
+}
+''')
+        viewport = window.findChild(QQuickItem, "timelineViewport")
+        window.addAudio()
+        QTest.qWait(100)
+        self.assertGreater(viewport.property("contentY"), 0)
+        scroll = window.findChild(QQuickItem, "timelineVerticalScrollBar")
+        self.assertTrue(scroll.property("active"))
+        window.clearSelection()
+        viewport.setProperty("contentY", 0)
+        point = viewport.mapToScene(QPointF(45, 80))
+        for _ in range(6):
+            event = QWheelEvent(point, point, QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
+                                Qt.ScrollPhase.NoScrollPhase, False)
+            self.app.sendEvent(window, event)
+        self.assertGreater(viewport.property("contentY"), 0)
+
+        def find_visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := find_visual(child, name))), None)
+
+        clip = find_visual(window.contentItem(), "timelineClip-audio-take")
+        self.assertIsNotNone(clip)
+        click = clip.mapToScene(QPointF(clip.width() / 2, clip.height() / 2)).toPoint()
+        self.assertLess(click.y(), viewport.mapToScene(QPointF(0, viewport.height())).y())
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, click)
+        self.assertEqual(window.property("picked"), "audio-take")
 
     def test_dialog_save_stays_open_and_footer_does_not_move_across_segments(self):
         window = self.create_window('''
@@ -956,15 +1005,14 @@ EditorOverlayLayer {
         layer.setProperty("playing", True)
         self.assertIsNone(find(layer, "manualVisualScaleHandle3"))
 
-    def test_manual_title_inspector_and_layout_send_only_current_project_and_fields(self):
+    def test_manual_title_inspector_saves_only_current_project_and_fields(self):
         window = self.create_window('''
 QtObject {
     id: backend
-    objectName: "layoutsBackend"
+    objectName: "titleBackend"
     property string titleText: ""
     property int titleStart: -1
     property string titlePreset: ""
-    property string appliedId: ""
     function manualTitleSettings(id) { return {videoId: "manual", sourceKey: "source-1", durationMs: 3500}; }
     function saveManualTitle(video, key, id, data) {
         if (video !== "manual" || key !== "source-1" || data.end_ms !== 1500)
@@ -974,13 +1022,6 @@ QtObject {
         titlePreset = data.preset;
         return "title-1";
     }
-    function manualLayouts() { return [{id: "layout-1", name: "Series dọc"}]; }
-    function applyManualLayout(video, key, id) {
-        if (video !== "manual" || key !== "source-1")
-            return false;
-        appliedId = id;
-        return true;
-    }
 }
 ManualTitleInspector {
     width: 284; x: parent.width - width - 18; y: 18
@@ -988,11 +1029,9 @@ ManualTitleInspector {
     request: ({sourceKey: "old-source", clipId: "", startMs: 400, endMs: 1500})
     onSaved: (id, startMs) => { visible = false; }
 }
-ManualLayoutDialog { controller: backend }
 ''')
         dialog = window.findChild(QObject, "manualTitleInspector")
-        layout = window.findChild(QObject, "manualLayoutDialog")
-        backend = window.findChild(QObject, "layoutsBackend")
+        backend = window.findChild(QObject, "titleBackend")
         button = window.findChild(QQuickItem, "saveManualTitleButton")
         self.assertTrue(dialog.property("visible"))
         self.assertFalse(button.isEnabled())
@@ -1021,17 +1060,6 @@ ManualLayoutDialog { controller: backend }
         self.assertEqual(backend.property("titleStart"), 400)
         self.assertEqual(backend.property("titlePreset"), "cinema")
         self.assertFalse(dialog.property("visible"))
-        layout.openFor("old-source")
-        self.assertFalse(layout.property("visible"))
-        layout.openFor("source-1")
-        QTest.qWait(220)
-        picker = window.findChild(QQuickItem, "manualLayoutPicker")
-        self.assertEqual(picker.property("currentValue"), "layout-1")
-        if directory:
-            self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-layout-dialog.png")))
-        window.findChild(QQuickItem, "applyManualLayoutButton").clicked.emit()
-        QTest.qWait(150)
-        self.assertEqual(backend.property("appliedId"), "layout-1")
 
     def test_auto_settings_fit_without_any_scrolling(self):
         controller = QQmlPropertyMap()

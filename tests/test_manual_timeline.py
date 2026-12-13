@@ -1,9 +1,7 @@
 from pathlib import Path
-from types import SimpleNamespace
 
-from haizflow.desktop.qml_controller import HaizFlowController
 from haizflow.schemas.editor import EditorAsset, EditorClip, EditorDocument, EditorSequence, EditorTrack
-from haizflow.services import manual_position, manual_timeline
+from haizflow.services import manual_timeline
 
 
 def make_document(tmp_path: Path):
@@ -27,61 +25,21 @@ def make_document(tmp_path: Path):
                           clips=clips, tracks=rows, assets=[asset])
 
 
-def test_move_requires_compatible_unlocked_non_overlapping_destination(tmp_path):
+def test_move_remains_on_the_current_track_and_does_not_touch_dialogue(tmp_path):
     doc = make_document(tmp_path)
     clip = doc.clips[0]
+    captions_before = doc.clips[-1].model_dump()
     before = doc.model_dump()
-    manual_timeline.move(doc, clip, "manual-video-b", 799)
+    manual_timeline.move(doc, clip, "manual-video-b", 800)
     manual_timeline.move(doc, clip, "manual-audio-a", 1200)
     assert doc.model_dump() == before
-    doc.tracks[1].locked = True
-    manual_timeline.move(doc, clip, "manual-video-b", 800)
-    assert clip.track_id == "manual-video-a"
-    doc.tracks[1].locked = False
-    manual_timeline.move(doc, clip, "manual-video-b", 800)
-    assert (clip.track_id, clip.start_ms, clip.source_in_ms) == ("manual-video-b", 800, 500)
-    assert "manual-video-a" not in {track.track_id for track in doc.tracks}
-
-
-def test_split_preserves_source_offsets_and_motion_and_local_ripple_does_not_touch_caption(tmp_path):
-    doc = make_document(tmp_path)
-    clip = doc.clips[0]
-    manual_position.set_point(clip, 300, {"position_x_percent": 10})
-    manual_position.set_point(clip, 1100, {"position_x_percent": 90})
-    manual_timeline.split(doc, ["a"], 800)
-    first, second = clip, doc.clips[-1]
-    assert (first.duration_ms, first.source_out_ms, second.source_in_ms, second.source_out_ms) == (600, 1100, 1100, 1500)
-    assert first.keyframes[-1].time_ms == 600
-    assert second.keyframes[0].time_ms == 0
-    assert not {frame.keyframe_id for frame in first.keyframes}.intersection(frame.keyframe_id for frame in second.keyframes)
-    caption = doc.clips[2].model_dump()
-    manual_timeline.ripple_delete(doc, [first.clip_id])
-    assert second.start_ms == 200
-    assert next(clip for clip in doc.clips if clip.clip_id == "caption").model_dump() == caption
-
-
-def test_clipboard_isolated_from_other_project_source_and_commits_an_independent_copy(tmp_path):
-    doc = make_document(tmp_path)
-    labels = []
-
-    def mutate(label, callback):
-        previous = doc.model_dump()
-        callback(doc)
-        if previous == doc.model_dump():
-            return False
-        labels.append(label)
-        return True
-
-    controller = SimpleNamespace(_manual_visual_owner=lambda *_: True,
-        _manual_editor_document=SimpleNamespace(document_object=doc), _apply_editor_mutation=mutate)
-    command = HaizFlowController.editManualTimeline
-    assert command(controller, "manual", "source-1", "copy", {"ids": ["a"]})
-    assert not command(controller, "manual", "source-2", "paste", {"timeMs": 2000})
-    assert command(controller, "manual", "source-1", "paste", {"timeMs": 200})
-    copy = doc.clips[-1]
-    assert copy.asset_id == "video" and copy.start_ms == 200
-    assert copy.track_id != "manual-video-a" and copy.clip_id != "a"
-    assert labels == ["manual_timeline_paste"]
+    doc.tracks[0].locked = True
+    manual_timeline.move(doc, clip, "manual-video-a", 800)
+    assert clip.start_ms == 200
+    doc.tracks[0].locked = False
+    manual_timeline.move(doc, clip, "manual-video-a", 800)
+    assert (clip.track_id, clip.start_ms, clip.source_in_ms) == ("manual-video-a", 800, 500)
+    assert doc.clips[-1].model_dump() == captions_before
 
 
 def test_timeline_notes_do_not_change_clips_and_keep_stable_identity(tmp_path):
@@ -111,3 +69,20 @@ def test_relink_preserves_asset_and_clip_ids_and_rejects_unusable_duration(tmp_p
     assert doc.assets[0].path == str(source_path)
     assert [item.clip_id for item in doc.clips] == ["a", "b", "caption"]
     assert doc.clips[1].metadata["has_audio"]
+
+
+def test_saved_audio_link_stays_in_sync_without_moving_dialogue(tmp_path):
+    doc = make_document(tmp_path)
+    picture = doc.clips[0]
+    picture.metadata[manual_timeline.AV_LINK] = "saved-link"
+    sound = EditorClip(clip_id="linked-sound", track_id="manual-audio-a", kind="audio",
+                       asset_id="video", start_ms=200, duration_ms=1000, source_in_ms=500,
+                       source_out_ms=1500, metadata={manual_timeline.AV_LINK: "saved-link"})
+    doc.clips.append(sound)
+    doc.tracks[2].locked = True
+    manual_timeline.move(doc, picture, picture.track_id, 900)
+    assert picture.start_ms == sound.start_ms == 200
+    doc.tracks[2].locked = False
+    manual_timeline.move(doc, picture, picture.track_id, 900)
+    assert picture.start_ms == sound.start_ms == 900
+    assert doc.clips[2].start_ms == 300

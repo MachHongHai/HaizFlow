@@ -14,13 +14,11 @@ StudioIconButton {
     property int timeMs: 0
     property bool mediaImportBusy: false
     property bool titleEnabled: false
-    property bool mainTrackEnabled: false
     property var imageContext: null
     property string libraryKind: "image"
     signal subtitleAdded(string id)
     signal imageAdded(string id)
     signal titleRequested()
-    signal mainVideoRequested(string command, string path, int timeMs)
 
     objectName: "manualInsertButton"
     iconName: mediaImportBusy ? "" : "add"
@@ -62,11 +60,6 @@ StudioIconButton {
     }
 
     function addMedia(kind, path, owner) {
-        if (kind.startsWith("main-")) {
-            if (path && owner && owner.videoId === videoId && owner.sourceKey === sourceKey)
-                mainVideoRequested(kind.slice(5), path, owner.timeMs);
-            return;
-        }
         if (path && owner && owner.videoId === videoId && owner.sourceKey === sourceKey
                 && !controller.addManualLayerMedia(owner.videoId, owner.sourceKey, kind, path, owner.timeMs))
             importFailed();
@@ -77,7 +70,7 @@ StudioIconButton {
         if (kind === "image")
             insertImage(controller.chooseManualImage(), owner);
         else
-            addMedia(kind, controller.chooseManualLayerMedia(kind.startsWith("main-") ? "video" : kind), owner);
+            addMedia(kind, controller.chooseManualLayerMedia(kind), owner);
     }
 
     function importFailed() {
@@ -135,20 +128,6 @@ StudioIconButton {
             onTriggered: subtitleLoader.invoke("openFor", [root.context()])
         }
         ManualMediaSourceMenu {
-            kind: "main-append"
-            title: qsTr("Nối vào Video chính")
-            enabled: root.mainTrackEnabled
-            onFileRequested: kind => root.fromFile(kind)
-            onLibraryRequested: kind => root.fromLibrary(kind)
-        }
-        ManualMediaSourceMenu {
-            kind: "main-insert"
-            title: qsTr("Chèn vào Video chính")
-            enabled: root.mainTrackEnabled
-            onFileRequested: kind => root.fromFile(kind)
-            onLibraryRequested: kind => root.fromLibrary(kind)
-        }
-        ManualMediaSourceMenu {
             kind: "image"
             title: qsTr("Thêm ảnh")
             onFileRequested: kind => root.fromFile(kind)
@@ -170,7 +149,7 @@ StudioIconButton {
 
     MediaLibraryPickerLoader {
         id: imagePicker
-        usage: root.libraryKind.startsWith("main-") ? "video" : root.libraryKind
+        usage: root.libraryKind
         actionText: qsTr("Chèn vào timeline")
         onMediaChosen: path => {
             if (root.libraryKind === "image")

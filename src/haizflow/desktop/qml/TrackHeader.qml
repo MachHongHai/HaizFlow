@@ -23,6 +23,7 @@ Rectangle {
     property bool studioStyle: false
     property bool showKindIcon: false
     property bool canManageTrack: false
+    property bool canRenameTrack: canManageTrack
     property bool locked: false
     property int itemCount: 0
     property string kindIcon: kind === "music" || audioTrack ? "audio"
@@ -246,7 +247,7 @@ Rectangle {
         }
         AppMenuItem {
             text: qsTr("Đổi tên hàng…")
-            collapsed: !root.canManageTrack
+            collapsed: !root.canRenameTrack
             enabled: !root.locked
             onTriggered: root.renameRequested()
         }

@@ -26,6 +26,17 @@ def test_editor_navigation_is_per_video_and_survives_reopen(tmp_path, monkeypatc
     assert editor_view_state.load("a") == {}
 
 
+def test_manual_proxy_profile_is_project_local_and_auto_is_compatible(tmp_path, monkeypatch):
+    monkeypatch.setattr(editor_view_state.video_store, "get_video", lambda name: name in {"a", "b"})
+    monkeypatch.setattr(editor_view_state.video_store, "get_video_dir", lambda name: str(tmp_path / name))
+    assert editor_view_state.save("a", {"previewProxy": 540})
+    assert editor_view_state.save("b", {"previewProxy": 720})
+    assert editor_view_state.load("a")["previewProxy"] == 540
+    assert editor_view_state.load("b")["previewProxy"] == 720
+    assert editor_view_state.save("a", {"previewProxy": 0})
+    assert "previewProxy" not in editor_view_state.load("a")
+
+
 def test_ocr_restore_updates_snapshot_before_notifying_ui(monkeypatch):
     from types import SimpleNamespace
     from haizflow.desktop.qml_controller import HaizFlowController

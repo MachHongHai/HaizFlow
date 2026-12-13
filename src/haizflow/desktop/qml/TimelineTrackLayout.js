@@ -24,7 +24,7 @@ function project(tracks, grouped, folded) {
             positions.result = 30;
         positions["source-video"] = 30 + offset;
         positions.subtitles = 74 + offset;
-        positions.voice = 104 + offset;
+        positions.voice = positions.subtitles + 30;
         y = 128 + offset;
         for (const track of tracks) {
             const id = String(track.track_id);

@@ -175,7 +175,8 @@ class MainSourceClip(BaseModel):
     clip_id: str
     asset_id: str
     source_in_ms: int = Field(ge=0)
-    frames: int = Field(ge=2)
+    frames: int = Field(ge=1)
+    audio_detached: bool = False
 
 
 class EditorSequence(BaseModel):

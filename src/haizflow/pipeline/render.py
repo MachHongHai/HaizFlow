@@ -1644,6 +1644,7 @@ def render_video(
     watermark_position: dict | None = None,
     subtitle_language: str = "",
     editor_document=None,
+    preview_proxy_edge: int = 0,
 ):
     """Render cropped video, positioned subtitles, and dubbed audio with FFmpeg."""
     subtitle_style = SubtitleStyle.model_validate(subtitle_style.model_dump())
@@ -1665,16 +1666,20 @@ def render_video(
     if output_format != requested_format:
         log_to_video(video_id, f"Source already has 9:16 framing; preserving {source_width}x{source_height} without portrait resize, crop or background.", component="RENDER")
     working_scale = ""
+    explicit_proxy_scale = False
     if (compatibility_preview and preview_source_scale and output_format == "keep_ratio"
-            and not watermark_text and not watermark_image_path and not watermark_video_path
-            and max(source_width, source_height) > 864):
+            and not watermark_text and not watermark_image_path and not watermark_video_path):
         # Only the editor's subtitle-free base proxy uses this path. Filter
         # source captions at proxy resolution, rather than blurring millions
         # of source pixels and shrinking them afterwards. Export stays full-size.
-        ratio = 864 / max(source_width, source_height)
-        source_width = max(2, int(source_width * ratio) // 2 * 2)
-        source_height = max(2, int(source_height * ratio) // 2 * 2)
-        working_scale = f"scale={source_width}:{source_height}"
+        explicit_proxy_scale = preview_proxy_edge in (540, 720)
+        ratio = (min(preview_proxy_edge / min(source_width, source_height),
+                     1920 / max(source_width, source_height))
+                 if explicit_proxy_scale else 864 / max(source_width, source_height))
+        if ratio < 1:
+            source_width = max(2, int(source_width * ratio) // 2 * 2)
+            source_height = max(2, int(source_height * ratio) // 2 * 2)
+            working_scale = f"scale={source_width}:{source_height}"
     _crop_x, _crop_y, cropped_width, cropped_height = _crop_geometry(source_width, source_height, crop)
     if output_format in {"tiktok_9_16_crop", "blur_background_9_16"}:
         subtitle_width, subtitle_height = 1080, 1920
@@ -1964,7 +1969,7 @@ def render_video(
         # resolution.  This is the same proxy principle used by desktop NLEs:
         # visual fidelity is preserved while scrubbing no longer decodes and
         # filters full-resolution frames.
-        preview_tail = (
+        preview_tail = "format=yuv420p" if explicit_proxy_scale else (
             "scale=864:864:force_original_aspect_ratio=decrease:"
             "force_divisible_by=2,format=yuv420p"
         )

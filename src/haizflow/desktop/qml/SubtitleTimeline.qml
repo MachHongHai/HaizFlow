@@ -24,12 +24,8 @@ Rectangle {
     property string positionPointOwner: ""
     property var notes: []
     property bool mediaCommandsEnabled: false
-    property bool mainTrackEditable: false
-    property string selectedMainClip: ""
-    readonly property var mainTrackRows: editorClips.filter(clip => clip.main_source === true)
-    property var mainTrackDrop: null
-    property Item mainTrackDrag: null
-    property bool canPasteMedia: false
+    property var mediaStateForClip: null
+    property bool sourceAudioEditable: false
     property Item draggedPositionMark: null
     readonly property bool timelineGestureActive: editingClip || draggedPositionMark !== null
     property bool groupedTracks: false
@@ -51,8 +47,8 @@ Rectangle {
     property var editorClips: []
     property var waveformModel: null
     readonly property int waveformRevision: waveformModel ? waveformModel.waveformRevision : 0
-    readonly property bool sourceTrimEnabled: false
     property var selectedClipIds: []
+    readonly property bool dialogueLocked: Boolean(trackById("subtitles").locked || trackById("voice").locked)
     property var visibleSegments: []
     property var visibleTicks: []
     property real visibleStartSeconds: 0
@@ -83,11 +79,11 @@ Rectangle {
     signal positionPointEditRequested(string clipId, int timeMs)
     signal noteRequested(var note)
     signal noteRemoveRequested(string id)
-    signal clipCommandRequested(string command, string clipId)
+    signal clipDeleteRequested(string clipId)
+    signal clipRelinkRequested(string clipId)
     signal trackRenameRequested(string id, string name)
     signal audioFadeRequested(string clipId, bool fadeIn, int timeMs)
-    signal mainClipSelected(string id)
-    signal mainClipCommand(string command, string id, int value)
+    signal sourceAudioDetachRequested(string id)
     signal resultSplitRequested(string clipId, int timeMs)
     signal resultDeleteRequested(string clipId)
 
@@ -173,61 +169,32 @@ Rectangle {
     clip: true
     Keys.onDeletePressed: event => { event.accepted = root.activeFocus; }
     onPositionPointOwnerChanged: {
-        if (mainTrackDrag)
-            mainTrackDrag.cancelMove();
         positionPointMenu.targetPoint = null;
         positionPointMenu.close();
         noteMenu.close();
         mediaClipMenu.close();
-        mainClipMenu.close();
+        legacySourceMenu.close();
     }
 
-    MainTrackClipMenu {
-        id: mainClipMenu
-        readonly property var target: root.mainTrackRows[clipIndex]
-        clipIndex: root.mainTrackRows.findIndex(clip => clip.clip_id === clipId)
-        clipCount: root.mainTrackRows.length
-        playheadMs: Math.round(root.position * 1000)
-        clipStartMs: target ? target.start_ms : 0
-        clipEndMs: target ? target.start_ms + target.duration_ms : 0
-        canSplit: !!target && playheadMs >= target.start_ms + 100
-            && playheadMs <= target.start_ms + target.duration_ms - 100
-        editable: root.mainTrackEditable && clipIndex >= 0
-        onCommandRequested: (command, id, value) => root.mainClipCommand(command, id, value)
-        onSeekRequested: ms => root.seekRequested(ms / 1000)
+    TopBarPopupMenu {
+        id: legacySourceMenu
+        property string clipId: ""
+        menuContentWidth: 178
+        AppMenuItem {
+            objectName: "detachSourceAudio"
+            text: qsTr("Tách âm thanh")
+            iconGlyph: IconCatalog.glyph("audio")
+            enabled: root.sourceAudioEditable
+            onTriggered: root.sourceAudioDetachRequested(legacySourceMenu.clipId)
+        }
     }
     onPositionPointsEditableChanged: if (!positionPointsEditable) positionPointMenu.close()
-
-    function mainInsertion(clipId, cursorMs) {
-        const other = mainTrackRows.filter(clip => clip.clip_id !== clipId);
-        let index = other.findIndex(clip => cursorMs < clip.start_ms + clip.duration_ms / 2);
-        if (index < 0)
-            index = other.length;
-        if (!other.length || mainTrackRows[index].clip_id === clipId)
-            return null;
-        const last = other[other.length - 1];
-        return {index: index, timeMs: index < other.length
-            ? other[index].start_ms : last.start_ms + last.duration_ms};
-    }
 
     function hasPositionPoint(clipId, timeMs) {
         const clip = editorClips[clipIndicesById[clipId]];
         return !!clip && visualLayer(clip.track_id)
             && !extraTracks.some(track => track.track_id === clip.track_id && track.locked)
             && PositionKeyframes.times(clip).includes(timeMs - Number(clip.start_ms || 0));
-    }
-
-    function mediaRowForDrop(clip, y, startMs, lengthMs) {
-        const prefix = "manual-" + clip.kind + "-";
-        const row = extraTracks.find(track => {
-            const top = trackLayout.positions[track.track_id];
-            return top !== undefined && y >= top && y < top + 36;
-        });
-        if (!row || row.locked || !String(row.track_id).startsWith(prefix))
-            return "";
-        const clips = clipsByTrack[row.track_id] || [];
-        return clips.some(other => other.clip_id !== clip.clip_id && startMs < other.start_ms + other.duration_ms
-            && other.start_ms < startMs + lengthMs) ? "" : String(row.track_id);
     }
 
     function removePositionPoint(clipId, timeMs) {
@@ -292,41 +259,32 @@ Rectangle {
     TopBarPopupMenu {
         id: mediaClipMenu
         property string clipId: ""
-        menuContentWidth: 218
-        onClosed: clipId = ""
-        AppMenuItem {
-            text: qsTr("Tách tại vị trí phát")
-            iconGlyph: IconCatalog.glyph("split")
-            enabled: root.mediaCommandsEnabled
-            onTriggered: root.clipCommandRequested("split", mediaClipMenu.clipId)
+        property bool missing: false
+        menuContentWidth: 178
+
+        function openFor(id, anchor) {
+            clipId = id;
+            missing = root.mediaStateForClip && root.mediaStateForClip(id) === "missing";
+            popup(anchor, 0, anchor.height);
         }
-        AppMenuItem {
-            text: qsTr("Sao chép")
-            iconGlyph: IconCatalog.glyph("copy")
-            enabled: root.mediaCommandsEnabled
-            onTriggered: root.clipCommandRequested("copy", mediaClipMenu.clipId)
+
+        onClosed: {
+            clipId = "";
+            missing = false;
         }
+
         AppMenuItem {
-            text: qsTr("Dán tại vị trí phát")
-            iconGlyph: IconCatalog.glyph("paste")
-            enabled: root.canPasteMedia
-            onTriggered: root.clipCommandRequested("paste", mediaClipMenu.clipId)
-        }
-        AppMenuItem {
-            text: qsTr("Nhân bản")
-            enabled: root.mediaCommandsEnabled
-            onTriggered: root.clipCommandRequested("duplicate", mediaClipMenu.clipId)
+            text: qsTr("Tìm lại tệp…")
+            iconGlyph: IconCatalog.glyph("folder")
+            collapsed: !mediaClipMenu.missing
+            enabled: root.mediaCommandsEnabled && mediaClipMenu.missing
+            onTriggered: root.clipRelinkRequested(mediaClipMenu.clipId)
         }
         AppMenuItem {
             text: qsTr("Xóa đoạn")
             iconGlyph: IconCatalog.glyph("delete")
             enabled: root.mediaCommandsEnabled
-            onTriggered: root.clipCommandRequested("delete", mediaClipMenu.clipId)
-        }
-        AppMenuItem {
-            text: qsTr("Xóa và khép khoảng trống")
-            enabled: root.mediaCommandsEnabled
-            onTriggered: root.clipCommandRequested("ripple", mediaClipMenu.clipId)
+            onTriggered: root.clipDeleteRequested(mediaClipMenu.clipId)
         }
     }
 
@@ -364,27 +322,23 @@ Rectangle {
 
     function revealMaskTracks() {
         setGroupFolded("mask", false);
-        Qt.callLater(function() {
-            if (!root.groupedTracks)
-                return;
-            const group = root.trackLayout.groups.find(group => group.id === "mask");
-            if (group && group.y + 60 > timelineFlick.contentY + timelineFlick.height)
-                timelineFlick.contentY = root.clamp(group.y - 28, 0,
-                    timelineFlick.contentHeight - timelineFlick.height);
+        Qt.callLater(() => {
+            const track = root.extraTracks.find(row => row.kind === "ocr");
+            if (track)
+                root.revealTrack(track.track_id);
         });
     }
 
     function revealTrack(trackId) {
-        if (!groupedTracks)
-            return;
-        setGroupFolded(TrackLayout.groupFor(trackById(trackId)), false);
+        if (groupedTracks)
+            setGroupFolded(TrackLayout.groupFor(trackById(trackId)), false);
         const y = trackLayout.positions[trackId];
         if (y === undefined)
             return;
         const height = trackId === "subtitles" ? 50 : 40;
         if (y < timelineFlick.contentY + 28 || y + height > timelineFlick.contentY + timelineFlick.height)
             timelineFlick.contentY = root.clamp(y - 32, 0,
-                timelineFlick.contentHeight - timelineFlick.height);
+                Math.max(0, timelineFlick.contentHeight - timelineFlick.height));
     }
 
     function dropTarget(pointInViewport) {
@@ -599,13 +553,13 @@ Rectangle {
         draggedLayerId = "";
         syncTrackModel();
     }
-    onSelectedClipIdsChanged: {
-        if (groupedTracks && selectedClipIds.length) {
-            const clip = editorClips[clipIndicesById[selectedClipIds[0]]];
-            if (clip)
-                revealTrack(String(clip.track_id));
-        }
+    function revealSelectedClip() {
+        const clip = editorClips[clipIndicesById[selectedClipIds[0]]];
+        if (clip && (groupedTracks || /^manual-(image|video|audio)-/.test(String(clip.track_id))))
+            revealTrack(String(clip.track_id));
     }
+
+    onSelectedClipIdsChanged: Qt.callLater(revealSelectedClip)
     onLayerReorderEnabledChanged: if (!layerReorderEnabled) draggedLayerId = ""
     function syncTrackModel() {
         if (!layerTrackModel)
@@ -723,7 +677,7 @@ Rectangle {
                     const delta = angle !== 0 ? angle : pixel;
                     if (delta === 0)
                         return;
-                    if (root.groupedTracks && event.x < root.trackLeft
+                    if (event.x < root.trackLeft
                             && (event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) === 0
                             && timelineFlick.contentHeight > timelineFlick.height) {
                         timelineFlick.contentY = root.clamp(timelineFlick.contentY - delta / 2,
@@ -873,15 +827,13 @@ Rectangle {
                     height: 40
                     z: 8
                     readonly property var track: root.trackById("source-video")
-                    title: root.mainTrackRows.length ? qsTr("Video chính") : String(track.name || qsTr("Video nguồn"))
+                    title: String(track.name || qsTr("Video nguồn"))
                     kind: "source_video"
                     showKindIcon: root.groupedTracks
                     studioStyle: root.groupedTracks
                     legacyReadOnly: true
-                    itemCount: root.mainTrackRows.length
                     trackVisible: Boolean(track.visible)
-                    selected: !!root.selectedMainClip
-                        || String(AppController.manualEditorDocumentModel.selectedTrackId || "") === "source-video"
+                    selected: String(AppController.manualEditorDocumentModel.selectedTrackId || "") === "source-video"
                     onSelectedRequested: root.trackSelected("source-video")
                     onVisibilityToggled: root.trackStateRequested("source-video", "visible", !trackVisible)
                 }
@@ -999,7 +951,9 @@ Rectangle {
                             onLayerStepRequested: direction => root.stepLayer(layerTrack.trackId, direction)
                             onLayerDeleteRequested: root.layerDeleteRequested(layerTrack.trackId)
                             trackVisible: Boolean(layerTrack.modelData.visible)
-                            canManageTrack: root.mediaCommandsEnabled && layerTrack.addedMediaLayer
+                            canManageTrack: root.mediaCommandsEnabled && (layerTrack.addedMediaLayer
+                                || ["titles", "music"].includes(layerTrack.trackId))
+                            canRenameTrack: layerTrack.addedMediaLayer && canManageTrack
                             locked: Boolean(layerTrack.modelData.locked)
                             onLockToggled: root.trackStateRequested(layerTrack.trackId, "locked", !locked)
                             onRenameRequested: root.trackRenameRequested(layerTrack.trackId, title)
@@ -1039,17 +993,16 @@ Rectangle {
                                 readonly property var modelData: root.editorClips[entryIndex] || ({})
                                 readonly property string clipId: String(modelData.clip_id || "")
                                 readonly property bool selected: root.selectedClipIds.indexOf(clipId) >= 0
+                                readonly property bool linked: Boolean(modelData.metadata && modelData.metadata.av_link)
+                                objectName: "timelineClip-" + clipId
                                 property int previewStartMs: Number(modelData.start_ms || 0)
                                 property int previewDurationMs: Number(modelData.duration_ms || 0)
                                 property int gestureStartMs: previewStartMs
                                 property int gestureDurationMs: previewDurationMs
                                 property real gesturePointerX: 0
-                                property string dropTrack: layerTrack.trackId
                                 property bool manipulating: false
                                 x: root.trackLeft + previewStartMs / 1000 * root.pixelsPerSecond
                                 y: layerTrack.combinedVoice ? 0 : 3
-                                    + (manipulating && dropTrack && dropTrack !== layerTrack.trackId
-                                        ? root.trackLayout.positions[dropTrack] - layerTrack.y : 0)
                                 width: Math.max(8, previewDurationMs / 1000 * root.pixelsPerSecond)
                                 height: layerTrack.combinedVoice ? 16 : layerTrack.height - 6
                                 radius: Theme.radiusTiny
@@ -1058,10 +1011,27 @@ Rectangle {
                                     : String(modelData.kind || "") === "audio"
                                         ? Theme.interactiveMuted : Theme.warningMuted
                                 border.width: selected ? 2 : 1
-                                border.color: manipulating && !dropTrack ? Theme.danger : selected ? Theme.focus
+                                border.color: selected ? Theme.focus
                                     : String(modelData.kind || "") === "voice"
                                         ? Theme.success : Theme.interactiveOutline
                                 opacity: Boolean(modelData.enabled) && Boolean(layerTrack.modelData.visible) ? 1 : 0.45
+                                activeFocusOnTab: layerTrack.addedMediaLayer
+                                Accessible.role: Accessible.Button
+                                Accessible.ignored: !layerTrack.addedMediaLayer
+                                Accessible.selected: selected
+                                Accessible.name: linked ? qsTr("%1 · Đã liên kết").arg(String(modelData.name || ""))
+                                    : String(modelData.name || "")
+                                Accessible.onPressAction: root.clipSelected(clipId, false)
+                                Keys.onReturnPressed: root.clipSelected(clipId, false)
+                                Keys.onPressed: event => {
+                                    if (layerTrack.addedMediaLayer && layerTrack.canEditClips && root.mediaCommandsEnabled
+                                            && (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10
+                                                && (event.modifiers & Qt.ShiftModifier)))) {
+                                        if (!editorClip.selected) root.clipSelected(editorClip.clipId, false);
+                                        mediaClipMenu.openFor(editorClip.clipId, editorClip);
+                                        event.accepted = true;
+                                    }
+                                }
 
                                 onModelDataChanged: {
                                     if (!manipulating) {
@@ -1074,7 +1044,7 @@ Rectangle {
                                     z: 1
                                     visible: !layerTrack.combinedVoice
                                     anchors.fill: parent
-                                    anchors.leftMargin: Theme.space8
+                                    anchors.leftMargin: editorClip.linked && editorClip.width >= 42 ? 25 : Theme.space8
                                     anchors.rightMargin: Theme.space8
                                     text: layerTrack.trackId === "result"
                                         ? qsTr("Đoạn %1").arg(root.editorClips.filter(clip => String(clip.kind) === "result").findIndex(clip => String(clip.clip_id) === editorClip.clipId) + 1)
@@ -1085,6 +1055,16 @@ Rectangle {
                                     verticalAlignment: Text.AlignVCenter
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
+                                }
+                                AppIcon {
+                                    visible: editorClip.linked && editorClip.width >= 42
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Theme.space8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    glyph: IconCatalog.glyph("link")
+                                    iconSize: Theme.iconSmall
+                                    z: 1
+                                    Accessible.ignored: true
                                 }
 
                                 Repeater {
@@ -1148,7 +1128,8 @@ Rectangle {
                                     active: root.mediaCommandsEnabled && editorClip.selected && layerTrack.canEditClips
                                         && layerTrack.addedMediaLayer && editorClip.width >= 58
                                         && !editorClip.modelData.muted && (editorClip.modelData.kind === "audio"
-                                            || !!(editorClip.modelData.metadata || {}).has_audio)
+                                            || (!!(editorClip.modelData.metadata || {}).has_audio
+                                                && !(editorClip.modelData.metadata || {}).audio_detached))
                                     anchors.fill: parent
                                     z: 8
                                     sourceComponent: Item {
@@ -1212,13 +1193,12 @@ Rectangle {
                                         ? Qt.ForbiddenCursor : layerTrack.canMoveClips ? Qt.SizeAllCursor : Qt.PointingHandCursor
                                     preventStealing: true
                                     onPressed: function(mouse) {
-                                        root.clipSelected(editorClip.clipId,
-                                            (mouse.modifiers & Qt.ControlModifier) !== 0);
+                                        if (mouse.button !== Qt.RightButton || !editorClip.selected)
+                                            root.clipSelected(editorClip.clipId, false);
                                         if (mouse.button === Qt.RightButton) {
                                             if (layerTrack.addedMediaLayer && layerTrack.canEditClips
                                                     && root.mediaCommandsEnabled) {
-                                                mediaClipMenu.clipId = editorClip.clipId;
-                                                mediaClipMenu.popup();
+                                                mediaClipMenu.openFor(editorClip.clipId, editorClip);
                                                 return;
                                             }
                                             if (layerTrack.trackId === "result") {
@@ -1233,9 +1213,6 @@ Rectangle {
                                         }
                                         if (!layerTrack.canMoveClips)
                                             return;
-                                        if ((mouse.modifiers & Qt.ControlModifier) !== 0)
-                                            return;
-                                        editorClip.dropTrack = layerTrack.trackId;
                                         editorClip.gestureStartMs = Number(editorClip.modelData.start_ms || 0);
                                         editorClip.gestureDurationMs = Number(editorClip.modelData.duration_ms || 0);
                                         editorClip.gesturePointerX = mapToItem(timelineCanvas, mouse.x, mouse.y).x;
@@ -1255,18 +1232,14 @@ Rectangle {
                                             Math.round((layerTrack.addedMediaLayer ? root.duration : root.timelineDuration) * 1000)
                                                 - editorClip.gestureDurationMs,
                                             snappedMs));
-                                        if (layerTrack.addedMediaLayer && root.mediaCommandsEnabled)
-                                            editorClip.dropTrack = root.mediaRowForDrop(editorClip.modelData, point.y,
-                                                editorClip.previewStartMs, editorClip.gestureDurationMs);
                                     }
                                     onReleased: {
                                         if (layerTrack.canMoveClips && editorClip.manipulating) {
                                             const ms = editorClip.previewStartMs;
-                                            const row = editorClip.dropTrack;
                                             editorClip.manipulating = false;
                                             root.editingClip = false;
-                                            if (row && (ms !== editorClip.gestureStartMs || row !== layerTrack.trackId))
-                                                root.clipMoveCommitted(editorClip.clipId, ms, row);
+                                            if (ms !== editorClip.gestureStartMs)
+                                                root.clipMoveCommitted(editorClip.clipId, ms, layerTrack.trackId);
                                             editorClip.previewStartMs = Number(editorClip.modelData.start_ms || 0);
                                         }
                                     }
@@ -1421,21 +1394,11 @@ Rectangle {
                     border.color: Theme.divider
                     clip: true
 
-                    Rectangle {
-                        objectName: "mainTrackInsertionGuide"
-                        visible: root.mainTrackDrop !== null
-                        x: Math.min(videoTrack.width - width, (root.mainTrackDrop?.timeMs ?? 0) / 1000 * root.pixelsPerSecond)
-                        width: 3
-                        height: videoTrack.height
-                        color: Theme.focus
-                        z: 8
-                    }
-
                     Row {
                         anchors.fill: parent
 
                         Repeater {
-                            model: root.mainTrackRows.length ? 0 : Math.max(1, Math.min(80, Math.ceil(videoTrack.width / 150)))
+                            model: Math.max(1, Math.min(80, Math.ceil(videoTrack.width / 150)))
 
                             delegate: Image {
                                 id: thumbnailTile
@@ -1455,273 +1418,75 @@ Rectangle {
 
                     Repeater {
                         model: visibleSourceClipModel
-                        delegate: Rectangle {
+                        delegate: Item {
                             id: sourceClip
                             required property int entryIndex
                             readonly property var modelData: root.editorClips[entryIndex] || ({})
                             readonly property string clipId: String(modelData.clip_id || "")
+                            readonly property bool detachedSound: Boolean((modelData.metadata || {}).audio_detached)
+                            readonly property bool canDetach: root.sourceAudioEditable && !detachedSound
+                                && Number(modelData.duration_ms || 0) >= 80
+                            readonly property string clipLabel: detachedSound ? qsTr("%1 · Đã tách âm thanh").arg(name) : name
+                            readonly property string name: String(modelData.name || qsTr("Video nguồn"))
                             objectName: "timelineSourceClip-" + clipId
-                            readonly property bool mainSource: Boolean(modelData.main_source)
-                            readonly property string clipLabel: qsTr("%1 · %2").arg(String(modelData.name || ""))
-                                .arg(EditorTimecode.label(previewDurationMs))
-                            readonly property bool active: mainSource ? root.selectedMainClip === clipId
-                                : root.selectedClipIds.indexOf(clipId) >= 0
-                            readonly property bool canTrim: mainSource ? root.mainTrackEditable : root.sourceTrimEnabled
-                            property int previewStartMs: Number(modelData.start_ms || 0)
-                            property int previewDurationMs: Number(modelData.duration_ms || 0)
-                            property int gestureStartMs: previewStartMs
-                            property int gestureDurationMs: previewDurationMs
-                            property real gesturePointerX: 0
-                            property real gestureScale: 1
-                            property bool moving: false
-                            property bool trimming: false
-                            x: previewStartMs / 1000 * root.pixelsPerSecond
-                            width: Math.max(8, previewDurationMs / 1000 * root.pixelsPerSecond)
+                            x: Number(modelData.start_ms || 0) / 1000 * root.pixelsPerSecond
+                            width: Math.max(8, Number(modelData.duration_ms || 0) / 1000 * root.pixelsPerSecond)
                             height: videoTrack.height
-                            color: mainSource ? Theme.interactiveMuted : "transparent"
-                            radius: mainSource ? Theme.radiusTiny : 0
-                            border.width: active || activeFocus ? 2 : 1
-                            border.color: active || activeFocus
-                                ? Theme.focus : Theme.divider
-                            z: moving || trimming ? 5 : 0
+                            activeFocusOnTab: canDetach
                             Accessible.role: Accessible.Button
-                            Accessible.name: mainSource ? clipLabel : ""
-                            Accessible.ignored: !mainSource
-                            Accessible.selected: active
-                            Accessible.onPressAction: if (mainSource) root.mainClipSelected(clipId)
-                            activeFocusOnTab: mainSource
-                            Keys.onReturnPressed: if (mainSource) root.mainClipSelected(clipId)
+                            Accessible.name: clipLabel
+                            Accessible.onPressAction: choose()
+
+                            function choose() {
+                                root.clipSelected(clipId, false);
+                                root.seekRequested(Number(modelData.start_ms || 0) / 1000);
+                            }
+
+                            function openMenu() {
+                                legacySourceMenu.clipId = clipId;
+                                legacySourceMenu.popup(sourceClip, 0, height);
+                            }
+
+                            Keys.onReturnPressed: choose()
                             Keys.onPressed: event => {
-                                if (sourceClip.mainSource && (event.key === Qt.Key_Menu
+                                if (sourceClip.canDetach && (event.key === Qt.Key_Menu
                                         || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))) {
-                                    mainClipMenu.clipId = sourceClip.clipId;
-                                    mainClipMenu.popup(sourceClip, 0, sourceClip.height);
+                                    sourceClip.openMenu();
                                     event.accepted = true;
                                 }
                             }
 
-                            function cancelMove() {
-                                moving = false;
-                                root.editingClip = false;
-                                root.mainTrackDrop = null;
-                                root.mainTrackDrag = null;
-                                previewStartMs = Number(modelData.start_ms || 0);
-                                previewDurationMs = Number(modelData.duration_ms || 0);
-                            }
-
-                            Text {
+                            Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 9
-                                visible: sourceClip.mainSource && width > 20
-                                text: width >= 170 ? sourceClip.clipLabel
-                                    : String(sourceClip.modelData.name || "")
-                                textFormat: Text.PlainText
-                                color: Theme.text
-                                font.family: Theme.fontFamily
-                                font.pixelSize: TypeScale.metadata
-                                elide: Text.ElideRight
-                                verticalAlignment: Text.AlignVCenter
+                                visible: sourceClip.activeFocus || root.selectedClipIds.includes(sourceClip.clipId)
+                                color: "transparent"
+                                border.color: Theme.focus
+                                border.width: 1
                             }
 
-                            onModelDataChanged: {
-                                if (!trimming && !moving) {
-                                    previewStartMs = Number(modelData.start_ms || 0)
-                                    previewDurationMs = Number(modelData.duration_ms || 0)
-                                }
+                            AppIcon {
+                                visible: sourceClip.detachedSound && sourceClip.width >= 32
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.space8
+                                anchors.verticalCenter: parent.verticalCenter
+                                glyph: IconCatalog.glyph("audio")
+                                iconSize: Theme.iconSmall
+                                Accessible.ignored: true
                             }
 
                             MouseArea {
                                 anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                id: sourceMoveArea
-                                acceptedButtons: sourceClip.mainSource ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
-                                cursorShape: pressed && sourceClip.canTrim ? Qt.ClosedHandCursor
-                                    : sourceClip.canTrim ? Qt.OpenHandCursor : Qt.PointingHandCursor
-                                preventStealing: true
-                                hoverEnabled: sourceClip.mainSource
-                                ToolTip.visible: containsMouse && !pressed && sourceClip.mainSource && !mainClipMenu.visible
+                                acceptedButtons: sourceClip.canDetach ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                ToolTip.visible: containsMouse && !legacySourceMenu.visible
                                 ToolTip.text: sourceClip.clipLabel
                                 ToolTip.delay: 500
-                                onPressed: function(mouse) {
-                                    if (sourceClip.mainSource) {
-                                        root.mainClipSelected(sourceClip.clipId);
-                                        if (mouse.button === Qt.RightButton) {
-                                            mainClipMenu.clipId = sourceClip.clipId;
-                                            mainClipMenu.popup();
-                                            return;
-                                        }
-                                    } else {
-                                        root.clipSelected(sourceClip.clipId,
-                                            (mouse.modifiers & Qt.ControlModifier) !== 0);
-                                    }
-                                    if (!sourceClip.canTrim)
-                                        return;
-                                    sourceClip.gestureStartMs = Number(sourceClip.modelData.start_ms || 0);
-                                    sourceClip.gestureDurationMs = Number(sourceClip.modelData.duration_ms || 0);
-                                    sourceClip.gesturePointerX = mapToItem(timelineCanvas, mouse.x, mouse.y).x;
-                                    sourceClip.gestureScale = root.pixelsPerSecond;
-                                    sourceClip.moving = true;
-                                    root.editingClip = true;
-                                    if (sourceClip.mainSource)
-                                        root.mainTrackDrag = sourceClip;
-                                }
-                                onDoubleClicked: mouse => {
-                                    if (mouse.button === Qt.LeftButton && sourceClip.mainSource)
-                                        root.seekRequested(Number(sourceClip.modelData.start_ms || 0) / 1000);
-                                }
-                                onPositionChanged: function(mouse) {
-                                    if (!pressed || !sourceClip.moving || !sourceClip.canTrim) return;
-                                    const point = mapToItem(timelineCanvas, mouse.x, mouse.y);
-                                    const delta = (point.x - sourceClip.gesturePointerX) / sourceClip.gestureScale;
-                                    if (sourceClip.mainSource) {
-                                        root.mainTrackDrop = Math.abs(point.x - sourceClip.gesturePointerX) > 5
-                                            ? root.mainInsertion(sourceClip.clipId, (point.x - root.trackLeft)
-                                                / root.pixelsPerSecond * 1000) : null;
-                                        return;
-                                    }
-                                    sourceClip.previewStartMs = Math.round(Math.max(0,
-                                        root.snapAnyTime(sourceClip.gestureStartMs / 1000 + delta)) * 1000);
-                                }
-                                onReleased: {
-                                    if (sourceClip.mainSource) {
-                                        if (!sourceClip.moving)
-                                            return;
-                                        const target = root.mainTrackDrop;
-                                        sourceClip.cancelMove();
-                                        if (target)
-                                            root.mainClipCommand("move", sourceClip.clipId, target.index);
-                                        return;
-                                    }
-                                    if (!root.sourceTrimEnabled) {
-                                        root.seekRequested(Number(sourceClip.modelData.start_ms || 0) / 1000);
-                                        return;
-                                    }
-                                    if (sourceClip.previewStartMs !== sourceClip.gestureStartMs)
-                                        root.clipMoveCommitted(sourceClip.clipId, sourceClip.previewStartMs, "source-video");
+                                onClicked: mouse => {
+                                    if (mouse.button === Qt.RightButton)
+                                        sourceClip.openMenu();
                                     else
-                                        root.seekRequested(sourceClip.gestureStartMs / 1000);
-                                    sourceClip.moving = false;
-                                    root.editingClip = false;
-                                    sourceClip.previewStartMs = Number(sourceClip.modelData.start_ms || 0);
-                                    sourceClip.previewDurationMs = Number(sourceClip.modelData.duration_ms || 0);
-                                }
-                                onCanceled: sourceClip.cancelMove()
-                            }
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                visible: sourceClip.mainSource ? sourceClip.canTrim && sourceClip.width >= 24 : root.sourceTrimEnabled
-                                width: 8
-                                height: parent.height
-                                color: sourceClip.active
-                                    || sourceLeftHandle.containsMouse ? Theme.interactive : "transparent"
-                                MouseArea {
-                                    id: sourceLeftHandle
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.SizeHorCursor
-                                    preventStealing: true
-                                    onPressed: function(mouse) {
-                                        sourceClip.gestureStartMs = Number(sourceClip.modelData.start_ms || 0);
-                                        sourceClip.gestureDurationMs = Number(sourceClip.modelData.duration_ms || 0);
-                                        sourceClip.gesturePointerX = mapToItem(timelineCanvas, mouse.x, mouse.y).x;
-                                        sourceClip.gestureScale = root.pixelsPerSecond;
-                                        sourceClip.trimming = true;
-                                        root.editingClip = true;
-                                    }
-                                    onPositionChanged: function(mouse) {
-                                        if (!pressed) return;
-                                        const point = mapToItem(timelineCanvas, mouse.x, mouse.y);
-                                        const deltaMs = Math.round((point.x - sourceClip.gesturePointerX)
-                                            / sourceClip.gestureScale * 1000);
-                                        const earliest = Math.max(0, sourceClip.gestureStartMs
-                                            - Number(sourceClip.modelData.source_in_ms || 0));
-                                        const snapped = Math.round(root.snapAnyTime(
-                                            (sourceClip.gestureStartMs + deltaMs) / 1000) * 1000);
-                                        const nextStart = Math.max(earliest,
-                                            Math.min(sourceClip.gestureStartMs
-                                                + sourceClip.gestureDurationMs - 80,
-                                                snapped));
-                                        sourceClip.previewStartMs = nextStart;
-                                        sourceClip.previewDurationMs = sourceClip.gestureDurationMs
-                                            - (nextStart - sourceClip.gestureStartMs);
-                                    }
-                                    onReleased: {
-                                        if (sourceClip.mainSource) {
-                                            if (sourceClip.previewStartMs !== sourceClip.gestureStartMs)
-                                                root.mainClipCommand("trim_left", sourceClip.clipId, sourceClip.previewStartMs);
-                                        } else {
-                                            root.clipTrimCommitted(sourceClip.clipId, "left", sourceClip.previewStartMs);
-                                        }
-                                        sourceClip.trimming = false;
-                                        root.editingClip = false;
-                                        sourceClip.previewStartMs = Number(sourceClip.modelData.start_ms || 0);
-                                        sourceClip.previewDurationMs = Number(sourceClip.modelData.duration_ms || 0);
-                                    }
-                                    onCanceled: {
-                                        sourceClip.trimming = false;
-                                        root.editingClip = false;
-                                        sourceClip.previewStartMs = Number(sourceClip.modelData.start_ms || 0);
-                                        sourceClip.previewDurationMs = Number(sourceClip.modelData.duration_ms || 0);
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                anchors.right: parent.right
-                                visible: sourceClip.mainSource ? sourceClip.canTrim && sourceClip.width >= 24 : root.sourceTrimEnabled
-                                width: 8
-                                height: parent.height
-                                color: sourceClip.active
-                                    || sourceRightHandle.containsMouse ? Theme.interactive : "transparent"
-                                MouseArea {
-                                    id: sourceRightHandle
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.SizeHorCursor
-                                    preventStealing: true
-                                    onPressed: function(mouse) {
-                                        sourceClip.gestureStartMs = Number(sourceClip.modelData.start_ms || 0);
-                                        sourceClip.gestureDurationMs = Number(sourceClip.modelData.duration_ms || 0);
-                                        sourceClip.gesturePointerX = mapToItem(timelineCanvas, mouse.x, mouse.y).x;
-                                        sourceClip.gestureScale = root.pixelsPerSecond;
-                                        sourceClip.trimming = true;
-                                        root.editingClip = true;
-                                    }
-                                    onPositionChanged: function(mouse) {
-                                        if (!pressed) return;
-                                        const point = mapToItem(timelineCanvas, mouse.x, mouse.y);
-                                        const deltaMs = Math.round((point.x - sourceClip.gesturePointerX)
-                                            / sourceClip.gestureScale * 1000);
-                                        const assetDuration = Number(sourceClip.modelData.asset_duration_ms || 0);
-                                        const maximum = assetDuration > 0 ? Math.max(80,
-                                            assetDuration - Number(sourceClip.modelData.source_in_ms || 0)) : sourceClip.gestureDurationMs;
-                                        const end = Math.round(root.snapAnyTime((sourceClip.gestureStartMs
-                                            + sourceClip.gestureDurationMs + deltaMs) / 1000) * 1000);
-                                        sourceClip.previewDurationMs = Math.min(maximum,
-                                            Math.max(80, end - sourceClip.gestureStartMs));
-                                    }
-                                    onReleased: {
-                                        if (sourceClip.mainSource) {
-                                            if (sourceClip.previewDurationMs !== sourceClip.gestureDurationMs)
-                                                root.mainClipCommand("trim_right", sourceClip.clipId,
-                                                    sourceClip.previewStartMs + sourceClip.previewDurationMs);
-                                        } else {
-                                            root.clipTrimCommitted(sourceClip.clipId, "right",
-                                                sourceClip.previewStartMs + sourceClip.previewDurationMs);
-                                        }
-                                        sourceClip.trimming = false;
-                                        root.editingClip = false;
-                                        sourceClip.previewStartMs = Number(sourceClip.modelData.start_ms || 0);
-                                        sourceClip.previewDurationMs = Number(sourceClip.modelData.duration_ms || 0);
-                                    }
-                                    onCanceled: {
-                                        sourceClip.trimming = false;
-                                        root.editingClip = false;
-                                        sourceClip.previewStartMs = Number(sourceClip.modelData.start_ms || 0);
-                                        sourceClip.previewDurationMs = Number(sourceClip.modelData.duration_ms || 0);
-                                    }
+                                        sourceClip.choose();
                                 }
                             }
                         }
@@ -1744,6 +1509,10 @@ Rectangle {
                     studioStyle: root.groupedTracks
                     secondaryAudioTrack: true
                     secondaryMuted: Boolean(root.trackById("voice").muted)
+                    canManageTrack: root.mediaCommandsEnabled
+                    canRenameTrack: false
+                    locked: root.dialogueLocked
+                    onLockToggled: root.trackStateRequested("subtitles", "locked", !locked)
                     trackVisible: Boolean(track.visible)
                     selected: ["subtitles", "voice"].indexOf(
                         String(AppController.manualEditorDocumentModel.selectedTrackId || "")) >= 0
@@ -1895,14 +1664,15 @@ Rectangle {
                             anchors.leftMargin: 9
                             anchors.rightMargin: 9
                             acceptedButtons: Qt.LeftButton
-                            cursorShape: Qt.SizeAllCursor
+                            cursorShape: root.dialogueLocked ? Qt.PointingHandCursor : Qt.SizeAllCursor
                             preventStealing: true
 
                             onPressed: function (mouse) {
-                                clip.beginTiming(moveArea, mouse);
+                                if (root.dialogueLocked) root.segmentFocused(clip.sourceIndex);
+                                else clip.beginTiming(moveArea, mouse);
                             }
                             onPositionChanged: function (mouse) {
-                                if (!pressed)
+                                if (!pressed || !clip.editingTiming)
                                     return;
                                 const delta = (clip.pointerInCanvas(moveArea, mouse) - clip.pointerStartX) / root.pixelsPerSecond;
                                 const duration = clip.gestureEnd - clip.gestureStart;
@@ -1918,13 +1688,14 @@ Rectangle {
                                 clip.previewStart = root.clamp(nextStart, lower, upper);
                                 clip.previewEnd = clip.previewStart + duration;
                             }
-                            onReleased: clip.commitTiming()
+                            onReleased: if (clip.editingTiming) clip.commitTiming()
                             onCanceled: clip.cancelTiming()
                             onDoubleClicked: root.seekRequested(clip.previewStart)
                         }
 
                         Rectangle {
                             id: leftHandle
+                            visible: !root.dialogueLocked
                             anchors.left: parent.left
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
@@ -1957,6 +1728,7 @@ Rectangle {
 
                         Rectangle {
                             id: rightHandle
+                            visible: !root.dialogueLocked
                             anchors.right: parent.right
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
@@ -2040,9 +1812,10 @@ Rectangle {
                 policy: root.zoomFactor > 1.001 ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
             }
             ScrollBar.vertical: ScrollBar {
+                objectName: "timelineVerticalScrollBar"
                 policy: timelineFlick.contentHeight > timelineFlick.height
                     ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
-                active: (root.groupedTracks && size < 1) || timelineFlick.movingVertically || pressed
+                active: size < 1 || timelineFlick.movingVertically || pressed
             }
         }
     }

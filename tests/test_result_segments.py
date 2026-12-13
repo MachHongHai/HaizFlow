@@ -80,7 +80,7 @@ def test_ranges_survive_save_reload_and_empty_track_is_not_recreated(tmp_path, m
     document = make_document()
     assert result_segments.split(document, "result-1", 1500, "second")
     path = tmp_path / "document.json"
-    monkeypatch.setattr(editor_documents, "document_path", lambda _id: path)
+    monkeypatch.setattr(editor_documents, "document_path", lambda _id, _video=None: path)
     monkeypatch.setattr(editor_documents.video_store, "update_video", Mock())
     video = SimpleNamespace(video_id=document.video_id)
     editor_documents.save(video, document)

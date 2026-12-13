@@ -16,10 +16,12 @@ def normalize(value: dict) -> dict:
         stage = int(value.get("stage", 0))
     except (TypeError, ValueError, OverflowError):
         stage = 0
+    profile = value.get("previewProxy")
     return {
         "stage": stage if 0 <= stage <= 7 else 0,
         "rightActive": "properties" if value.get("rightActive") == "properties" else "tasks",
         "monitor": "source" if value.get("monitor") == "source" else "result",
+        **({"previewProxy": profile} if isinstance(profile, int) and profile in (540, 720) else {}),
     }
 
 

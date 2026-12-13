@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, QPointF, Property, QMetaObject, Qt, QUrl, Slot, Q_ARG
+from PySide6.QtCore import QObject, QPointF, Property, QMetaObject, Qt, QUrl, Slot, Q_ARG
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem
@@ -150,7 +150,7 @@ ApplicationWindow {{
         app.processEvents()
 
 
-def test_main_clip_drag_shows_insertion_guide_before_committing():
+def test_source_row_selects_one_video_and_detaches_audio():
     app = QGuiApplication.instance() or QGuiApplication([])
     engine = QQmlEngine()
     backend = Backend()
@@ -162,25 +162,20 @@ import "{QML_DIR.as_uri()}"
 ApplicationWindow {{
     id: window
     width: 1100; height: 360; visible: true
-    property string command: ""
-    property int destination: -1
+    property string selection: ""
+    property string detached: ""
+    property bool allowDetach: true
     SubtitleTimeline {{
+        id: timeline
         anchors.fill: parent
-        duration: 8
+        duration: 12
         groupedTracks: true
-        mainTrackEditable: true
+        sourceAudioEditable: window.allowDetach
         editorTracks: [{{track_id: "source-video", kind: "source_video", name: "Video nguồn", visible: true}}]
-        editorClips: [
-            {{clip_id: "first", track_id: "source-video", name: "Đầu", main_source: true,
-              kind: "source_video", start_ms: 0, duration_ms: 4000}},
-            {{clip_id: "second", track_id: "source-video", name: "Cuối", main_source: true,
-              kind: "source_video", start_ms: 4000, duration_ms: 4000}}
-        ]
-        onMainClipSelected: id => selectedMainClip = id
-        onMainClipCommand: (kind, id, value) => {{
-            window.command = kind + ":" + id;
-            window.destination = value;
-        }}
+        editorClips: [{{clip_id: "source-1", track_id: "source-video", name: "Nguồn",
+                        kind: "source_video", enabled: true, start_ms: 0, duration_ms: 12000}}]
+        onClipSelected: (id, additive) => window.selection = id
+        onSourceAudioDetachRequested: id => window.detached = id
     }}
 }}'''.encode(), QUrl())
     assert component.isReady(), [error.toString() for error in component.errors()]
@@ -188,18 +183,23 @@ ApplicationWindow {{
     assert window is not None
     try:
         QTest.qWait(90)
-        first, second, guide = (_visual_child(window.contentItem(), name) for name in
-            ("timelineSourceClip-first", "timelineSourceClip-second", "mainTrackInsertionGuide"))
-        assert first is not None and second is not None and not guide.isVisible()
-        start = first.mapToScene(QPointF(first.width() / 2, first.height() / 2)).toPoint()
-        end = second.mapToScene(QPointF(second.width() * .8, second.height() / 2)).toPoint()
-        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
-        QTest.mouseMove(window, QPoint(end), 15)
-        assert guide.isVisible()
-        assert window.property("command") == ""
-        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
-        assert not guide.isVisible()
-        assert (window.property("command"), window.property("destination")) == ("move:first", 1)
+        source = _visual_child(window.contentItem(), "timelineSourceClip-source-1")
+        assert source is not None
+        assert _visual_child(window.contentItem(), "mainTrackInsertionGuide") is None
+        point = source.mapToScene(QPointF(50, source.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+        assert window.property("selection") == "source-1"
+        QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, point)
+        action = _visual_child(window.contentItem(), "detachSourceAudio")
+        assert action is not None and action.isVisible()
+        pos = action.mapToScene(QPointF(action.width() / 2, action.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, pos)
+        assert window.property("detached") == "source-1"
+        QTest.qWait(100)
+        window.setProperty("allowDetach", False)
+        window.setProperty("detached", "")
+        QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, point)
+        assert not action.isVisible() and window.property("detached") == ""
     finally:
         window.close()
         window.deleteLater()

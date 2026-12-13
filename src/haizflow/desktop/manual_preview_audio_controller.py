@@ -105,6 +105,10 @@ def mix_frames(tracks, cursor, count, volumes, muted_ids=frozenset()):
         effective_length = clip_frames or len(samples)
         if fade_out:
             envelope *= np.clip((effective_length - local) / max(1, fade_out), 0.0, 1.0)
+        for left, right in track.get("mute_windows", ()):
+            low, high = max(begin, left - cursor), min(end, right - cursor)
+            if low < high:
+                envelope[low - begin:high - begin] = 0
         if track.get("duck_ranges"):
             timeline = np.arange(cursor + begin, cursor + end, dtype=np.float32)
             reduction = float(track.get("duck_gain", 1.0))
@@ -191,6 +195,7 @@ class ManualPreviewAudioController(QObject):
         self._device = None
         self._tracks = []
         self._mix_tracks = None
+        self._primary_mute_windows = ()
         self._muted_ids = set()
         self._deferred_ids = set()
         self._generation = 0
@@ -592,6 +597,7 @@ class ManualPreviewAudioController(QObject):
             self._video_id = video.video_id
         from haizflow.pipeline import manual_tools
         from haizflow.services import editor_documents, manual_assembly, video_store
+        from haizflow.services.primary_audio import mute_windows
 
         try:
             self._pcm_cache_directory = Path(video_store.get_video_dir(video.video_id)) / "temp" / "manual-preview-pcm"
@@ -600,6 +606,12 @@ class ManualPreviewAudioController(QObject):
             self._pcm_cache_directory = None
 
         document = editor_documents.load(video.video_id)
+        source_mute_windows = mute_windows(document)
+        if source_mute_windows != self._primary_mute_windows:
+            self._primary_mute_windows = source_mute_windows
+            self.synchronize(self._position_seconds, False, self._muted)
+            self._tracks = []
+            self._mix_tracks = None
         # A completed TTS manifest can arrive while the editor is open.  The
         # worker publishes its files independently of document.json, and a
         # settings save may race that publication.  Repair only when voice
@@ -738,6 +750,7 @@ class ManualPreviewAudioController(QObject):
                     for clip in audio_clips
                 ],
                 "assets": {name: file_identity(path) for name, path in asset_inputs.items()},
+                **({"primary_mute_windows": source_mute_windows} if source_mute_windows else {}),
                 "ducking": (
                     document.audio_ducking_enabled,
                     document.audio_ducking_reduction_db,
@@ -812,6 +825,8 @@ class ManualPreviewAudioController(QObject):
                                 (source_clip.fade_out_ms if source_clip else 0) * RATE / 1000
                             ),
                             "samples": source_samples,
+                            "mute_windows": tuple((left * RATE // 1000, right * RATE // 1000)
+                                                  for left, right in source_mute_windows),
                         })
                     except subprocess.CalledProcessError:
                         pass  # A silent source video is valid.
@@ -979,12 +994,17 @@ class ManualPreviewAudioController(QObject):
 
     @staticmethod
     def _streamable_source(video, document, active_voice):
+        from haizflow.services.manual_media_layers import has_audio
+        from haizflow.services.primary_audio import mute_windows
+
         files = dict(video.files or {})
         if (active_voice or files.get("background_music") or files.get("background_audio")
                 or (video.enable_audio_separation and (files.get("assembly_audio_bed")
                     or (getattr(video, "active_artifacts", {}) or {}).get("separation")))):
             return ""
         if document:
+            if mute_windows(document) or any(clip.enabled and not clip.muted and has_audio(clip) for clip in document.clips):
+                return ""
             decisions = document.sequence.edit_decisions
             if len(decisions) != 1:
                 return ""
@@ -1350,6 +1370,7 @@ class ManualPreviewAudioController(QObject):
         self._publish_position(0.0)
         self._tracks = []
         self._mix_tracks = None
+        self._primary_mute_windows = ()
         with self._cache_lock:
             # Keep persistent .pcm files, not open Windows mapping handles.
             # Reopening maps the completed disk cache without decoding again.

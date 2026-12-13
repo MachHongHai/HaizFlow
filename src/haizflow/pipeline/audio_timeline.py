@@ -60,6 +60,25 @@ def _fade_clip(audio: AudioSegment, fade_in_ms: int, fade_out_ms: int) -> AudioS
     return audio
 
 
+def _mask_source_windows(audio, windows, origin_ms):
+    if not windows:
+        return audio
+    data, width = audio.raw_data, audio.frame_width
+    def byte_at(time_ms):
+        return max(0, (time_ms - origin_ms) * audio.frame_rate // 1000) * width
+
+    parts, cursor = [], 0
+    for start, end in sorted(windows):
+        left, right = max(cursor, byte_at(start)), min(len(data), byte_at(end))
+        if right > left:
+            parts.extend((data[cursor:left], bytes(right - left)))
+            cursor = right
+    if not parts:
+        return audio
+    parts.append(data[cursor:])
+    return audio._spawn(b"".join(parts))
+
+
 def _window_fades(audio, offset_ms, clip_duration_ms, fade_in_ms, fade_out_ms):
     """Continue the original fade envelope, not a new fade at the cut."""
     def db(gain):
@@ -347,6 +366,7 @@ def build_audio_timeline(
     range_ms: tuple[int, int] | None = None,
     timeline_duration_ms: int | None = None,
     added_audio_layers=(),
+    source_mute_windows=(),
 ):
     """Compose cached audio layers without invoking a speech model.
 
@@ -391,6 +411,7 @@ def build_audio_timeline(
                       if background_audio_path else AudioSegment.silent(duration=output_duration_ms))
         base_audio = _apply_volume(base_audio, original_video_volume, "Source audio", video_id)
         base_audio = base_audio.set_frame_rate(48000).set_channels(2)
+        base_audio = _mask_source_windows(base_audio, source_mute_windows, window_start)
         if background_music_path:
             start = max(window_start, background_music_start_ms)
             end = min(window_end, background_music_start_ms + (
@@ -451,6 +472,8 @@ def build_audio_timeline(
             duration=output_duration_ms - len(base_audio),
             frame_rate=48000,
         )
+    if range_ms is None and not base_cache_hit:
+        base_audio = _mask_source_windows(base_audio, source_mute_windows, 0)
 
     # The user-selected track never enters Demucs.  AudioSegment decodes both
     # audio and video containers through FFmpeg, so MP3, MP4 and other

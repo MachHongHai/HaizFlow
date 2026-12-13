@@ -20,22 +20,18 @@ Item {
     property int selectedSubtitleIndex: -1
     property bool comparing: Boolean(AppController.manualEditorLayout.compare)
     property real previewZoomPercent: 100
-    readonly property var dockPlacements: ({ "tools": "left", "media": "left", "properties": "right", "tasks": "right" })
-    property string rightActivePanel: String(AppController.manualEditorWorkspace.rightActive || "tasks")
-    property string leftActivePanel: String(AppController.manualEditorWorkspace.leftActive || "tools")
-    property bool leftCollapsed: Boolean(AppController.manualEditorWorkspace.leftCollapsed)
-    property bool rightCollapsed: Boolean(AppController.manualEditorWorkspace.rightCollapsed)
+    property string rightActivePanel: "tasks"
     property int leftDockWidth: Number(AppController.manualEditorWorkspace.leftWidth || 240)
     property int timelineDesiredHeight: Number(AppController.manualEditorLayout.timelineHeight || 280)
     property string activeMonitor: String(AppController.manualEditorWorkspace.monitor || "result")
-    readonly property var dockOrder: ["tools", "properties", "tasks"]
     property bool layoutReady: false
     property bool restoringView: false
     property bool sourceReplacementPending: false
+    property int previewProxy: 0
     function saveEditorView() {
         if (!restoringView && previewVideoId.length > 0)
             AppController.saveEditorViewState(previewVideoId, {
-                stage: selectedStageIndex, rightActive: rightActivePanel, monitor: activeMonitor
+                stage: selectedStageIndex, rightActive: rightActivePanel, monitor: activeMonitor, previewProxy
             });
     }
     function restoreEditorView() {
@@ -43,8 +39,9 @@ Item {
         const view = AppController.editorViewState(previewVideoId);
         // Older workspaces persisted the redundant export inspector.
         selectedStageIndex = Number(view.stage || 0) === 6 ? 0 : Number(view.stage || 0);
-        rightActivePanel = String(view.rightActive || "tasks");
+        rightActivePanel = "tasks";
         activeMonitor = String(view.monitor || "result");
+        previewProxy = Number(view.previewProxy || 0);
         restoringView = false;
     }
     onRightActivePanelChanged: if (layoutReady) saveEditorView()
@@ -53,52 +50,15 @@ Item {
         if (layoutReady)
             layoutSaveTimer.restart();
     }
-    function panelsFor(side) {
-        // The right side is one contextual inspector, not two competing tabs.
-        return side === "left" ? ["media", "tools"] : [activePanelFor("right")];
-    }
-    function activePanelFor(side) {
-        return side === "left" ? leftActivePanel
-            : rightActivePanel === "properties" ? "properties" : "tasks";
-    }
-    function isPanelActive(panelId) {
-        const side = String(dockPlacements[panelId] || "");
-        return side.length > 0 && activePanelFor(side) === panelId;
-    }
-    function panelHost(panelId) {
-        const side = String(dockPlacements[panelId] || "");
-        if (side === "left") return leftDock.contentHost;
-        return rightDock.contentHost;
-    }
-    function activatePanel(panelId, side) {
-        if (side === "right" && (panelId === "properties" || panelId === "tasks")) {
-            rightActivePanel = panelId;
-            rightCollapsed = false;
-        }
-        if (side === "left" && (panelId === "media" || panelId === "tools"))
-            leftActivePanel = panelId;
-        layoutSaveTimer.restart();
+    function showInspector(panel) {
+        rightActivePanel = panel;
     }
     function saveWorkspaceLayout() {
         AppController.saveManualEditorWorkspace({
-            "placements": dockPlacements,
-            "leftActive": leftActivePanel,
-            "rightActive": activePanelFor("right"),
-            "leftWidth": leftCollapsed ? leftDockWidth : Math.round(leftDock.width),
-            "leftCollapsed": leftCollapsed,
-            "rightCollapsed": rightCollapsed,
+            "rightActive": rightActivePanel,
+            "leftWidth": Math.round(leftDock.width),
             "monitor": activeMonitor
         });
-    }
-    function resetWorkspaceLayout() {
-        rightActivePanel = "tasks";
-        leftActivePanel = "tools";
-        leftCollapsed = false;
-        rightCollapsed = false;
-        leftDockWidth = 240;
-        activeMonitor = "result";
-        comparing = false;
-        layoutSaveTimer.restart();
     }
     readonly property bool subtitleOwnerMatches: AppController.manualSubtitleModel.videoId === AppController.selectedVideoId
     readonly property var segments: subtitleOwnerMatches ? AppController.manualSubtitleModel.displaySegments : []
@@ -165,14 +125,8 @@ Item {
     readonly property var timelineEditorTracks: (editorModel.tracks || []).filter(function(track) {
         return root.unresolvedOcrTrackIds.indexOf(String(track.track_id)) < 0;
     })
-    readonly property var mainTrackClips: editorModel.mainSourceClips && editorModel.videoId === AppController.selectedVideoId
-        ? editorModel.mainSourceClips || [] : []
-    property string selectedMainClipId: ""
-    property string mainSelectionVideoId: ""
-    readonly property var timelineEditorClips: (editorModel.clips || []).filter(function(clip) {
-        return root.unresolvedOcrTrackIds.indexOf(String(clip.track_id)) < 0
-            && (!root.mainTrackClips.length || clip.track_id !== "source-video");
-    }).concat(mainTrackClips)
+    readonly property var timelineEditorClips: (editorModel.clips || []).filter(clip =>
+        root.unresolvedOcrTrackIds.indexOf(String(clip.track_id)) < 0)
     readonly property var imageTracks: timelineEditorTracks.filter(track => /^manual-(image|video)-/.test(String(track.track_id)))
     readonly property int selectedImageLayer: imageTracks.findIndex(track => track.track_id === selectedEditorClip.track_id)
     readonly property bool selectedTrackLocked: timelineEditorTracks.some(track =>
@@ -338,6 +292,14 @@ Item {
         previewTimer.restart();
     }
 
+    function requestCurrentPreview() {
+        const payload = JSON.stringify(root.segments);
+        if (previewProxy)
+            AppController.requestManualProxyPreview(payload, comparePreview.positionSeconds, previewProxy);
+        else
+            AppController.requestEditorPreview(payload, comparePreview.positionSeconds);
+    }
+
     function refreshCompletedPreview(videoId) {
         if (!root.visible || AppController.projectType !== "manual"
                 || root.sourceReplacementPending || !root.subtitleOwnerMatches
@@ -345,7 +307,7 @@ Item {
                 || root.editorModel.videoId !== videoId)
             return;
         previewTimer.stop();
-        AppController.requestEditorPreview(JSON.stringify(root.segments), comparePreview.positionSeconds);
+        requestCurrentPreview();
     }
 
     function commitSubtitleTiming(index, start, end) {
@@ -368,16 +330,14 @@ Item {
     }
 
     function selectWatermark() {
-        selectedMainClipId = "";
         dismissSubtitleEditor();
         selectedStageIndex = watermarkToolIndex;
         watermarkTransformActive = true;
         AppController.manualEditorDocumentModel.selectClip("watermark-1", false);
-        activatePanel("tasks", "right");
+        showInspector("tasks");
     }
 
     function selectOcrRegion(clipId) {
-        selectedMainClipId = "";
         manualSubtitleTimeline.revealMaskTracks();
         dismissSubtitleEditor();
         dismissWatermarkEditor();
@@ -385,7 +345,7 @@ Item {
             AppController.manualEditorDocumentModel.selectClip(clipId, false);
         selectedStageIndex = imageToolIndex;
         ocrTransformActive = true;
-        activatePanel("tasks", "right");
+        showInspector("tasks");
     }
 
     function setOcrRegionDraft(clipId, region) {
@@ -404,7 +364,6 @@ Item {
     }
 
     function selectEditorClip(clipId) {
-        selectedMainClipId = "";
         if (AppController.manualEditorDocumentModel.selectedClipIds.indexOf(clipId) < 0)
             AppController.manualEditorDocumentModel.selectClip(clipId, false);
         const selected = AppController.manualEditorDocumentModel.selectedClip;
@@ -441,9 +400,8 @@ Item {
         };
         if (stageByTrack[trackId] !== undefined)
             selectedStageIndex = stageByTrack[trackId];
-        activatePanel(["subtitles", "source-video", "source-audio", "music"].indexOf(trackId) >= 0
-            || clipId === "watermark-1"
-            ? "tasks" : "properties", "right");
+        showInspector(["subtitles", "source-video", "source-audio", "music"].indexOf(trackId) >= 0
+            || clipId === "watermark-1" ? "tasks" : "properties");
         root.forceActiveFocus();
     }
 
@@ -462,19 +420,13 @@ Item {
     }
 
     readonly property string timelineOwner: AppController.selectedVideoId + ":" + AppController.selectedVideoSourceKey
-    property string copiedTimelineOwner: ""
     readonly property int editTimeMs: Math.round(comparePreview.positionSeconds * 1000)
     readonly property bool timelineCommandsEnabled: AppController.hasSelectedVideo
         && root.canEditTimelineLayers && !root.previewPlaying
 
     function timelineCommand(command, options) {
-        if (!timelineCommandsEnabled)
-            return false;
-        const changed = AppController.editManualTimeline(AppController.selectedVideoId, AppController.selectedVideoSourceKey,
-            command, options || {});
-        if (changed && command === "copy")
-            copiedTimelineOwner = timelineOwner;
-        return changed;
+        return timelineCommandsEnabled && AppController.editManualTimeline(AppController.selectedVideoId,
+            AppController.selectedVideoSourceKey, command, options || {});
     }
 
     function movePositionPoint(id, fromMs, toMs) {
@@ -489,17 +441,9 @@ Item {
         }
     }
 
-    function splitAtPlayhead(ids) {
-        if (!timelineCommandsEnabled)
-            return;
-        if (selectedMainClipId) {
-            mainTrackEdit("split", selectedMainClipId, editTimeMs, "");
-        } else if (ids.some(id => root.timelineEditorClips.some(clip => clip.clip_id === id
-                && /^manual-(image|video|audio)-/.test(clip.track_id)))) {
-            timelineCommand("split", {ids, timeMs: editTimeMs});
-        } else {
+    function splitAtPlayhead() {
+        if (timelineCommandsEnabled)
             AppController.splitResultClip("", editTimeMs);
-        }
     }
 
     function openNote(note) {
@@ -509,27 +453,8 @@ Item {
                 timeMs: note ? note.time_ms : editTimeMs});
     }
 
-    function mainTrackEdit(command, clipId, value, path) {
-        if (timelineCommandsEnabled)
-            return AppController.editMainTrack(AppController.selectedVideoId, AppController.selectedVideoSourceKey,
-                command, clipId, value, path);
-        return false;
-    }
-
-    function jumpMainEdit(direction) {
-        const cuts = root.mainTrackClips.map(clip => clip.start_ms);
-        const last = root.mainTrackClips[root.mainTrackClips.length - 1];
-        cuts.push(last.start_ms + last.duration_ms);
-        const target = direction > 0 ? cuts.find(ms => ms > root.editTimeMs + 1)
-            : cuts.reverse().find(ms => ms < root.editTimeMs - 1);
-        if (target !== undefined)
-            comparePreview.seekTo(target / 1000);
-    }
-
     onTimelineOwnerChanged: {
         timelineTextDialog.close();
-        if (mainSelectionVideoId !== AppController.selectedVideoId)
-            selectedMainClipId = "";
         if (previewVideoId) {
             titleRequest = null;
             rangeTools.clearRange();
@@ -540,24 +465,16 @@ Item {
         }
     }
 
-    onMainTrackClipsChanged: {
-        if (selectedMainClipId && editorModel.videoId === AppController.selectedVideoId
-                && !mainTrackClips.some(clip => clip.clip_id === selectedMainClipId))
-            selectedMainClipId = "";
-    }
-
     function openTitleEditor(clipId, startMs, endMs) {
-        selectedMainClipId = "";
         if (!manualEditorToolbar.outputFormatEditable || manualEditorToolbar.exportBusy)
             return;
-        root.activatePanel("properties", "right");
+        root.showInspector("properties");
         const sourceKey = AppController.selectedVideoSourceKey;
         if (!root.titleRequest || root.titleRequest.sourceKey !== sourceKey || root.titleRequest.clipId !== clipId)
             root.titleRequest = {sourceKey, clipId, startMs, endMs};
     }
 
     function selectSubtitle(index, seek) {
-        selectedMainClipId = "";
         if (index >= 0)
             manualSubtitleTimeline.revealTrack("subtitles");
         stageInspector.dismissTextEditor();
@@ -570,7 +487,7 @@ Item {
         AppController.beginManualSubtitleEdit(String(segments[index].segment_id));
         AppController.manualEditorDocumentModel.selectClip(
             "subtitle-" + String(segments[index].segment_id), false);
-        activatePanel("tasks", "right");
+        showInspector("tasks");
         if (seek)
             comparePreview.seekTo(Number(segments[index].start || 0));
     }
@@ -654,7 +571,7 @@ Item {
         layoutSaveTimer.stop();
         if (layoutReady)
             AppController.saveManualEditorLayout(
-                Math.round(rightCollapsed ? AppController.manualEditorLayout.inspectorWidth || 340 : rightDock.width),
+                Math.round(rightDock.width),
                 Math.round(manualSubtitleTimeline.height), comparing);
         if (layoutReady)
             saveWorkspaceLayout();
@@ -673,7 +590,7 @@ Item {
         onTriggered: {
             if (root.layoutReady && AppController.hasSelectedVideo)
                 AppController.saveManualEditorLayout(
-                    Math.round(root.rightCollapsed ? AppController.manualEditorLayout.inspectorWidth || 340 : rightDock.width),
+                    Math.round(rightDock.width),
                     Math.round(manualSubtitleTimeline.height), root.comparing);
             if (root.layoutReady && AppController.hasSelectedVideo)
                 root.saveWorkspaceLayout();
@@ -684,7 +601,7 @@ Item {
         id: previewTimer
         interval: root.initialMediaLoad ? 200 : 100
         repeat: false
-        onTriggered: AppController.requestEditorPreview(JSON.stringify(root.segments), comparePreview.positionSeconds)
+        onTriggered: root.requestCurrentPreview()
     }
 
     Timer {
@@ -703,7 +620,6 @@ Item {
         function onSourceReplacementRequested(videoId) {
             if (videoId === root.previewVideoId) {
                 root.titleRequest = null;
-                layoutDialogLoader.release();
                 rangeTools.clearRange();
                 manualSubtitleTimeline.resetTrackGroups();
                 root.sourceReplacementPending = true;
@@ -739,7 +655,6 @@ Item {
             // qmllint disable missing-property
             if (root.previewVideoId !== AppController.selectedVideoId) {
                 root.titleRequest = null;
-                layoutDialogLoader.release();
                 rangeTools.clearRange();
                 manualSubtitleTimeline.resetTrackGroups();
                 previewTimer.stop();
@@ -795,16 +710,16 @@ Item {
         target: manualEditorToolbar.insertTools
         function onSubtitleAdded(id) { root.selectEditorClip("subtitle-" + id); }
         function onImageAdded(id) { root.selectEditorClip(id); }
-        function onMainVideoRequested(command, path, timeMs) { root.mainTrackEdit(command, "", timeMs, path); }
     }
 
     Connections {
         target: AppController
         function onManualAssemblyFailed(reason) {
-            const detail = reason === "invalid_edit" ? qsTr("Kiểm tra vị trí cắt hoặc số đoạn trên hàng Video chính.")
+            const detail = reason === "primary_audio_unavailable"
+                ? qsTr("Đoạn cần có tiếng và hàng Âm thanh nguồn không khóa, không cắt hoặc làm mờ tiếng.")
                 : reason === "stale" ? qsTr("Dự án đã thay đổi. Hãy thử lại.")
-                : qsTr("Kiểm tra tệp nguồn và dung lượng ổ đĩa. Bản dựng trước vẫn được giữ.");
-            AppController.appAlertRequested(qsTr("Chưa thể cập nhật bản ghép"), detail, "warning");
+                : qsTr("Kiểm tra tệp nguồn và dung lượng ổ đĩa.");
+            AppController.appAlertRequested(qsTr("Chưa thể tách âm thanh"), detail, "warning");
         }
     }
 
@@ -831,33 +746,14 @@ Item {
             return;
         if (event.isAutoRepeat && event.key !== Qt.Key_J && event.key !== Qt.Key_L)
             return;
-        if (event.key === Qt.Key_Escape && manualSubtitleTimeline.mainTrackDrag) {
-            manualSubtitleTimeline.mainTrackDrag.cancelMove();
-            event.accepted = true;
-        } else if (event.modifiers === Qt.NoModifier && root.mainTrackClips.length > 0
-                && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
-            root.jumpMainEdit(event.key === Qt.Key_Up ? -1 : 1);
-            event.accepted = true;
-        } else if (event.modifiers === Qt.AltModifier && root.selectedMainClipId
-                && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
-            const index = root.mainTrackClips.findIndex(clip => clip.clip_id === root.selectedMainClipId);
-            const target = index + (event.key === Qt.Key_Left ? -1 : 1);
-            event.accepted = index >= 0 && target >= 0 && target < root.mainTrackClips.length
-                && root.mainTrackEdit("move", root.selectedMainClipId, target, "");
-        } else if ((event.modifiers & Qt.ControlModifier) !== 0 && event.key === Qt.Key_Z) {
+        if ((event.modifiers & Qt.ControlModifier) !== 0 && event.key === Qt.Key_Z) {
             AppController.undoEdit();
             event.accepted = true;
         } else if ((event.modifiers & Qt.ControlModifier) !== 0 && event.key === Qt.Key_Y) {
             AppController.redoEdit();
             event.accepted = true;
-        } else if ((event.modifiers & Qt.ControlModifier) !== 0
-                && (event.key === Qt.Key_C || event.key === Qt.Key_V || event.key === Qt.Key_D)) {
-            const command = event.key === Qt.Key_C ? "copy" : event.key === Qt.Key_V ? "paste" : "duplicate";
-            event.accepted = command === "duplicate" && root.selectedMainClipId
-                ? root.mainTrackEdit(command, root.selectedMainClipId, 0, "")
-                : timelineCommand(command, {ids: root.selectedEditorClipIds, timeMs: root.editTimeMs});
         } else if (event.key === Qt.Key_S && event.modifiers === Qt.NoModifier && root.timelineCommandsEnabled) {
-            root.splitAtPlayhead(root.selectedEditorClipIds);
+            root.splitAtPlayhead();
             event.accepted = true;
         } else if (event.key === Qt.Key_M && event.modifiers === Qt.NoModifier && root.timelineCommandsEnabled) {
             root.openNote(null);
@@ -870,9 +766,7 @@ Item {
                 rangeTools.markEnd();
             event.accepted = true;
         } else if (event.key === Qt.Key_Delete) {
-            if (root.selectedMainClipId)
-                root.mainTrackEdit("delete", root.selectedMainClipId, 0, "");
-            else if (root.editorHasSelection && !root.editorSourceSelected)
+            if (root.editorHasSelection && !root.editorSourceSelected)
                 AppController.removeClips(root.selectedEditorClipIds, false);
             event.accepted = true;
         } else if (event.key === Qt.Key_Space) {
@@ -920,11 +814,11 @@ Item {
             insertTools.mediaImportBusy: AppController.manualMediaImportBusy
             insertTools.videoId: AppController.selectedVideoId
             insertTools.sourceKey: AppController.selectedVideoSourceKey
-            insertTools.mainTrackEnabled: root.timelineCommandsEnabled
             insertTools.timeMs: Math.round(comparePreview.positionSeconds * 1000)
             titleEnabled: rangeTools.enabled
             previousMainSubtitlesAvailable: AppController.previousMainSubtitlesAvailable
             onPreviousMainSubtitlesRequested: AppController.openPreviousMainSubtitles()
+            onPreviewQualityRequested: previewQualityLoader.invoke("open", [])
             onTitleRequested: rangeTools.requestTitle()
             atPositionPoint: root.atPositionPoint
             positionPointEnabled: root.canEditTimelineLayers && !root.selectedTrackLocked && root.selectedImageLayer >= 0
@@ -952,10 +846,6 @@ Item {
                 AppController.setManualOutputSpeed(value);
             }
             outputFormatEditable: stageInspector.editable && !stageInspector.taskQueued && !AppController.manualAssemblyBusy
-            onManualLayoutRequested: {
-                stageInspector.saveNow();
-                layoutDialogLoader.invoke("openFor", [AppController.selectedVideoSourceKey]);
-            }
             onOutputFormatEdited: function(value) {
                 if (!manualEditorToolbar.outputFormatEditable) return;
                 AppController.outputFormat = value;
@@ -996,7 +886,7 @@ Item {
             }
             Text {
                 Layout.fillWidth: true
-                text: AppController.manualAssemblyBusy ? qsTr("Đang ghép video…")
+                text: AppController.manualAssemblyBusy ? qsTr("Đang tách âm thanh…")
                     : qsTr("Đã giữ kết quả của đoạn đầu. Đoạn nối thêm chưa được xử lý.")
                 color: Theme.textMuted
                 font.family: Theme.fontFamily
@@ -1007,7 +897,7 @@ Item {
                 visible: AppController.manualAssemblyBusy
                 text: qsTr("Hủy")
                 variant: "ghost"
-                onClicked: AppController.cancelMainTrackEdit()
+                onClicked: AppController.cancelManualSourceAudio()
             }
         }
 
@@ -1042,23 +932,13 @@ Item {
                     }
                 }
 
-                EditorDockGroup {
+                Item {
                     id: leftDock
+                    objectName: "manualToolColumn"
                     SplitView.fillHeight: true
-                    SplitView.preferredWidth: collapsed ? 36 : root.leftDockWidth
-                    SplitView.minimumWidth: collapsed ? 36 : 180
-                    SplitView.maximumWidth: collapsed ? 36 : 480
-                    panelIds: root.panelsFor("left")
-                    activePanelId: root.activePanelFor("left")
-                    collapseSide: "left"
-                    collapsed: root.leftCollapsed
-                    onCollapseToggled: {
-                        if (!collapsed)
-                            root.leftDockWidth = Math.round(width);
-                        root.leftCollapsed = !collapsed;
-                        layoutSaveTimer.restart();
-                    }
-                    onPanelActivated: function(panelId) { root.activatePanel(panelId, "left"); }
+                    SplitView.preferredWidth: root.leftDockWidth
+                    SplitView.minimumWidth: 180
+                    SplitView.maximumWidth: 480
                     onWidthChanged: if (root.layoutReady) layoutSaveTimer.restart()
                 }
 
@@ -1204,23 +1084,15 @@ Item {
                     }
                 }
 
-                EditorDockGroup {
+                Item {
                     id: rightDock
+                    objectName: "manualInspectorColumn"
                     SplitView.fillHeight: true
-                    SplitView.preferredWidth: collapsed ? 36 : root.width < 1500 ? (root.selectedStageIndex === 2 ? 340 : 296)
+                    SplitView.preferredWidth: root.width < 1500 ? (root.selectedStageIndex === 2 ? 340 : 296)
                         : Math.max(root.selectedStageIndex === 2 ? 380 : 300, Math.min(480,
                             Number(AppController.manualEditorLayout.inspectorWidth || 340)))
-                    SplitView.minimumWidth: collapsed ? 36 : 260
-                    SplitView.maximumWidth: collapsed ? 36 : 480
-                    panelIds: root.panelsFor("right")
-                    activePanelId: root.activePanelFor("right")
-                    collapseSide: "right"
-                    collapsed: root.rightCollapsed
-                    onCollapseToggled: {
-                        root.rightCollapsed = !collapsed;
-                        layoutSaveTimer.restart();
-                    }
-                    onPanelActivated: function(panelId) { root.activatePanel(panelId, "right"); }
+                    SplitView.minimumWidth: 260
+                    SplitView.maximumWidth: 480
                     onWidthChanged: if (root.layoutReady) layoutSaveTimer.restart()
                 }
             }
@@ -1229,7 +1101,7 @@ Item {
                 id: manualSubtitleTimeline
                 SplitView.fillWidth: true
                 SplitView.preferredHeight: root.height < 780
-                    ? Math.max(248, Math.min(290, root.timelineDesiredHeight))
+                    ? Math.max(200, Math.min(220, root.timelineDesiredHeight))
                     : Math.max(220, Math.min(520, root.timelineDesiredHeight))
                 SplitView.minimumHeight: 200
                 SplitView.maximumHeight: 520
@@ -1250,18 +1122,13 @@ Item {
                 notes: AppController.hasSelectedVideo && root.editorModel.videoId === AppController.selectedVideoId
                     ? root.editorModel.markers || [] : []
                 mediaCommandsEnabled: root.timelineCommandsEnabled
-                mainTrackEditable: root.timelineCommandsEnabled
-                selectedMainClip: root.selectedMainClipId
-                onMainClipSelected: id => {
-                    if (root.selectedMainClipId !== id) {
-                        root.editorModel.clearSelection();
-                        root.selectedMainClipId = id;
-                        root.mainSelectionVideoId = AppController.selectedVideoId;
-                    }
-                    root.forceActiveFocus();
-                }
-                onMainClipCommand: (command, id, value) => root.mainTrackEdit(command, id, value, "")
-                canPasteMedia: root.timelineCommandsEnabled && root.copiedTimelineOwner === root.timelineOwner
+                mediaStateForClip: id => AppController.manualTimelineMediaState(AppController.selectedVideoId,
+                    AppController.selectedVideoSourceKey, id)
+                onClipRelinkRequested: id => AppController.relinkManualLayer(AppController.selectedVideoId,
+                    AppController.selectedVideoSourceKey, id)
+                sourceAudioEditable: root.timelineCommandsEnabled && !root.editorModel.hasLegacyAssembly
+                onSourceAudioDetachRequested: id => AppController.detachManualSourceAudio(
+                    AppController.selectedVideoId, AppController.selectedVideoSourceKey, id)
                 onPositionPointRemoveRequested: (id, timeMs) => root.removeImagePositionPoint(id, timeMs)
                 onPositionPointMoveRequested: (id, fromMs, toMs) => root.movePositionPoint(id, fromMs, toMs)
                 onPositionPointEditRequested: (id, timeMs) =>
@@ -1274,15 +1141,10 @@ Item {
                     if (root.timelineCommandsEnabled)
                         AppController.updateClipProperties(id, fadeIn ? {fade_in_ms: timeMs} : {fade_out_ms: timeMs});
                 }
-                onClipCommandRequested: (command, id) => {
-                    if (root.timelineCommandsEnabled) {
-                        if (command === "delete")
-                            AppController.removeClips([id], false);
-                        else
-                            root.timelineCommand(command, {ids: [id], timeMs: root.editTimeMs});
-                    }
+                onClipDeleteRequested: id => {
+                    if (root.timelineCommandsEnabled)
+                        AppController.removeClips([id], false);
                 }
-                groupedTracks: AppController.hasSelectedVideo
                 selectedIndex: root.selectedSubtitleIndex
                 duration: Math.max(0.1, comparePreview.durationSeconds)
                 position: comparePreview.positionSeconds
@@ -1296,8 +1158,10 @@ Item {
                     splitEnabled: root.timelineCommandsEnabled && comparePreview.durationSeconds > 0
                     notesEnabled: root.timelineCommandsEnabled
                     snappingEnabled: root.timelineSnappingEnabled
+                    previewMuted: comparePreview.monitorAudioMuted
+                    onPreviewMuteRequested: comparePreview.toggleMonitorAudio()
                     onSnappingToggled: root.timelineSnappingEnabled = !root.timelineSnappingEnabled
-                    onSplitRequested: root.splitAtPlayhead(root.selectedEditorClipIds)
+                    onSplitRequested: root.splitAtPlayhead()
                     onAddNoteRequested: root.openNote(null)
                 }
                 workRangeStart: rangeTools.startMs / 1000
@@ -1311,18 +1175,24 @@ Item {
                 onSegmentSelected: function(index) { root.selectSubtitle(index, true); }
                 onSegmentFocused: function(index) { root.selectSubtitle(index, true); }
                 onClipSelected: function(clipId, additive) {
-                    root.selectedMainClipId = "";
-                    AppController.manualEditorDocumentModel.selectClip(clipId, additive);
-                    if (!additive)
-                        root.selectEditorClip(clipId);
+                    root.selectEditorClip(clipId);
                     root.forceActiveFocus();
                 }
                 onTrackSelected: function(trackId) {
-                    root.selectedMainClipId = "";
                     const ocr = root.ocrLayers.find(function(layer) { return String(layer.track_id) === trackId; });
                     if (ocr) {
                         root.selectOcrRegion(String(ocr.clip_id));
                         return;
+                    }
+                    if (trackId.startsWith("manual-audio-")) {
+                        const start = Math.round(comparePreview.positionSeconds * 1000);
+                        const clips = root.timelineEditorClips.filter(clip => clip.track_id === trackId);
+                        const selected = clips.find(clip => clip.start_ms <= start && clip.start_ms + clip.duration_ms > start)
+                            || clips[0];
+                        if (selected) {
+                            root.selectEditorClip(String(selected.clip_id));
+                            return;
+                        }
                     }
                     AppController.manualEditorDocumentModel.selectTrack(trackId);
                     const stageByTrack = {
@@ -1332,7 +1202,7 @@ Item {
                     if (stageByTrack[trackId] !== undefined)
                         root.selectedStageIndex = stageByTrack[trackId];
                     if (["source-video", "source-audio", "music"].indexOf(trackId) >= 0)
-                        root.activatePanel("tasks", "right");
+                        root.showInspector("tasks");
                     root.forceActiveFocus();
                 }
                 onTrackStateRequested: function(trackId, propertyName, value) {
@@ -1360,8 +1230,6 @@ Item {
                     AppController.moveClip(clipId, startMs, trackId);
                 }
                 onClipTrimCommitted: function(clipId, edge, timeMs) {
-                    // Edge dragging is a non-ripple trim. The explicit cut
-                    // command remains separate and may shift other layers.
                     AppController.trimClip(clipId, edge, timeMs);
                 }
                 onSeekRequested: function(seconds) {
@@ -1412,6 +1280,21 @@ Item {
         }
     }
 
+    LazyDialogLoader {
+        id: previewQualityLoader
+        sourceComponent: ManualPreviewQualityDialog {
+            profile: root.previewProxy
+            onProfileRequested: value => {
+                if (root.previewProxy !== value) {
+                    root.previewProxy = value;
+                    root.saveEditorView();
+                    root.schedulePreview();
+                }
+            }
+            onClosed: Qt.callLater(previewQualityLoader.release)
+        }
+    }
+
     TimelineTextEditDialog {
         id: timelineTextDialog
         durationMs: Math.round(comparePreview.durationSeconds * 1000)
@@ -1425,67 +1308,9 @@ Item {
         }
     }
 
-    Loader {
-        parent: root.panelHost("media")
-        anchors.fill: parent
-        active: root.isPanelActive("media") && !root.leftCollapsed
-        sourceComponent: ManualProjectMediaPanel {
-            id: projectMedia
-            readonly property var sourceClip: root.timelineEditorClips.find(clip => clip.track_id === "source-video")
-            sourceName: root.mainTrackClips.length ? qsTr("Bản ghép · %1 đoạn").arg(root.mainTrackClips.length)
-                : sourceClip ? String(sourceClip.name || "") : ""
-            hasSource: AppController.hasSelectedVideo && !!sourceClip
-            libraryEnabled: manualEditorToolbar.insertTools.enabled
-            relinkEnabled: root.timelineCommandsEnabled && !root.selectedTrackLocked
-                && !AppController.manualMediaImportBusy
-            media: root.timelineEditorClips.filter(clip => /^manual-(image|video|audio)-/.test(clip.track_id))
-            selectedId: String(root.selectedEditorClip.clip_id || "")
-            onLibraryRequested: kind => manualEditorToolbar.insertTools.fromLibrary(kind)
-            onRelinkRequested: id => AppController.relinkManualLayer(AppController.selectedVideoId,
-                AppController.selectedVideoSourceKey, id)
-            onSourceRequested: {
-                if (hasSource) {
-                    root.activeMonitor = "source";
-                    root.comparing = false;
-                } else {
-                    root.leftActivePanel = "tools";
-                    root.selectedStageIndex = 0;
-                    root.activatePanel("tasks", "right");
-                }
-            }
-            onClipRequested: id => {
-                const clip = root.timelineEditorClips.find(item => item.clip_id === id);
-                if (!clip)
-                    return;
-                const state = AppController.manualTimelineMediaState(AppController.selectedVideoId,
-                    AppController.selectedVideoSourceKey, id);
-                projectMedia.missingId = state === "missing" ? id : "";
-                if (projectMedia.missingId) {
-                    root.selectEditorClip(id);
-                    return;
-                }
-                root.activeMonitor = "result";
-                root.comparing = false;
-                comparePreview.seekTo(Number(clip.start_ms) / 1000);
-                root.selectEditorClip(id);
-                manualSubtitleTimeline.revealTrack(String(clip.track_id));
-            }
-            Connections {
-                target: AppController
-                function onSelectedVideoChanged() { projectMedia.missingId = ""; }
-                function onManualMediaImportFinished(videoId, sourceKey, id) {
-                    if (id && videoId === AppController.selectedVideoId && sourceKey === AppController.selectedVideoSourceKey
-                            && AppController.manualTimelineMediaState(videoId, sourceKey, projectMedia.missingId) === "ready")
-                        projectMedia.missingId = "";
-                }
-            }
-        }
-    }
-
     ManualToolNavigator {
-        parent: root.panelHost("tools")
+        parent: leftDock
         anchors.fill: parent
-        visible: root.isPanelActive("tools")
         tools: [root.toolModel[0], root.toolModel[1], root.toolModel[2],
             Object.assign({}, root.toolModel[3], {label: qsTr("Che phụ đề")}),
             {label: qsTr("Watermark"), stageIndex: 7},
@@ -1515,14 +1340,14 @@ Item {
                 manualSubtitleTimeline.revealMaskTracks();
             root.selectedStageIndex = index;
             root.warmTool(index);
-            root.activatePanel("tasks", "right");
+            root.showInspector("tasks");
         }
     }
 
     ManualSelectionPanel {
-        parent: root.panelHost("properties")
+        parent: rightDock
         anchors.fill: parent
-        visible: root.isPanelActive("properties")
+        visible: root.rightActivePanel === "properties"
         clipData: root.selectedEditorClip
         titleRequest: root.titleRequest
         canEditTitle: root.canEditTimelineLayers && !root.selectedTrackLocked
@@ -1541,7 +1366,7 @@ Item {
         onEditTitleRequested: function(id) { root.openTitleEditor(id, 0, 0); }
         onTitleDismissed: {
             root.titleRequest = null;
-            root.activatePanel("tasks", "right");
+            root.showInspector("tasks");
         }
         onTitleSaved: function(id, startMs) {
             root.selectEditorClip(id);
@@ -1554,29 +1379,16 @@ Item {
         }
         onOpenImageToolRequested: {
             root.selectedStageIndex = root.watermarkToolIndex;
-            root.activatePanel("tasks", "right");
+            root.showInspector("tasks");
         }
         onWatermarkSettingsEdited: stageInspector.scheduleSave()
     }
 
-    LazyDialogLoader {
-        id: layoutDialogLoader
-        sourceComponent: Component {
-            ManualLayoutDialog {
-                onApplied: {
-                    root.reloadSegments();
-                    root.schedulePreview();
-                }
-                onClosed: layoutDialogLoader.release()
-            }
-        }
-    }
-
     ManualStageInspector {
         id: stageInspector
-        parent: root.panelHost("tasks")
+        parent: rightDock
         anchors.fill: parent
-        visible: root.isPanelActive("tasks")
+        visible: root.rightActivePanel === "tasks"
         currentStage: root.selectedStageIndex
         ocrRegionDraft: root.ocrRegionDraft
         ocrLayers: root.ocrLayers

@@ -538,7 +538,8 @@ class EditorPreviewController:
             self._completed_requests.pop(evicted)
             self._completed_base_sources.pop(evicted, None)
 
-    def request(self, payload: str, playhead_seconds: float, *, cache_only: bool = False) -> bool:
+    def request(self, payload: str, playhead_seconds: float, *, cache_only: bool = False,
+                proxy_edge: int = 0) -> bool:
         # Kept in the public slot for QML/API compatibility. A full-timeline
         # proxy is independent of the current playhead and can be reused for
         # every seek operation.
@@ -667,6 +668,12 @@ class EditorPreviewController:
         if getattr(video, "project_type", "single") == "manual" and hasattr(self._host, "manualPreviewAudio"):
             settings["independent_manual_preview"] = True
             settings["preview_encoding"] = "manual-base-pcm-libass-watermark-overlay-v3"
+            if proxy_edge in (540, 720):
+                settings["preview_proxy_edge"] = proxy_edge
+                settings["preview_encoding"] += f"-edit-proxy-{proxy_edge}-v1"
+                # Each quality has its own bounded retained revisions. A
+                # switch must not evict the Auto view or the other proxy.
+                preview_dir /= f"proxy-{proxy_edge}"
             # Canvas framing is a live QML layer. Keep the treated source
             # proxy/cache independent of output aspect, like captions/audio.
             settings["output_format"] = "keep_ratio"
@@ -941,14 +948,15 @@ class EditorPreviewController:
                                 preview_dir, base_output_path, base_completion_path, source_start)
                         else:
                             rendered = self._render_proxy_layer(generation, process_id, video,
-                            base_source, base_output_path, base_completion_path,
-                            [], settings["duration"], "keep_ratio" if reusable else settings["output_format"],
-                            CropSettings() if reusable else video.crop,
-                            None if reusable else settings["ocr_region"] if settings["remove_original_subtitles"] else None,
-                            "", False, settings["removal_mode"], .03, .94,
-                            source_start_seconds=base_start,
-                            subtitle_region_override=None,
-                            original_subtitle_intervals=settings["original_subtitle_intervals"])
+                                base_source, base_output_path, base_completion_path,
+                                [], settings["duration"], "keep_ratio" if reusable else settings["output_format"],
+                                CropSettings() if reusable else video.crop,
+                                None if reusable else settings["ocr_region"] if settings["remove_original_subtitles"] else None,
+                                "", False, settings["removal_mode"], .03, .94,
+                                source_start_seconds=base_start,
+                                subtitle_region_override=None,
+                                original_subtitle_intervals=settings["original_subtitle_intervals"],
+                                proxy_edge=settings.get("preview_proxy_edge", 0))
                         if not rendered:
                             return
                         self._write_completion_marker(base_completion_path, base_output_path, settings["duration"],
@@ -1143,6 +1151,7 @@ class EditorPreviewController:
     def _can_reuse_native_source(settings: dict, source_start: float) -> bool:
         if source_start != 0 or settings.get("output_format") != "keep_ratio":
             return False
+        proxy_edge = settings.get("preview_proxy_edge")
         crop = settings.get("crop") or {}
         if any(float(crop.get(key, 0) or 0) != 0 for key in (
             "left_percent", "right_percent", "top_percent", "bottom_percent", "pan_x_percent", "pan_y_percent",
@@ -1159,12 +1168,17 @@ class EditorPreviewController:
             if abs(window[1] - get_video_duration(settings["source_path"])) > .25:
                 return False
         try:
+            fields = "codec_name,pix_fmt,width,height" if proxy_edge else "codec_name,pix_fmt"
             probe = subprocess.run([
                 _binary("ffprobe"), "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "stream=codec_name,pix_fmt", "-of", "json", settings["source_path"],
+                "-show_entries", f"stream={fields}", "-of", "json", settings["source_path"],
             ], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
                 check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             streams = json.loads(probe.stdout).get("streams", [])
+            if proxy_edge and streams:
+                dims = [int(streams[0].get(name) or 0) for name in ("width", "height")]
+                if min(dims) <= 0 or min(dims) > proxy_edge or max(dims) > 1920:
+                    return False
             # Qt's bundled FFmpeg decoder also handles 8-bit SDR AV1 directly
             # (Bilibili DASH). The old whitelist unnecessarily encoded a full
             # 18-minute source before the editor could display its first frame.
@@ -1244,7 +1258,8 @@ class EditorPreviewController:
                 chunk, completion, [], duration, settings["output_format"], video.crop, region,
                 "", False, settings["removal_mode"], .03 + index * span, span,
                 source_start_seconds=source_start + start, subtitle_region_override=None,
-                original_subtitle_intervals=[]):
+                original_subtitle_intervals=[],
+                proxy_edge=settings.get("preview_proxy_edge", 0)):
                 return False
         self._set_progress(generation, .92, "assembling")
         return self._assemble_preview_chunks(generation, process_id, [spec[2] for spec in specs],
@@ -1317,6 +1332,7 @@ class EditorPreviewController:
         source_start_seconds: float = 0.0,
         subtitle_region_override: dict | None = None,
         original_subtitle_intervals: list[tuple[float, float]] | None = None,
+        proxy_edge: int = 0,
     ) -> bool:
         """Render and atomically publish one reusable visual cache layer."""
         output_path.unlink(missing_ok=True)
@@ -1358,6 +1374,7 @@ class EditorPreviewController:
                 compatibility_preview=True,
                 subtitle_language=str(getattr(video, "subtitle_language", "") or getattr(video, "target_language", "")),
                 preview_source_scale=not segments and not watermark_text,
+                **({"preview_proxy_edge": proxy_edge} if proxy_edge else {}),
                 subtitle_region_override=subtitle_region_override,
                 original_subtitle_intervals=original_subtitle_intervals,
                 watermark_scale_percent=getattr(video, "watermark_scale_percent", 100),

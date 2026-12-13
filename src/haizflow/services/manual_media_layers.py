@@ -24,7 +24,8 @@ def is_media_clip(clip) -> bool:
 
 
 def has_audio(clip) -> bool:
-    return is_media_clip(clip) and (clip.kind == "audio" or clip.metadata.get("has_audio", False))
+    return is_media_clip(clip) and (clip.kind == "audio" or (
+        clip.metadata.get("has_audio", False) and not clip.metadata.get("audio_detached")))
 
 
 def import_media(video_id, source, kind, cancel=None):
@@ -44,7 +45,8 @@ def import_media(video_id, source, kind, cancel=None):
     if not stream or not allowed.intersection(str(container.get("format_name", "")).split(",")) \
             or not math.isfinite(duration) or duration < MIN_DURATION / 1000:
         raise ValueError("The file has no usable media stream.")
-    asset = editor_documents.import_asset(video_id, str(path), kind)
+    asset = (editor_documents.import_asset(video_id, str(path), kind, cancel=cancel) if cancel is not None
+             else editor_documents.import_asset(video_id, str(path), kind))
     asset.duration_ms = round(duration * 1000)
     asset.width = int(stream.get("width") or 0)
     asset.height = int(stream.get("height") or 0)

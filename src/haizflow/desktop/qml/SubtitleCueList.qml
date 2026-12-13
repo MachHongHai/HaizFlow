@@ -14,9 +14,7 @@ ColumnLayout {
     property bool multiSelect: false
     property var checkedSegmentIds: []
     property string searchStatus: ""
-    property var reviewIndices: null
-    readonly property int rowCount: reviewIndices ? reviewIndices.length : segments.length
-    readonly property int selectedRow: reviewIndices ? reviewIndices.indexOf(selectedIndex) : selectedIndex
+    readonly property int rowCount: segments.length
     signal segmentSelected(int index)
     signal segmentActivated(int index)
     signal segmentToggled(int index)
@@ -28,26 +26,24 @@ ColumnLayout {
         return (hours > 0 ? String(hours).padStart(2, "0") + ":" : "") + String(Math.floor(value / 60000) % 60).padStart(2, "0") + ":" + String(Math.floor(value / 1000) % 60).padStart(2, "0") + "." + String(value % 1000).padStart(3, "0");
     }
     function revealSelection() {
-        if (selectedRow >= 0 && selectedRow < rowCount) {
+        if (selectedIndex >= 0 && selectedIndex < rowCount) {
             cueView.forceLayout();
-            cueView.positionViewAtIndex(selectedRow, ListView.Contain);
+            cueView.positionViewAtIndex(selectedIndex, ListView.Contain);
         }
     }
-    function sourceIndex(row) { return reviewIndices ? reviewIndices[row] : row; }
     function selectAdjacent(direction) {
         if (!rowCount)
             return;
-        const next = selectedRow < 0 ? (direction > 0 ? 0 : rowCount - 1) : selectedRow + direction;
-        segmentSelected(sourceIndex(Math.max(0, Math.min(rowCount - 1, next))));
+        const next = selectedIndex < 0 ? (direction > 0 ? 0 : rowCount - 1) : selectedIndex + direction;
+        segmentSelected(Math.max(0, Math.min(rowCount - 1, next)));
     }
     function findNext(direction = 1) {
         const query = searchField.text.trim().toLocaleLowerCase();
         if (!query || !navigationEnabled)
             return;
-        const origin = selectedRow >= 0 ? selectedRow : direction > 0 ? -1 : 0;
+        const origin = selectedIndex >= 0 ? selectedIndex : direction > 0 ? -1 : 0;
         for (let step = 1; step <= rowCount; ++step) {
-            const row = ((origin + step * direction) % rowCount + rowCount) % rowCount;
-            const index = sourceIndex(row);
+            const index = ((origin + step * direction) % rowCount + rowCount) % rowCount;
             if (String(segments[index].text || "").toLocaleLowerCase().includes(query)) {
                 searchStatus = "";
                 segmentSelected(index);
@@ -63,8 +59,7 @@ ColumnLayout {
         searchField.text = "";
         searchStatus = "";
     }
-    onSelectedRowChanged: Qt.callLater(revealSelection)
-    onReviewIndicesChanged: { searchStatus = ""; Qt.callLater(revealSelection); }
+    onSelectedIndexChanged: Qt.callLater(revealSelection)
     onSegmentsChanged: Qt.callLater(revealSelection)
 
     RowLayout {
@@ -119,7 +114,7 @@ ColumnLayout {
             clip: true
             model: root.rowCount
             onHeightChanged: Qt.callLater(root.revealSelection)
-            currentIndex: root.selectedRow
+            currentIndex: root.selectedIndex
             reuseItems: true
             cacheBuffer: 140
             boundsBehavior: Flickable.StopAtBounds
@@ -129,7 +124,7 @@ ColumnLayout {
             delegate: ItemDelegate {
                 id: cue
                 required property int index
-                readonly property int cueIndex: root.sourceIndex(index) ?? -1
+                readonly property int cueIndex: index
                 readonly property var segment: root.segments[cueIndex] || ({})
                 readonly property bool selected: root.multiSelect ? root.checkedSegmentIds.includes(String(segment.segment_id || "")) : cueIndex === root.selectedIndex
                 objectName: "subtitleCue_" + cueIndex
@@ -219,7 +214,7 @@ ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width - 24
                 visible: root.rowCount === 0
-                text: root.reviewIndices ? qsTr("Không có câu cần kiểm tra") : qsTr("Chưa có phụ đề")
+                text: qsTr("Chưa có phụ đề")
                 color: Theme.textMuted
                 font.family: Theme.fontFamily
                 font.pixelSize: TypeScale.control

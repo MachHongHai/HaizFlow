@@ -14,6 +14,7 @@ ColumnLayout {
     property bool positionEditable: true
     property var previewPosition: ({})
     readonly property var transformData: clipData.transform || ({})
+    readonly property var mediaMetadata: clipData.metadata || ({})
     readonly property bool video: clipData.kind === "video"
     readonly property bool audio: clipData.kind === "audio"
     signal transformEdited(var patch)
@@ -152,7 +153,7 @@ ColumnLayout {
         }
     }
     Loader {
-        active: root.audio || (root.video && Boolean((root.clipData.metadata || {}).has_audio))
+        active: root.audio || (root.video && Boolean(root.mediaMetadata.has_audio) && !root.mediaMetadata.audio_detached)
         visible: active
         Layout.fillWidth: true
         sourceComponent: Component {

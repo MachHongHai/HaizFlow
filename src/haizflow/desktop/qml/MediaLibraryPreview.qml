@@ -12,9 +12,12 @@ Rectangle {
     property var media: ({})
     property string mediaDescription: ""
     property bool mediaEnabled: true
+    property bool preload: false
     property bool playbackFailed: false
     readonly property bool playable: media.kind === "video" || media.kind === "audio"
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
+    readonly property int positionMs: Math.round(player.position)
+    readonly property int durationMs: Math.round(player.duration || Number(media.durationMs || 0))
     color: Theme.surface
     border.color: Theme.divider
     radius: Theme.radius
@@ -26,11 +29,17 @@ Rectangle {
         playbackFailed = false;
     }
 
-    onMediaChanged: stop()
-    onMediaEnabledChanged: if (!mediaEnabled)
+    function refreshSource() {
         stop()
-    onVisibleChanged: if (!visible)
-        stop()
+        if (preload && mediaEnabled && visible && playable)
+            player.source = media.mediaUrl || "";
+    }
+
+    onMediaChanged: refreshSource()
+    onMediaEnabledChanged: if (!mediaEnabled || preload)
+        refreshSource()
+    onVisibleChanged: if (!visible || preload)
+        refreshSource()
 
     ColumnLayout {
         id: content

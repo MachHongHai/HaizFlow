@@ -15,6 +15,7 @@ RowLayout {
     property bool splitEnabled: false
     property bool notesEnabled: false
     property bool snappingEnabled: true
+    property bool previewMuted: false
     property int startMs: -1
     property int endMs: -1
     property bool looping: false
@@ -33,6 +34,7 @@ RowLayout {
     signal titleRequested(int start, int end)
     signal splitRequested()
     signal snappingToggled()
+    signal previewMuteRequested()
     signal addNoteRequested()
 
     IconButton {
@@ -255,6 +257,15 @@ RowLayout {
         ToolTip.text: root.rangeLabel
         ToolTip.delay: 400
         HoverHandler { id: rangeHover }
+    }
+    IconButton {
+        objectName: "timelinePreviewMuteButton"
+        controlSize: 28
+        glyph: IconCatalog.glyph(root.previewMuted ? "muted" : "volume")
+        toolTipText: root.previewMuted ? qsTr("Bật tiếng xem trước") : qsTr("Tắt tiếng xem trước")
+        showToolTip: true
+        Accessible.name: toolTipText
+        onClicked: root.previewMuteRequested()
     }
     StudioButton {
         id: jumpButton

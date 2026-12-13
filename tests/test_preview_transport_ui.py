@@ -29,12 +29,15 @@ class PreviewTransportUiTests(unittest.TestCase):
         component.setData((f'import QtQuick\nimport "{QML_DIR.as_uri()}"\n' + '''
             Item {
                 property alias preview: preview
+                property bool showTimelineToolbar: false
                 QtObject {
                     id: audio
+                    objectName: "previewAudioBackend"
+                    property bool mixedAudioMuted: false
                     property real playbackRate: 1.0
                     function setPlaybackRate(rate, seconds) { playbackRate = rate; }
                     function seek(seconds) {}
-                    function synchronize(seconds, playing, muted) {}
+                    function synchronize(seconds, playing, muted) { mixedAudioMuted = muted; }
                 }
                 QtObject {
                     id: host
@@ -50,6 +53,17 @@ class PreviewTransportUiTests(unittest.TestCase):
                     onMonitorSelected: mode => { activeMonitor = mode; }
                     sequenceDurationSeconds: 100
                     resultUsesSequenceTimeline: true
+                }
+                Loader {
+                    active: parent.showTimelineToolbar
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    sourceComponent: ManualRangeTools {
+                        durationSeconds: preview.durationSeconds
+                        previewMuted: preview.monitorAudioMuted
+                        onPreviewMuteRequested: preview.toggleMonitorAudio()
+                    }
                 }
                 function restore(seconds) { preview.restorePosition(seconds); }
                 function stopSource() { preview.pausePlayback(); preview.seekTo(0); }
@@ -122,6 +136,30 @@ class PreviewTransportUiTests(unittest.TestCase):
         self.preview.setProperty("activeMonitor", "source")
         self.assertIs(self.child(self.preview, "manualPreviewSpeedButton"), button)
         self.assertEqual(button.property("speed"), 2)
+
+    def test_timeline_mute_silences_both_monitors_and_audio_mix(self):
+        self.item.setProperty("showTimelineToolbar", True)
+        QTest.qWait(40)
+        button = self.child(self.item, "timelinePreviewMuteButton")
+        self.assertIsNotNone(button)
+        backend = self.item.findChild(QObject, "previewAudioBackend")
+        input_player = self.preview.findChild(QMediaPlayer, "manualInputPlayer")
+        click = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
+        self.assertFalse(self.preview.property("monitorAudioMuted"))
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, click)
+        self.assertTrue(self.preview.property("monitorAudioMuted"))
+        self.assertTrue(backend.property("mixedAudioMuted"))
+        self.preview.setProperty("activeMonitor", "source")
+        self.assertTrue(input_player.audioOutput().isMuted())
+        self.preview.setProperty("comparing", True)
+        self.assertTrue(self.preview.property("monitorAudioMuted"))
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, click)
+        self.assertFalse(self.preview.property("monitorAudioMuted"))
+        self.assertFalse(input_player.audioOutput().isMuted())
+        self.preview.setProperty("activeMonitor", "result")
+        self.preview.setProperty("comparing", False)
+        self.preview.togglePaneAudio(False)
+        self.assertFalse(backend.property("mixedAudioMuted"))
 
     def test_compact_and_wide_preview_controls_fit_in_both_modes(self):
         monitor = self.child(self.preview, "manualMonitorToolbar")
