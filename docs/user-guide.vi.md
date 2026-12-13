@@ -154,7 +154,8 @@ Nếu thiếu tệp ảnh, video chèn hoặc âm thanh, nhấp phải vào đo�
 
 - **Mốc ghi chú:** Nhấn **M** hoặc bấm biểu tượng cờ để đặt tên cho mốc. Bấm cờ để tua tới đó, nhấp phải để sửa/xóa. Cờ không phải điểm chuyển động và không hiện trong video xuất.
 - **Tách tiếng video nguồn:** Với dự án một nguồn, nhấp phải video trên timeline → **Tách âm thanh**. Hàng mới giữ tiếng đang dùng ở đoạn đó và chỉnh được độc lập; đoạn hình không phát lại tiếng nhúng. Dữ liệu nhận dạng, phụ đề và giọng lồng không đổi. Lệnh không dùng được nếu hàng Âm thanh nguồn bị khóa, có fade hoặc không phủ hết đoạn chọn.
-- **Âm thanh chèn:** Mỗi tệp có một hàng riêng. Bấm đoạn hoặc tên hàng để mở cài đặt và kéo hai tay nắm để chỉnh tăng/giảm dần. Nút loa trên timeline chỉ tắt tiếng xem trước, không ảnh hưởng bản xuất.
+- **Âm thanh thêm:** Trong **Thủ công → Âm thanh**, bấm **+** để thêm từ tệp, Thư viện hoặc liên kết tại đầu phát. Nhấp phải một đoạn để chỉnh âm lượng hoặc tắt tiếng riêng đoạn đó. Loa ở đầu hàng tắt cả hàng trong bản dựng; loa trên thanh công cụ timeline chỉ tắt tiếng xem trước. Mở **… → Âm thanh bản dựng…** ở khung **Kết quả** để chỉnh nhanh tiếng gốc và giọng đọc.
+- **Lớp che:** Chọn **+ → Thêm lớp che → Làm mờ** hoặc **Vá nền**. Lớp mới bắt đầu tại đầu phát và kéo dài đến cuối video; kéo mép trên timeline để đổi phạm vi. Kéo khung trên video đến vị trí cần che, rồi bấm **Áp dụng** trong mục **Che phụ đề**.
 
 Nếu chỉ cần âm thanh, chọn **Bản phối âm thanh · WAV** trong cửa sổ Xuất của dự án Thủ công. Tệp dùng phạm vi xuất, âm lượng và tốc độ đã chọn, không cần dựng video.
 

@@ -4009,6 +4009,11 @@ class HaizFlowController(QObject):
     def importBackgroundMusicFromLink(self, url):
         return HaizFlowController._project_import_for(self).import_background_music_link(url)
 
+    @Slot(str, int, result=bool)
+    def importManualAudioFromLink(self, url, start_ms):
+        return HaizFlowController._project_import_for(self).import_background_music_link(
+            url, timeline_start=max(0, start_ms))
+
     @Slot(str, result=bool)
     def importBatchBackgroundMusicFromLink(self, url):
         return HaizFlowController._project_import_for(self).import_batch_background_music_link(url)
@@ -5708,11 +5713,11 @@ class HaizFlowController(QObject):
         return True
 
     @Slot(result=str)
-    def addOcrLayer(self):
+    def addOcrLayer(self, mode="blur", start_ms=0):
         from haizflow.services.ocr_layers import EXTRA_LAYERS_ENABLED, ensure_primary
         from haizflow.schemas.editor import EditorClip, EditorTrack
 
-        if not EXTRA_LAYERS_ENABLED:
+        if not EXTRA_LAYERS_ENABLED or mode not in {"blur", "patch"}:
             return ""
         video = self._editor_video()
         if not video or self._processing_queue.contains(video.video_id):
@@ -5731,12 +5736,14 @@ class HaizFlowController(QObject):
                 track_id=clip_id, kind="ocr", name=name,
                 order=min(track.order for track in tracks) - 1,
             ))
+            end = max(80, document.sequence.duration_ms)
+            start = max(0, min(int(start_ms), end - 80))
             document.clips.append(EditorClip(
                 clip_id=clip_id, track_id=clip_id, kind="ocr", name=name,
-                duration_ms=max(80, document.sequence.duration_ms),
+                start_ms=start, duration_ms=end - start,
                 enabled=False,
                 metadata={"region": {"x_percent": 20, "y_percent": 40,
-                    "width_percent": 60, "height_percent": 15}, "removal_mode": "blur", "pending": True},
+                    "width_percent": 60, "height_percent": 15}, "removal_mode": mode, "pending": True},
             ))
 
         if not self._apply_editor_mutation("add_ocr_layer", add):
@@ -5744,6 +5751,12 @@ class HaizFlowController(QObject):
         self._manual_editor_document.selectClip(clip_id)
         self.selectedVideoChanged.emit()
         return clip_id
+
+    @Slot(str, str, str, int, result=str)
+    def addManualMaskLayer(self, video_id, source_key, mode, start_ms):
+        if not self._manual_visual_owner(video_id, source_key):
+            return ""
+        return self.addOcrLayer(mode, start_ms)
 
     @Slot(str, "QVariantMap", str, result=bool)
     def updateOcrLayer(self, clip_id, region, mode):
@@ -6521,7 +6534,7 @@ class HaizFlowController(QObject):
         return True
 
     @Slot(object)
-    def _finish_manual_media_import(self, result):
+    def _finish_manual_media_import(self, result, *, announce_failure=True):
         video_id, source_key, kind, start_ms, asset, has_audio, *extra = result
         replace_asset_id = extra[0] if extra else ""
         clip_id = ""
@@ -6544,9 +6557,12 @@ class HaizFlowController(QObject):
                     except OSError:
                         pass
         finally:
-            self._manual_media_importing = False
-            self.manualMediaImportChanged.emit()
-            self.manualMediaImportFinished.emit(video_id, source_key, clip_id)
+            if announce_failure:
+                self._manual_media_importing = False
+                self.manualMediaImportChanged.emit()
+            if clip_id or announce_failure:
+                self.manualMediaImportFinished.emit(video_id, source_key, clip_id)
+        return clip_id
 
     @Slot(str, str, str, int, result=str)
     def addManualImage(self, video_id, source_key, path, start_ms):
@@ -6748,6 +6764,13 @@ class HaizFlowController(QObject):
         if not selected or ripple or current is None:
             return False
         selected_clips = [clip for clip in current.clips if clip.clip_id in selected]
+        if any(clip.track_id == "music" for clip in selected_clips):
+            video = self._editor_video()
+            if (len(selected) != 1 or len(selected_clips) != 1 or not video
+                    or not self._manual_visual_owner(video.video_id, self._video_source_key(video))
+                    or self._editor_track_locked(current, "music")):
+                return False
+            return self.clearBackgroundMusic()
         if any(clip.track_id in {"source-video", "overlays"} for clip in selected_clips):
             return False
         if any(clip.metadata.get("primary_ocr") for clip in selected_clips):
@@ -7001,7 +7024,8 @@ class HaizFlowController(QObject):
             if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
                 return False
             values = {key: value for key, value in values.items()
-                      if key in {"muted", "volume_percent", "fade_in_ms", "fade_out_ms"}}
+                      if key in {"muted", "volume_percent", "fade_in_ms", "fade_out_ms"}
+                      or (manual_media_layers.is_added_audio(current) and key in {"loop", "duck_with_voice"})}
             if not manual_media_layers.has_audio(current):
                 return False
         allowed = {
@@ -7014,6 +7038,7 @@ class HaizFlowController(QObject):
             "fade_in_ms",
             "fade_out_ms",
             "loop",
+            "duck_with_voice",
             "muted",
             "fit_mode",
             "border_width",
@@ -7034,8 +7059,18 @@ class HaizFlowController(QObject):
             ):
                 return
             payload = clip.model_dump()
-            payload.update(values)
+            updates = dict(values)
+            duck = updates.pop("duck_with_voice", None)
+            if isinstance(duck, bool) and manual_media_layers.is_added_audio(clip):
+                if duck:
+                    payload["metadata"]["duck_with_voice"] = True
+                else:
+                    payload["metadata"].pop("duck_with_voice", None)
+            loop = (updates.pop("loop", None) if manual_media_layers.is_added_audio(clip) else None)
+            payload.update(updates)
             replacement = EditorClip.model_validate(payload)
+            if isinstance(loop, bool):
+                manual_media_layers.set_audio_loop(document, replacement, loop)
             document.clips = [replacement if item.clip_id == clip_id else item for item in document.clips]
 
         return self._apply_editor_mutation(

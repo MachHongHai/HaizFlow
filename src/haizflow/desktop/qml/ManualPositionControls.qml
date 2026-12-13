@@ -10,6 +10,7 @@ ColumnLayout {
     required property var clipData
     required property int playheadMs
     property bool editable: true
+    property bool compact: false
 
     readonly property int startMs: Number(clipData.start_ms || 0)
     readonly property int lengthMs: Number(clipData.duration_ms || 0)
@@ -49,6 +50,7 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
+        visible: !root.compact || root.points.length > 0
         spacing: Theme.space4
 
         StudioIconButton {
@@ -72,6 +74,7 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
         StudioButton {
             objectName: "manualRemovePositionPoint"
+            visible: !root.compact
             text: qsTr("Xóa điểm")
             iconName: "delete"
             leadingIconWithText: true
@@ -80,6 +83,17 @@ ColumnLayout {
             toolTipText: qsTr("Xóa điểm chuyển động")
             showToolTip: true
             enabled: root.editable && root.current >= 0
+            onClicked: root.removeRequested(root.startMs + root.current)
+        }
+        StudioIconButton {
+            objectName: "manualRemoveCompactPositionPoint"
+            visible: root.compact
+            enabled: root.editable && root.current >= 0
+            iconName: "delete"
+            tone: "danger"
+            controlSize: 28
+            toolTipText: qsTr("Xóa điểm chuyển động")
+            showToolTip: true
             onClicked: root.removeRequested(root.startMs + root.current)
         }
     }

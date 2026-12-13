@@ -16,6 +16,56 @@ def _run(*args):
     return subprocess.check_output([_binary("ffmpeg"), "-nostdin", "-y", "-v", "error", *map(str, args)])
 
 
+def test_imported_audio_loops_and_ducks_with_the_same_timing_in_a_range(tmp_path, monkeypatch):
+    from haizflow.desktop.manual_preview_audio_controller import mix_frames
+
+    monkeypatch.setattr(video_store, "get_video_dir", lambda _: str(tmp_path / "project"))
+    monkeypatch.setattr("haizflow.pipeline.audio_timeline.log_to_video", lambda *_: None)
+    source, music = tmp_path / "main.mp4", tmp_path / "clip.wav"
+    _run("-f", "lavfi", "-i", "color=black:s=64x64:r=25:d=3", "-c:v", "libx264", source)
+    _run("-f", "lavfi", "-i", "aevalsrc=if(lt(t\\,0.25)\\,0.18*sin(2*PI*400*t)\\,0):s=48000:d=0.5", music)
+    doc = EditorDocument(video_id="audio", sequence=EditorSequence(duration_ms=3000))
+    asset, _ = manual_media_layers.import_media("audio", music, "audio")
+    clip_id = manual_media_layers.add_audio(doc, asset, 200)
+    clip = next(item for item in doc.clips if item.clip_id == clip_id)
+    manual_media_layers.set_audio_loop(doc, clip, True)
+    assert clip.loop and clip.duration_ms == 2800
+    clip.metadata["duck_with_voice"] = True
+    segments = tmp_path / "segments.json"
+    segments.write_text(json.dumps([{"start": 1.2, "end": 1.5}]), encoding="utf-8")
+    options = dict(require_voice_parts=False, timeline_duration_ms=3000,
+                   added_audio_layers=manual_media_layers.audio_layers(doc))
+    full, bounded = tmp_path / "full.wav", tmp_path / "bounded.wav"
+    token = "added-loop"
+    start_video(token)
+    try:
+        build_audio_timeline(str(segments), str(tmp_path), str(source), str(full), token, **options)
+        build_audio_timeline(str(segments), str(tmp_path), str(source), str(bounded), token,
+                             range_ms=(900, 1900), **options)
+    finally:
+        clean_video(token)
+
+    def pcm(path):
+        return np.frombuffer(_run("-i", path, "-ac", 2, "-ar", 48000, "-f", "s16le", "-"),
+                             dtype="<i2").reshape(-1, 2).astype(float)
+
+    samples = pcm(full)
+    clip_pcm = pcm(music).astype("<i2")
+    preview = np.frombuffer(mix_frames([{
+        "id": clip_id, "kind": "overlay", "samples": clip_pcm, "start": 9600, "loop": True,
+        "duration_frames": 134400, "duck_ranges": [(57600, 72000)], "duck_gain": 10 ** (-12 / 20),
+        "duck_attack_frames": 8640, "duck_release_frames": 20160,
+    }], 0, 144000, {"overlay": 1}), dtype="<i2").reshape(-1, 2).astype(float)
+    peak = lambda at: np.max(np.abs(samples[round(at * 48000):round((at + .05) * 48000)]))
+    assert peak(.22) > 3000 and peak(.73) > 3000
+    assert peak(.50) < 10
+    assert peak(1.24) < .35 * peak(.22)
+    assert np.max(np.abs(pcm(bounded) - samples[43200:91200])) <= 6
+    assert np.max(np.abs(preview - samples)) <= 6
+    manual_media_layers.set_audio_loop(doc, clip, False)
+    assert not clip.loop and clip.duration_ms == 500
+
+
 def test_imported_audio_has_an_editable_timeline_row_after_reopening(tmp_path, monkeypatch):
     from pathlib import Path
 

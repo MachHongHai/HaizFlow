@@ -64,7 +64,11 @@ Item {
     readonly property var segments: subtitleOwnerMatches ? AppController.manualSubtitleModel.displaySegments : []
     readonly property var subtitleSearchIndex: TimelineViewport.buildIndex(segments, false)
     readonly property var editorModel: AppController.manualEditorDocumentModel
+    readonly property bool subtitleTrackVisible: editorModel.videoId !== AppController.selectedVideoId
+        || !(editorModel.tracks || []).some(track => track.track_id === "subtitles" && track.visible === false)
     readonly property var captionSegments: {
+        if (!root.subtitleTrackVisible)
+            return [];
         if (editorModel.videoId !== AppController.selectedVideoId)
             return segments;
         const captions = editorModel.subtitleSegments;
@@ -122,11 +126,18 @@ Item {
     readonly property var unresolvedOcrTrackIds: ocrLayers.filter(function(layer) {
         return layer.primary && Object.keys(layer.region || {}).length === 0;
     }).map(function(layer) { return String(layer.track_id); })
-    readonly property var timelineEditorTracks: (editorModel.tracks || []).filter(function(track) {
-        return root.unresolvedOcrTrackIds.indexOf(String(track.track_id)) < 0;
-    })
+    readonly property string legacyAudioName: String(AppController.backgroundMusicPath || "").split(/[\\/]/).pop()
+        || qsTr("Âm thanh")
     readonly property var timelineEditorClips: (editorModel.clips || []).filter(clip =>
-        root.unresolvedOcrTrackIds.indexOf(String(clip.track_id)) < 0)
+        root.unresolvedOcrTrackIds.indexOf(String(clip.track_id)) < 0).map(clip => clip.track_id === "music"
+            ? Object.assign({}, clip, {name: root.legacyAudioName}) : clip)
+    readonly property var timelineEditorTracks: (editorModel.tracks || []).filter(function(track) {
+        return root.unresolvedOcrTrackIds.indexOf(String(track.track_id)) < 0
+            && (track.track_id !== "music" || root.timelineEditorClips.some(clip => clip.track_id === "music"));
+    }).map(track => track.track_id === "music" ? Object.assign({}, track, {name: root.legacyAudioName}) : track)
+    readonly property var addedAudioClips: timelineEditorClips.filter(clip =>
+        clip.track_id === "music" || String(clip.track_id).startsWith("manual-audio-")).map(clip =>
+            Object.assign({}, clip, {locked: timelineEditorTracks.some(track => track.track_id === clip.track_id && track.locked)}))
     readonly property var imageTracks: timelineEditorTracks.filter(track => /^manual-(image|video)-/.test(String(track.track_id)))
     readonly property int selectedImageLayer: imageTracks.findIndex(track => track.track_id === selectedEditorClip.track_id)
     readonly property bool selectedTrackLocked: timelineEditorTracks.some(track =>
@@ -177,7 +188,6 @@ Item {
         { "track_id": "subtitles", "kind": "subtitle", "name": qsTr("Phụ đề"), "visible": true },
         { "track_id": "voice", "kind": "voice", "name": qsTr("Giọng đọc"), "visible": true },
         { "track_id": "source-audio", "kind": "source_audio", "name": qsTr("Âm thanh nguồn"), "visible": true },
-        { "track_id": "music", "kind": "music", "name": qsTr("Nhạc nền"), "visible": true }
     ]
     readonly property var previewMedia: AppController.reviewPreviewMedia || ({})
     readonly property var previewRenderLayout: previewMedia.subtitleRenderLayout || ({})
@@ -364,7 +374,8 @@ Item {
     }
 
     function selectEditorClip(clipId) {
-        if (AppController.manualEditorDocumentModel.selectedClipIds.indexOf(clipId) < 0)
+        const selection = AppController.manualEditorDocumentModel.selectedClipIds;
+        if (selection.length !== 1 || selection[0] !== clipId)
             AppController.manualEditorDocumentModel.selectClip(clipId, false);
         const selected = AppController.manualEditorDocumentModel.selectedClip;
         if (String(selected.track_id || "") === "titles") {
@@ -398,9 +409,12 @@ Item {
             "source-video": 0, "subtitles": 2, "overlays": 7,
             "voice": 4, "source-audio": 5, "music": 5
         };
-        if (stageByTrack[trackId] !== undefined)
+        const addedAudio = trackId.startsWith("manual-audio-");
+        if (addedAudio)
+            selectedStageIndex = 5;
+        else if (stageByTrack[trackId] !== undefined)
             selectedStageIndex = stageByTrack[trackId];
-        showInspector(["subtitles", "source-video", "source-audio", "music"].indexOf(trackId) >= 0
+        showInspector(addedAudio || ["subtitles", "source-video", "source-audio", "music"].includes(trackId)
             || clipId === "watermark-1" ? "tasks" : "properties");
         root.forceActiveFocus();
     }
@@ -423,6 +437,74 @@ Item {
     readonly property int editTimeMs: Math.round(comparePreview.positionSeconds * 1000)
     readonly property bool timelineCommandsEnabled: AppController.hasSelectedVideo
         && root.canEditTimelineLayers && !root.previewPlaying
+
+    function canEditQuickTrack(trackId) {
+        return AppController.hasSelectedVideo && root.canEditTimelineLayers
+            && root.editorModel.videoId === AppController.selectedVideoId
+            && root.timelineEditorTracks.some(track => track.track_id === trackId && !track.locked);
+    }
+
+    function openQuickAudio(mode, id, anchor) {
+        const owner = root.timelineOwner;
+        // Wait for the source menu to finish handling the click and release focus.
+        Qt.callLater(() => {
+            if (root.visible && root.timelineOwner === owner && AppController.hasSelectedVideo)
+                quickAudio.openFor(mode, id, anchor);
+        });
+    }
+
+    function openQuickTrackAudio(trackId, anchor) {
+        if (trackId === "source-audio" || trackId === "voice") {
+            root.openQuickAudio(trackId, trackId, anchor);
+        } else {
+            const clips = root.addedAudioClips.filter(item => item.track_id === trackId);
+            if (clips.length === 1)
+                root.openQuickAudio("clip", String(clips[0].clip_id), anchor);
+        }
+    }
+
+    function editQuickClipPoint(id, remove) {
+        const clip = root.timelineEditorClips.find(item => item.clip_id === id);
+        if (!clip || !manualSubtitleTimeline.visualLayer(clip.track_id) || !root.canEditQuickTrack(clip.track_id))
+            return;
+        const start = Number(clip.start_ms || 0);
+        const local = root.editTimeMs - start;
+        if (local < 0 || local >= Number(clip.duration_ms || 0))
+            return;
+        const points = PositionKeyframes.times(clip);
+        const at = PositionKeyframes.near(points, local);
+        if (remove && at >= 0)
+            root.removeImagePositionPoint(id, start + at);
+        else if (!remove && at < 0 && points.length < 32)
+            root.editImageTransform(id, ({}), true);
+    }
+
+    function addMaskLayer(mode) {
+        if (!root.timelineCommandsEnabled)
+            return;
+        const id = AppController.addManualMaskLayer(AppController.selectedVideoId,
+            AppController.selectedVideoSourceKey, mode, root.editTimeMs);
+        if (id)
+            root.selectOcrRegion(id);
+    }
+
+    function runCueAction(action, segmentId) {
+        if (!root.timelineCommandsEnabled || !root.canEditQuickTrack("subtitles"))
+            return;
+        const index = root.segments.findIndex(cue => String(cue.segment_id || "") === segmentId);
+        if (index < 0)
+            return;
+        if (action === "voice") {
+            if (root.canEditQuickTrack("voice") && Boolean(stageInspector.stateForTool("voice").canRun))
+                stageInspector.openVoiceDialog(segmentId);
+            return;
+        }
+        root.selectSubtitle(index, false);
+        if (action === "style")
+            stageInspector.showSubtitleStyle();
+        else
+            stageInspector.focusTextEditor();
+    }
 
     function timelineCommand(command, options) {
         return timelineCommandsEnabled && AppController.editManualTimeline(AppController.selectedVideoId,
@@ -810,11 +892,13 @@ Item {
             projectTitle: AppController.projectName
             hasVideo: AppController.hasSelectedVideo
             insertTools.controller: AppController
-            insertTools.enabled: root.canEditTimelineLayers && rangeTools.enabled && !AppController.manualMediaImportBusy
-            insertTools.mediaImportBusy: AppController.manualMediaImportBusy
+            insertTools.enabled: root.canEditTimelineLayers && rangeTools.enabled && !insertTools.mediaImportBusy
+            insertTools.mediaImportBusy: AppController.manualMediaImportBusy || AppController.backgroundMusicImportBusy
             insertTools.videoId: AppController.selectedVideoId
             insertTools.sourceKey: AppController.selectedVideoSourceKey
             insertTools.timeMs: Math.round(comparePreview.positionSeconds * 1000)
+            insertTools.maskEnabled: root.timelineCommandsEnabled
+            onMaskRequested: mode => root.addMaskLayer(mode)
             titleEnabled: rangeTools.enabled
             previousMainSubtitlesAvailable: AppController.previousMainSubtitlesAvailable
             onPreviousMainSubtitlesRequested: AppController.openPreviousMainSubtitles()
@@ -988,10 +1072,10 @@ Item {
                     previewBusy: AppController.editorPreviewBusy || audioPreparationBusy
                     previewProgress: audioPreparationBusy
                         ? AppController.manualPreviewAudio.progress : AppController.editorPreviewProgress
-                    subtitleInteractive: root.previewSubtitleIndex >= 0
-                    subtitleEditEnabled: root.subtitleTransformActive
+                    subtitleInteractive: root.subtitleTrackVisible && root.previewSubtitleIndex >= 0
+                    subtitleEditEnabled: root.subtitleTrackVisible && root.subtitleTransformActive
                         && root.selectedSubtitleIndex === root.previewSubtitleIndex
-                    subtitleText: root.previewSubtitleFragment
+                    subtitleText: root.subtitleTrackVisible ? root.previewSubtitleFragment : ""
                     subtitleKaraokeProgress: root.previewSubtitleKaraokeProgress
                     subtitleFontSize: root.activeSubtitleFontSize
                     subtitlePositionXPercent: root.activeSubtitlePositionX
@@ -1047,6 +1131,7 @@ Item {
                         root.selectEditorClip(clipId);
                     }
                     onSubtitleActivated: root.selectSubtitle(root.previewSubtitleIndex, false)
+                    onMixLevelRequested: anchor => root.openQuickAudio("mix", "", anchor)
                     onSubtitleEditingDismissed: root.dismissSubtitleEditor()
                     onWatermarkActivated: root.selectWatermark()
                     onWatermarkEditingDismissed: root.dismissWatermarkEditor()
@@ -1122,6 +1207,20 @@ Item {
                 notes: AppController.hasSelectedVideo && root.editorModel.videoId === AppController.selectedVideoId
                     ? root.editorModel.markers || [] : []
                 mediaCommandsEnabled: root.timelineCommandsEnabled
+                quickActions: true
+                quickVoiceAvailable: root.timelineEditorClips.some(clip => clip.track_id === "voice" && clip.enabled)
+                quickVoicePublished: stageInspector.hasPublishedVoice
+                quickVoiceAllowed: Boolean(stageInspector.stateForTool("voice").canRun)
+                onTrackVolumeRequested: (id, anchor) => root.openQuickTrackAudio(id, anchor)
+                onClipVolumeRequested: (id, anchor) => root.openQuickAudio("clip", id, anchor)
+                onClipMuteRequested: (id, muted) => {
+                    const clip = root.timelineEditorClips.find(item => item.clip_id === id);
+                    if (clip && manualSubtitleTimeline.hasClipSound(clip) && root.canEditQuickTrack(clip.track_id))
+                        AppController.updateClipProperties(id, {muted});
+                }
+                onClipPropertiesRequested: id => root.selectEditorClip(id)
+                onClipPointRequested: (id, remove) => root.editQuickClipPoint(id, remove)
+                onSubtitleActionRequested: (action, id) => root.runCueAction(action, id)
                 mediaStateForClip: id => AppController.manualTimelineMediaState(AppController.selectedVideoId,
                     AppController.selectedVideoSourceKey, id)
                 onClipRelinkRequested: id => AppController.relinkManualLayer(AppController.selectedVideoId,
@@ -1184,7 +1283,7 @@ Item {
                         root.selectOcrRegion(String(ocr.clip_id));
                         return;
                     }
-                    if (trackId.startsWith("manual-audio-")) {
+                    if (trackId === "music" || trackId.startsWith("manual-audio-")) {
                         const start = Math.round(comparePreview.positionSeconds * 1000);
                         const clips = root.timelineEditorClips.filter(clip => clip.track_id === trackId);
                         const selected = clips.find(clip => clip.start_ms <= start && clip.start_ms + clip.duration_ms > start)
@@ -1208,7 +1307,7 @@ Item {
                 onTrackStateRequested: function(trackId, propertyName, value) {
                     if (propertyName === "locked")
                         root.timelineCommand("lock", {id: trackId, locked: value});
-                    else
+                    else if (root.canEditQuickTrack(trackId))
                         AppController.setTrackState(trackId, propertyName, value);
                 }
                 onLayerDeleteRequested: function(trackId) {
@@ -1393,6 +1492,8 @@ Item {
         ocrRegionDraft: root.ocrRegionDraft
         ocrLayers: root.ocrLayers
         selectedOcrLayer: root.selectedOcrLayer
+        maskLayerEnabled: root.timelineCommandsEnabled
+        onMaskLayerRequested: mode => root.addMaskLayer(mode)
         ocrModeDrafts: root.ocrModeDrafts
         onOcrModeDraftRequested: function(clipId, mode) { root.ocrModeDrafts = Object.assign({}, root.ocrModeDrafts, {[clipId]: mode}); }
         onOcrLayerSelected: function(clipId) { root.selectOcrRegion(clipId); }
@@ -1405,6 +1506,17 @@ Item {
         currentSubtitleIndex: root.previewSubtitleIndex
         playheadSeconds: comparePreview.positionSeconds
         selectedEditorClip: root.selectedEditorClip
+        audioClips: root.addedAudioClips
+        audioTracks: root.timelineEditorTracks
+        audioImportEnabled: manualEditorToolbar.insertTools.enabled && !AppController.backgroundMusicImportBusy
+        onAudioSourceRequested: kind => {
+            if (kind === "library")
+                manualEditorToolbar.insertTools.fromLibrary("audio");
+            else
+                manualEditorToolbar.insertTools.fromFile("audio");
+        }
+        onAudioClipRequested: id => root.selectEditorClip(id)
+        onAudioClipRemoveRequested: id => AppController.removeClips([id], false)
         onSubtitleSelected: function(index) { root.selectSubtitle(index, true); }
         onSubtitleDialogSelectionRequested: function(index) {
             root.selectSubtitleInDialog(index);
@@ -1418,6 +1530,49 @@ Item {
             root.dismissWatermarkEditor();
             root.selectedStageIndex = index;
             root.warmTool(index);
+        }
+    }
+
+    ManualAudioQuickPopup {
+        id: quickAudio
+        owner: root.timelineOwner
+        targetClip: clipMode ? (root.timelineEditorClips.find(item => item.clip_id === targetId) || ({})) : ({})
+        readonly property var clipTrack: clipMode
+            ? (root.timelineEditorTracks.find(track => track.track_id === targetClip.track_id) || ({})) : ({})
+        targetValid: root.visible && AppController.hasSelectedVideo && root.editorModel.videoId === AppController.selectedVideoId
+            && (!clipMode || (!!clipTrack.track_id && manualSubtitleTimeline.hasClipSound(targetClip)))
+            && (mode !== "source-audio" || root.timelineEditorTracks.some(track => track.track_id === targetId))
+            && (mode !== "voice" || root.timelineEditorTracks.some(track => track.track_id === targetId))
+        editable: root.canEditTimelineLayers && (!clipMode || root.canEditQuickTrack(String(targetClip.track_id || "")))
+        sourceEditable: root.canEditQuickTrack("source-audio")
+        voiceEditable: root.canEditQuickTrack("voice")
+        clipTrackSilent: Boolean(clipTrack.muted) || clipTrack.visible === false
+        sourceReady: root.timelineEditorClips.some(item => item.track_id === "source-audio" && item.enabled)
+        sourceLabel: AppController.enableAudioSeparation && stageInspector.hasCurrentCache("source")
+            ? qsTr("Âm nền") : qsTr("Âm thanh gốc")
+        sourceLevel: AppController.originalVolume
+        voiceLevel: AppController.ttsVolume
+        hasVoice: stageInspector.hasPublishedVoice
+        onLevelEdited: (target, volume) => {
+            if (!quickAudio.currentTarget || !quickAudio.editable)
+                return;
+            if (target === "clip") {
+                const current = quickAudio.targetClip;
+                if (root.canEditQuickTrack(String(current.track_id || "")))
+                    AppController.updateClipProperties(String(current.clip_id), {volume_percent: volume});
+            } else if (root.canEditQuickTrack(target)) {
+                stageInspector.setAudioLevel(target, volume);
+            }
+        }
+        onDetailsRequested: (mode, id) => {
+            if (mode === "clip") {
+                root.selectEditorClip(id);
+            } else {
+                root.dismissSubtitleEditor();
+                root.dismissWatermarkEditor();
+                root.selectedStageIndex = 5;
+                root.showInspector("tasks");
+            }
         }
     }
 

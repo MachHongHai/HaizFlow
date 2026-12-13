@@ -19,8 +19,8 @@ ColumnLayout {
     function targetIds() {
         return scope === "all" ? [] : scope === "segment" ? [currentSegmentId] : selectedIds.slice();
     }
-    function reset(items, segmentId) {
-        scope = "all";
+    function reset(items, segmentId, singleSentence) {
+        scope = singleSentence ? "segment" : "all";
         segments = items;
         currentSegmentId = String(segmentId || "");
         selectedIds = currentSegment ? [currentSegmentId] : [];

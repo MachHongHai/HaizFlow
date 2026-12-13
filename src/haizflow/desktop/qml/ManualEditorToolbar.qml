@@ -36,6 +36,7 @@ Rectangle {
     signal positionPointRequested()
     signal positionPointRemoveRequested()
     signal titleRequested()
+    signal maskRequested(string mode)
     signal outputFormatEdited(string value)
     signal exportRequested()
     signal exportProgressRequested()
@@ -121,6 +122,7 @@ Rectangle {
             titleEnabled: root.titleEnabled
             enabled: false
             onTitleRequested: root.titleRequested()
+            onMaskRequested: mode => root.maskRequested(mode)
         }
         IconButton {
             id: pointButton

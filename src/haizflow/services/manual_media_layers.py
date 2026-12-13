@@ -18,8 +18,33 @@ VIDEO_PREFIX = "manual-video-"
 AUDIO_PREFIX = "manual-audio-"
 
 
+def is_added_audio(clip) -> bool:
+    return bool(clip and clip.kind == "audio" and clip.track_id.startswith(AUDIO_PREFIX))
+
+
+def set_audio_loop(document, clip, enabled: bool) -> None:
+    asset = editor_documents.asset_by_id(document, clip.asset_id)
+    if not asset or asset.duration_ms < MIN_DURATION or clip.loop == enabled:
+        return
+    remaining = document.sequence.duration_ms - clip.start_ms
+    if remaining < MIN_DURATION:
+        return
+    if enabled:
+        next_start = min((item.start_ms for item in document.clips
+                          if item.track_id == clip.track_id and item.start_ms >= clip.start_ms + clip.duration_ms),
+                         default=document.sequence.duration_ms)
+        clip.duration_ms = min(remaining, next_start - clip.start_ms)
+    else:
+        clip.source_in_ms = min(clip.source_in_ms % asset.duration_ms, asset.duration_ms - MIN_DURATION)
+        clip.duration_ms = min(clip.duration_ms, asset.duration_ms - clip.source_in_ms)
+    clip.loop = enabled
+    clip.source_out_ms = clip.source_in_ms + clip.duration_ms
+    clip.fade_in_ms = min(clip.fade_in_ms, clip.duration_ms)
+    clip.fade_out_ms = min(clip.fade_out_ms, clip.duration_ms)
+
+
 def is_media_clip(clip) -> bool:
-    return bool(clip and ((clip.kind == "audio" and clip.track_id.startswith(AUDIO_PREFIX))
+    return bool(clip and (is_added_audio(clip)
                          or (clip.kind == "video" and clip.track_id.startswith(VIDEO_PREFIX))))
 
 

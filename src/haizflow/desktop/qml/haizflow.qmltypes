@@ -186,6 +186,7 @@ Module {
         Method { name: "discardResourcePackDownload"; Parameter { name: "packId"; type: "string" } }
         Method { name: "setOriginalSubtitleRegion"; type: "bool"; Parameter { name: "region"; type: "QVariantMap" } }
         Method { name: "addOcrLayer"; type: "string" }
+        Method { name: "addManualMaskLayer"; type: "string"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "mode"; type: "string" } Parameter { name: "startMs"; type: "int" } }
         Method { name: "updateOcrLayer"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "region"; type: "QVariantMap" } Parameter { name: "mode"; type: "string" } }
         Method { name: "setOcrLayerRange"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "startMs"; type: "int" } Parameter { name: "endMs"; type: "int" } }
         Signal { name: "sourceReplacementRequested"; Parameter { name: "videoId"; type: "string" } }
@@ -2032,6 +2033,7 @@ Module {
         Method { name: "chooseBatchBackgroundMusic"; type: "QString" }
         Method {
             name: "importBackgroundMusicFromLink"
+        Method { name: "importManualAudioFromLink"; type: "bool"; Parameter { name: "url"; type: "string" } Parameter { name: "startMs"; type: "int" } }
             type: "bool"
             Parameter { name: "a1"; type: "QString" }
         }

@@ -7,6 +7,7 @@ RowLayout {
     id: root
     property var layers: []
     property string selectedId: "ocr-source-region"
+    property string selectedTreatment: ""
     property bool editable: true
     readonly property var selectedLayer: layers.find(function(layer) {
         return String(layer.clip_id) === root.selectedId;
@@ -21,8 +22,12 @@ RowLayout {
         textRole: "label"
         valueRole: "value"
         model: root.layers.map(function(layer) {
-            return {label: layer.primary ? qsTr("Vùng nhận diện")
-                : I18n.progressDetail(String(layer.name || "")), value: String(layer.clip_id)};
+            const name = I18n.progressDetail(String(layer.name || ""));
+            const mode = String(layer.clip_id) === root.selectedId && root.selectedTreatment
+                ? root.selectedTreatment : layer.mode;
+            const treatment = mode === "patch" ? qsTr("Vá nền") : qsTr("Làm mờ");
+            return {label: layer.primary ? qsTr("Vùng nhận diện") : qsTr("%1 · %2").arg(treatment).arg(name),
+                value: String(layer.clip_id)};
         })
         currentIndex: root.layers.findIndex(function(layer) { return String(layer.clip_id) === root.selectedId; })
         onActivated: root.layerSelected(String(currentValue || ""))

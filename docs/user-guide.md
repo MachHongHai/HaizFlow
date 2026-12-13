@@ -145,7 +145,8 @@ To reconnect a missing overlay or audio file, right-click its clip on the timeli
 
 - Press **M** to add a named note marker to the ruler. Click it to seek or right-click to edit or delete it. Notes are not keyframes and do not appear in exports.
 - In a single-source project, right-click the source video and choose **Detach audio** to create an independent clip from the current source audio. The original picture no longer plays its embedded sound; recognition, subtitles and dubbing are unchanged. Source audio must be unlocked, without fades, and cover the selected clip.
-- Added audio appears on its own row. Click the clip or its track name to change its settings; drag the handles to adjust fades. The speaker button on the timeline mutes preview only, without changing the export.
+- In **Manual → Audio**, use **+** to add a file, Library item or link at the playhead. Right-click an audio clip to change its volume or mute it. A track-header speaker mutes that track in the edit; the timeline toolbar speaker only mutes preview. Open **… → Edit audio levels…** in **Result** to adjust source audio and voiceover.
+- Choose **+ → Add mask layer → Blur** or **Background patch**. The new layer starts at the playhead and runs to the end of the video; trim its edges on the timeline to change the range. Drag its frame into place, then click **Apply** in the masking tool.
 
 Choose **+ → Add title** for a title rather than dialogue. Enter your text and choose a style in the right panel, then click **Add to timeline**. A range marked with **I** and **O** sets when the title is visible; otherwise it starts at the playhead and lasts up to three seconds. Select a clip on the **Titles** track to edit it.
 

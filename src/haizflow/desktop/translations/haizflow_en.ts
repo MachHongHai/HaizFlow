@@ -117,6 +117,14 @@
 </context>
 <context>
     <name>ManualImageToolPanel</name>
+    <message><source>Lớp che</source><translation>Mask layer</translation></message>
+    <message><source>Thêm lớp che</source><translation>Add mask layer</translation></message>
+    <message><source>%1 – %2</source><translation>%1 – %2</translation></message>
+    <message><source>Cách che</source><translation>Mask type</translation></message>
+    <message><source>Kéo khung đến vùng cần che, rồi bấm Áp dụng.</source><translation>Drag the frame to the area to cover, then click Apply.</translation></message>
+    <message><source>Lấp vùng che bằng nền lân cận.</source><translation>Fill the masked area with nearby background.</translation></message>
+    <message><source>Làm mờ hình bên trong khung.</source><translation>Blur the area inside the frame.</translation></message>
+    <message><source>Giữ phụ đề gốc trong vùng nhận diện.</source><translation>Keep original subtitles in the detected area.</translation></message>
     <message><source>Lớp che phụ đề</source><translation>Subtitle coverage</translation></message>
     <message><source>Thêm lớp</source><translation>Add layer</translation></message>
     <message><source>Làm mờ</source><translation>Blur</translation></message>
@@ -886,6 +894,8 @@
 </context>
 <context>
     <name>BackgroundMusicLinkDialog</name>
+    <message><source>Thêm âm thanh từ liên kết</source><translation>Add audio from a link</translation></message>
+    <message><source>Liên kết âm thanh</source><translation>Audio link</translation></message>
     <message><source>Nhạc nền từ liên kết</source><translation>Music from a link</translation></message>
     <message><source>YouTube, TikTok hoặc Douyin</source><translation>YouTube, TikTok or Douyin</translation></message>
     <message><source>Đang tải âm thanh…</source><translation>Downloading audio…</translation></message>
@@ -2002,7 +2012,19 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualAudioToolPanel</name>
-    <message><source>Lặp nhạc nền</source><translation>Loop background music</translation></message>
+    <message><source>Âm thanh thêm</source><translation>Added audio</translation></message>
+    <message><source>Mức âm</source><translation>Level</translation></message>
+    <message><source>Chưa có âm thanh thêm</source><translation>No audio added</translation></message>
+    <message><source>Chọn đoạn âm thanh</source><translation>Choose an audio clip</translation></message>
+    <message><source>Thêm âm thanh</source><translation>Add audio</translation></message>
+    <message><source>Từ tệp…</source><translation>From file…</translation></message>
+    <message><source>Từ Thư viện…</source><translation>From Library…</translation></message>
+    <message><source>Từ liên kết…</source><translation>From link…</translation></message>
+    <message><source>Bỏ đoạn âm thanh</source><translation>Remove audio clip</translation></message>
+    <message><source>Lặp âm thanh</source><translation>Loop audio</translation></message>
+    <message><source>Tự giảm tiếng khi có lời</source><translation>Lower audio under dialogue</translation></message>
+    <message><source>Mức giảm chung</source><translation>Shared reduction</translation></message>
+    <message><source>%1 – %2</source><translation>%1 – %2</translation></message>
     <message>
         <location filename="../qml/ManualAudioToolPanel.qml" line="+15"/>
         <source>Âm nền</source>
@@ -2066,7 +2088,17 @@ Author and owner of HaizFlow.</translation>
     </message>
 </context>
 <context>
+    <name>ManualMaskMenu</name>
+    <message><source>Thêm lớp che</source><translation>Add mask layer</translation></message>
+    <message><source>Làm mờ</source><translation>Blur</translation></message>
+    <message><source>Vá nền</source><translation>Background patch</translation></message>
+</context>
+<context>
     <name>ManualComparePreview</name>
+    <message><source>Âm thanh bản dựng…</source><translation>Edit audio levels…</translation></message>
+    <message><source>Tùy chọn xem trước</source><translation>Preview options</translation></message>
+    <message><source>Bật tiếng xem trước</source><translation>Unmute preview</translation></message>
+    <message><source>Chỉ tắt tiếng xem trước</source><translation>Mute preview only</translation></message>
     <message><source>Lùi một khung hình</source><translation>Previous frame</translation></message>
     <message><source>Tiến một khung hình</source><translation>Next frame</translation></message>
     <message><source>So sánh</source><translation>Compare</translation></message>
@@ -2788,6 +2820,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualWorkspace</name>
+    <message><source>Âm nền</source><translation>Background audio</translation></message>
+    <message><source>Âm thanh gốc</source><translation>Source audio</translation></message>
     <message><source>Chưa thể tách âm thanh</source><translation>Could not detach audio</translation></message>
     <message><source>Đoạn cần có tiếng và hàng Âm thanh nguồn không khóa, không cắt hoặc làm mờ tiếng.</source><translation>The clip needs audio. Unlock Source audio and remove its trim or fades before detaching.</translation></message>
     <message><source>Đang tách âm thanh…</source><translation>Detaching audio…</translation></message>
@@ -4610,6 +4644,18 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitleTimeline</name>
+    <message><source>Vá nền · %1</source><translation>Background patch · %1</translation></message>
+    <message><source>Làm mờ · %1</source><translation>Blur · %1</translation></message>
+    <message><source>Thuộc tính lớp</source><translation>Layer properties</translation></message>
+    <message><source>Âm lượng đoạn…</source><translation>Clip volume…</translation></message>
+    <message><source>Bật tiếng đoạn</source><translation>Unmute clip</translation></message>
+    <message><source>Tắt tiếng đoạn</source><translation>Mute clip</translation></message>
+    <message><source>Xóa điểm tại đầu phát</source><translation>Remove keyframe at playhead</translation></message>
+    <message><source>Đặt điểm tại đầu phát</source><translation>Add keyframe at playhead</translation></message>
+    <message><source>Sửa nội dung</source><translation>Edit text</translation></message>
+    <message><source>Kiểu phụ đề</source><translation>Subtitle style</translation></message>
+    <message><source>Tạo giọng cho câu này…</source><translation>Generate voice for this cue…</translation></message>
+    <message><source>Tạo lại giọng cho câu này…</source><translation>Regenerate voice for this cue…</translation></message>
     <message><source>%1 · Đã tách âm thanh</source><translation>%1 · Audio detached</translation></message>
     <message><source>Tách âm thanh</source><translation>Detach audio</translation></message>
     <message><source>Tìm lại tệp…</source><translation>Locate file…</translation></message>
@@ -4696,6 +4742,13 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>TrackHeader</name>
+    <message><source>Ẩn hàng phụ đề</source><translation>Hide subtitle track</translation></message>
+    <message><source>Hiện hàng phụ đề</source><translation>Show subtitle track</translation></message>
+    <message><source>Bật tiếng hàng</source><translation>Unmute track</translation></message>
+    <message><source>Tắt tiếng hàng</source><translation>Mute track</translation></message>
+    <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
+    <message><source>Âm lượng giọng đọc…</source><translation>Voiceover volume…</translation></message>
+    <message><source>Âm lượng…</source><translation>Volume…</translation></message>
     <message><source>%1 · %2 đoạn</source><translation>%1 · %2 clips</translation></message>
     <message><source>Đổi tên hàng…</source><translation>Rename track…</translation></message>
     <message><source>Mở khóa hàng</source><translation>Unlock track</translation></message>
@@ -5636,6 +5689,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>OcrLayerList</name>
+    <message><source>Vá nền</source><translation>Background patch</translation></message>
+    <message><source>Làm mờ</source><translation>Blur</translation></message>
+    <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
     <message><source>Vùng nhận diện</source><translation>Detected region</translation></message>
     <message><source>Ẩn lớp</source><translation>Hide layer</translation></message>
     <message><source>Hiện lớp</source><translation>Show layer</translation></message>
@@ -6064,6 +6120,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualRangeTools</name>
+    <message><source>Chỉ tắt tiếng xem trước</source><translation>Mute preview only</translation></message>
     <message><source>Bật tiếng xem trước</source><translation>Unmute preview</translation></message>
     <message><source>Tắt tiếng xem trước</source><translation>Mute preview</translation></message>
     <message><source>Thêm mốc ghi chú (M)</source><translation>Add note marker (M)</translation></message>
@@ -6093,6 +6150,18 @@ Author and owner of HaizFlow.</translation>
     <message><source>Xuất vùng…</source><translation>Export range…</translation></message>
     <message><source>Bỏ vùng khi xuất</source><translation>Exclude range from export</translation></message>
     <message><source>Xóa dấu vùng</source><translation>Clear range markers</translation></message>
+</context>
+<context>
+    <name>ManualAudioQuickPopup</name>
+    <message><source>Âm thanh bản dựng</source><translation>Edit audio levels</translation></message>
+    <message><source>Âm lượng hàng</source><translation>Track volume</translation></message>
+    <message><source>Âm lượng đoạn</source><translation>Clip volume</translation></message>
+    <message><source>Không có âm thanh nguồn</source><translation>No source audio</translation></message>
+    <message><source>Giọng đọc</source><translation>Voiceover</translation></message>
+    <message><source>Chưa tạo giọng đọc</source><translation>No voiceover yet</translation></message>
+    <message><source>Hàng đang tắt tiếng</source><translation>Track is muted</translation></message>
+    <message><source>Đoạn đang tắt tiếng</source><translation>Clip is muted</translation></message>
+    <message><source>Mở thuộc tính</source><translation>Open properties</translation></message>
 </context>
 <context>
     <name>ManualInsertTools</name>

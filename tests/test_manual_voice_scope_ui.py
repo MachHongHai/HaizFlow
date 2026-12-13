@@ -65,9 +65,10 @@ def test_scope_dialog_footer_and_confirmation(width, height, voice_scope):
     dialog.confirmed.connect(lambda *args: confirmations.append(args))
     try:
         dialog.openForVoice(True, {"globalProvider": "edge", "globalVoice": "vi-VN-HoaiMyNeural",
-            "speakerMode": "single", "segmentId": "cue-4"})
+            "speakerMode": "single", "segmentId": "cue-4", "singleSentence": voice_scope == "segment"})
         QTest.qWait(180)
         scope = dialog.findChild(QQuickItem, "manualVoiceScopePicker")
+        assert scope.property("scope") == ("segment" if voice_scope == "segment" else "all")
         scope.setProperty("scope", voice_scope)
         scope.setProperty("selectedIds", ["cue-0", "cue-2"])
         if voice_scope == "segment":
@@ -101,15 +102,17 @@ def test_scope_dialog_footer_and_confirmation(width, height, voice_scope):
         APP.processEvents()
 
 
-@pytest.mark.parametrize("current_index,expected_id", [(17, "cue-17"), (-1, "")])
-def test_inspector_voice_target_uses_playhead_not_stale_subtitle(current_index, expected_id):
+@pytest.mark.parametrize("current_index,requested_id,expected_id", [
+    (17, "", "cue-17"), (-1, "", ""), (17, "cue-9", "cue-9"),
+])
+def test_inspector_voice_target_uses_explicit_cue_or_playhead(current_index, requested_id, expected_id):
     global APP
     APP = QGuiApplication.instance() or QGuiApplication([])
     engine, host = QQmlEngine(), Host()
     engine.rootContext().setContextProperty("AppController", host)
     inspector = (QML / "ManualStageInspector.qml").read_text("utf-8")
-    function = inspector.split("    function openVoiceDialog()", 1)[1].split(
-        "    function openBackgroundMusicLinkDialog()", 1)[0]
+    function = inspector.split("    function openVoiceDialog(segmentId)", 1)[1].split(
+        "    function setAudioLevel(", 1)[0]
     component = QQmlComponent(engine)
     component.setData(('import QtQml\nQtObject { id: root\n'
         f'property int currentSubtitleIndex: {current_index}\n'
@@ -118,13 +121,14 @@ def test_inspector_voice_target_uses_playhead_not_stale_subtitle(current_index, 
         'property var captured: []\n'
         'property QtObject voiceDialogLoader: QtObject {\n'
         'function invoke(method, args) { root.captured = args; } }\n'
-        'function openVoiceDialog()' + function + '\n}').encode(), QUrl())
+        'function openVoiceDialog(segmentId)' + function + '\n}').encode(), QUrl())
     probe = component.create()
     assert probe, [error.toString() for error in component.errors()]
     try:
-        probe.openVoiceDialog()
+        probe.openVoiceDialog(requested_id)
         captured = probe.property("captured").toVariant()
         assert captured[1]["segmentId"] == expected_id
+        assert captured[1]["singleSentence"] == bool(requested_id)
     finally:
         probe.deleteLater()
         engine.deleteLater()

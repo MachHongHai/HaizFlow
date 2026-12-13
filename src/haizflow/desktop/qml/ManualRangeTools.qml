@@ -262,7 +262,7 @@ RowLayout {
         objectName: "timelinePreviewMuteButton"
         controlSize: 28
         glyph: IconCatalog.glyph(root.previewMuted ? "muted" : "volume")
-        toolTipText: root.previewMuted ? qsTr("Bật tiếng xem trước") : qsTr("Tắt tiếng xem trước")
+        toolTipText: root.previewMuted ? qsTr("Bật tiếng xem trước") : qsTr("Chỉ tắt tiếng xem trước")
         showToolTip: true
         Accessible.name: toolTipText
         onClicked: root.previewMuteRequested()

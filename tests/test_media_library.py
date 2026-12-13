@@ -132,7 +132,8 @@ ApplicationWindow {{
     property real overlayTime: 1.1
     property bool overlayPlaying: false
     property real overlayRate: 1
-    MediaLibraryPage {{ anchors.fill: parent; anchors.margins: 24 }}
+    Binding {{ target: UiMetrics; property: "viewportWidth"; value: window.width }}
+    RouteHost {{ anchors.fill: parent; currentRoute: "media-library" }}
     MediaLibraryPickerLoader {{ objectName: "picker"; usage: "audio"; onMediaChosen: path => {{ window.chosen = path; }} }}
     Loader {{
         id: overlayTest
@@ -163,7 +164,17 @@ ApplicationWindow {{
         assert check(), (host.library.state, host.library.summary)
 
     try:
+        wait_for(lambda: window.findChild(QObject, "mediaLibraryBrowser") is not None)
         browser = window.findChild(QObject, "mediaLibraryBrowser")
+        header = window.findChild(QObject, "pageHeader")
+        for viewport_width, margin in ((1120, 16), (1440, 20), (1920, 24)):
+            window.resize(viewport_width, 700)
+            QTest.qWait(40)
+            assert header.mapToScene(QPointF()) == QPointF(margin, margin)
+            assert browser.mapToScene(QPointF()).x() == margin
+            bottom_right = browser.mapToScene(QPointF(browser.width(), browser.height()))
+            assert bottom_right == QPointF(viewport_width - margin, 700 - margin)
+        window.resize(1120, 700)
         player = browser.findChild(QObject, "libraryMediaPlayer")
         wait_for(lambda: len(host.library.items) == 3)
         browser.setProperty("selectedId", library_ids[0])

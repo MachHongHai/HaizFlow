@@ -14,7 +14,7 @@ Flickable {
     readonly property bool audioClip: trackId === "voice"
     readonly property bool watermarkClip: String(clipData.clip_id || "") === "watermark-1"
     readonly property bool titleClip: trackId === "titles"
-    readonly property bool imageClip: /^manual-(image|video|audio)-/.test(trackId)
+    readonly property bool imageClip: /^manual-(image|video)-/.test(trackId)
     property bool canMoveImageBack: false
     property bool canMoveImageFront: false
     property bool canEditTitle: false

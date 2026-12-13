@@ -114,6 +114,35 @@ def test_late_music_download_cannot_attach_to_replaced_source(tmp_path, replacin
     assert not temporary.exists() and not host._background_music_import_busy
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+def test_manual_audio_link_targets_the_timeline_instead_of_replacing_existing_music(tmp_path, accepted):
+    from pathlib import Path
+    from threading import Event
+
+    asset = SimpleNamespace(path=str(tmp_path / "copied.m4a"))
+    host = SimpleNamespace(_media_import_events=queue.Queue(), _background_music_import_busy=True,
+        backgroundMusicImportChanged=Mock(), _finish_manual_media_import=Mock(return_value="clip" if accepted else ""))
+    controller = ProjectImportController(host)
+    task = dict(task_id="audio-link", target="manual-audio", video_id="video", source_key="source-A",
+                start_ms=1250, url=URL)
+    controller._background_music_task = task
+    with patch("haizflow.desktop.project_import_controller.TMP_DIR", str(tmp_path)), \
+            patch("haizflow.desktop.project_import_controller.download_audio",
+                  side_effect=lambda _url, path, **_: Path(path).write_bytes(b"mock audio")), \
+            patch("haizflow.services.manual_media_layers.import_media", return_value=(asset, True)), \
+            patch("haizflow.desktop.project_import_controller.set_desktop_background_music") as replace:
+        controller._run_background_music_download(task, Event())
+        event = host._media_import_events.get_nowait()
+        assert Path(event["temporary_directory"]).is_dir()
+        controller._finish_background_music_download(event)
+
+    replace.assert_not_called()
+    host._finish_manual_media_import.assert_called_once_with(
+        ("video", "source-A", "audio", 1250, asset, True, ""), announce_failure=False)
+    assert (host._background_music_import_status == "Background music imported") is accepted
+    assert not Path(event["temporary_directory"]).exists()
+
+
 def _check_url_dialog_isolation():
     from pathlib import Path
     from PySide6.QtCore import QObject, QUrl

@@ -7,6 +7,8 @@ import "."
 ColumnLayout {
     id: root
     required property var clipData
+    property string heading: qsTr("Âm thanh")
+    property int maximumVolume: 200
     readonly property bool muted: Boolean(clipData.muted)
     signal settingsEdited(var patch)
     spacing: Theme.space4
@@ -15,7 +17,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Text {
             Layout.fillWidth: true
-            text: qsTr("Âm thanh")
+            text: root.heading
             color: Theme.text
             font.family: Theme.fontFamily
             font.pixelSize: TypeScale.control
@@ -49,7 +51,7 @@ ColumnLayout {
             Layout.columnSpan: soundGrid.columns === 3 ? 1 : 2
             Layout.fillWidth: true
             label: qsTr("Âm lượng (%)")
-            from: 0; to: 200
+            from: 0; to: root.maximumVolume
             stepSize: 5
             value: Number(root.clipData.volume_percent ?? 100)
             onValueModified: value => root.settingsEdited({volume_percent: value})

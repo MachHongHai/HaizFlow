@@ -30,6 +30,7 @@ class PreviewTransportUiTests(unittest.TestCase):
             Item {
                 property alias preview: preview
                 property bool showTimelineToolbar: false
+                property int mixRequests: 0
                 QtObject {
                     id: audio
                     objectName: "previewAudioBackend"
@@ -51,6 +52,7 @@ class PreviewTransportUiTests(unittest.TestCase):
                     controller: host
                     onCompareToggled: comparing = !comparing
                     onMonitorSelected: mode => { activeMonitor = mode; }
+                    onMixLevelRequested: anchor => { parent.mixRequests++; }
                     sequenceDurationSeconds: 100
                     resultUsesSequenceTimeline: true
                 }
@@ -160,6 +162,26 @@ class PreviewTransportUiTests(unittest.TestCase):
         self.preview.setProperty("comparing", False)
         self.preview.togglePaneAudio(False)
         self.assertFalse(backend.property("mixedAudioMuted"))
+
+    def test_mix_entry_only_targets_result_and_does_not_change_monitor_state(self):
+        self.preview.setProperty("resultSource", QUrl("file:///sample-result.mp4"))
+        self.preview.setProperty("inputSource", QUrl("file:///sample-source.mp4"))
+        button = self.child(self.preview, "manualPreviewOptionsButton")
+        point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, point)
+        QTest.qWait(100)
+        mix = button.findChild(QQuickItem, "manualPreviewMixLevelAction")
+        self.assertTrue(mix.isVisible())
+        muted_before = self.preview.property("resultMuted")
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier,
+                         mix.mapToScene(QPointF(mix.width() / 2, mix.height() / 2)).toPoint())
+        QTest.qWait(100)
+        self.assertEqual(self.item.property("mixRequests"), 1)
+        self.assertEqual(self.preview.property("resultMuted"), muted_before)
+        self.preview.setProperty("activeMonitor", "source")
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, point)
+        QTest.qWait(100)
+        self.assertTrue(mix.property("collapsed"))
 
     def test_compact_and_wide_preview_controls_fit_in_both_modes(self):
         monitor = self.child(self.preview, "manualMonitorToolbar")

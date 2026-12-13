@@ -26,7 +26,11 @@ function project(tracks, grouped, folded) {
         positions.subtitles = 74 + offset;
         positions.voice = positions.subtitles + 30;
         y = 128 + offset;
-        for (const track of tracks) {
+        const isExtraAudio = track => track.track_id === "music" || String(track.track_id).startsWith("manual-audio-");
+        const rows = tracks.filter(track => !isExtraAudio(track));
+        const sourceAudioIndex = rows.findIndex(track => track.track_id === "source-audio");
+        rows.splice(sourceAudioIndex < 0 ? rows.length : sourceAudioIndex + 1, 0, ...tracks.filter(isExtraAudio));
+        for (const track of rows) {
             const id = String(track.track_id);
             if (id === "result" || id === "voice")
                 continue;

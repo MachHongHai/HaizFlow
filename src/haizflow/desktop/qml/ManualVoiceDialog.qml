@@ -54,7 +54,7 @@ AppDialog {
         draftSpeakerMode = String(configuration.speakerMode || "single");
         draftProvider = globalProvider;
         refreshVoices(globalVoice);
-        scopePicker.reset(AppController.manualSubtitleModel.segments, String(configuration.segmentId || ""));
+        scopePicker.reset(AppController.manualSubtitleModel.segments, String(configuration.segmentId || ""), configuration.singleSentence);
         open();
     }
 

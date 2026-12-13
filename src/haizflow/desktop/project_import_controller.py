@@ -282,6 +282,15 @@ class ProjectImportController:
             if error:
                 host._background_music_import_status = error
                 return
+            if task.get("target") == "manual-audio":
+                asset = event.get("audio_asset")
+                clip_id = host._finish_manual_media_import((
+                    task["video_id"], task["source_key"], "audio", task["start_ms"], asset, True, "",
+                ), announce_failure=False)
+                host._background_music_import_status = (
+                    "Background music imported" if clip_id else "Could not add audio to the current timeline."
+                )
+                return
             if task.get("target") == "batch":
                 project_key_value = str(task.get("project_key") or "")
                 project = project_store.get_project(project_key_value)
@@ -357,7 +366,7 @@ class ProjectImportController:
                 shutil.rmtree(temporary_directory, ignore_errors=True)
             host.backgroundMusicImportChanged.emit()
 
-    def import_background_music_link(self, url: str) -> bool:
+    def import_background_music_link(self, url: str, *, timeline_start: int | None = None) -> bool:
         host = self._host
         value = str(url or "").strip()
         if not value:
@@ -388,15 +397,23 @@ class ProjectImportController:
             host._background_music_import_status = "Chờ nguồn video sẵn sàng trước khi nhập nhạc nền."
             host.backgroundMusicImportChanged.emit()
             return False
+        timeline = timeline_start is not None
+        source_key = host._video_source_key(selected) if timeline else ""
+        if timeline and (host.manualMediaImportBusy or not host._manual_visual_owner(selected.video_id, source_key)):
+            host._background_music_import_status = "The project is not ready to add audio."
+            host.backgroundMusicImportChanged.emit()
+            return False
         capture_snapshot = getattr(host, "_capture_video_asset_snapshot", None)
         history_before = (
             capture_snapshot(selected, preserve=True)
-            if selected is not None and callable(capture_snapshot)
+            if not timeline and callable(capture_snapshot)
             else None
         )
         self._background_music_task = {
             "task_id": task_id,
-            "target": "video",
+            "target": "manual-audio" if timeline else "video",
+            "source_key": source_key,
+            "start_ms": timeline_start,
             "video_id": host._selected_video_id,
             "url": normalized_url,
             "history_before": history_before,
@@ -485,7 +502,16 @@ class ProjectImportController:
                 produced = max(candidates, key=lambda item: item.stat().st_mtime) if candidates else Path()
             if not produced.is_file() or produced.stat().st_size <= 0:
                 raise RuntimeError("The link did not produce a playable audio file.")
-            event["path"] = str(produced)
+            if task.get("target") == "manual-audio":
+                from haizflow.services import manual_media_layers
+
+                event["audio_asset"], _ = manual_media_layers.import_media(
+                    task["video_id"], str(produced), "audio", cancel_event)
+                if cancel_event.is_set():
+                    Path(event.pop("audio_asset").path).unlink(missing_ok=True)
+                    raise DownloadCancelled("Audio download cancelled.")
+            else:
+                event["path"] = str(produced)
         except Exception as exc:
             event["error"] = str(exc)
         self._host._media_import_events.put(event)

@@ -1,8 +1,9 @@
-"""QML integration tests of staged OCR controls and experimental menus."""
+"""QML integration tests of staged OCR controls and mask menus."""
+import os
 from pathlib import Path
 
 from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QPoint, Property, Qt, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
@@ -48,9 +49,9 @@ class Backend(QObject):
         self.changed.emit()
         return True
 
-    @Slot(result=str)
-    def addOcrLayer(self):
-        self.calls.append(("add", "extra"))
+    @Slot(str, result=str)
+    def addMask(self, mode):
+        self.calls.append(("add", mode))
         return "extra"
 
     @Slot(str, "QVariantMap", str, result=bool)
@@ -61,6 +62,11 @@ class Backend(QObject):
 
 def test_keep_selection_is_applied_even_when_region_commit_refreshes_bindings():
     app = QGuiApplication.instance() or QGuiApplication([])
+    if os.getenv("HAIZFLOW_UI_CAPTURE_DIR") and os.name == "nt":
+        for font in ("SegUIVar.ttf", "SegoeIcons.ttf"):
+            path = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / font
+            if path.is_file():
+                QFontDatabase.addApplicationFont(str(path))
     engine = QQmlEngine()
     backend = Backend()
     engine.rootContext().setContextProperty("ocrBackend", backend)
@@ -70,6 +76,7 @@ import QtQuick.Controls.Basic
 import "{QML_DIR.as_uri()}"
 ApplicationWindow {{
     width: 360; height: 340; visible: true; color: Theme.surface
+    Component.onCompleted: I18n.language = "vi"
     QtObject {{
         id: testInspector
         objectName: "testInspector"
@@ -80,14 +87,17 @@ ApplicationWindow {{
         property var ocrRegionDraft: ({{x_percent: 15, y_percent: 55, width_percent: 60, height_percent: 15}})
         property bool editable: true
         property bool taskQueued: false
+        property bool maskLayerEnabled: true
         signal ocrModeDraftRequested(string clipId, string mode)
+        signal maskLayerRequested(string mode)
         signal ocrLayerSelected(string clipId)
         signal ocrRegionDiscardRequested()
         onOcrModeDraftRequested: function(clipId, mode) {{
             ocrModeDrafts = Object.assign({{}}, ocrModeDrafts, {{[clipId]: mode}});
         }}
-        onOcrLayerSelected: function(id) {{
-            selectedOcrLayer = {{clip_id: id, name: "Lớp che 1", primary: false, mode: "blur", region: ocrRegionDraft}};
+        onMaskLayerRequested: function(mode) {{
+            const id = ocrBackend.addMask(mode);
+            selectedOcrLayer = {{clip_id: id, name: "Lớp che 1", primary: false, mode: mode, pending: true, region: ocrRegionDraft}};
             ocrLayers = [selectedOcrLayer];
         }}
     }}
@@ -97,10 +107,12 @@ ApplicationWindow {{
         inspector: testInspector
         controller: ocrBackend
     }}
-    Button {{
+    StudioButton {{
         objectName: "applyButton"
-        anchors.right: parent.right; anchors.top: panel.bottom; anchors.topMargin: 16
-        text: "Apply"; onClicked: panel.applyTreatment()
+        anchors.right: panel.right; anchors.left: panel.left
+        anchors.top: panel.bottom; anchors.topMargin: 16
+        text: "Áp dụng"; variant: "primary"
+        onClicked: panel.applyTreatment()
     }}
 }}'''.encode(), QUrl())
     assert component.isReady(), [error.toString() for error in component.errors()]
@@ -113,12 +125,11 @@ ApplicationWindow {{
         assert selector is not None
         assert window.findChild(QObject, "addOcrLayerButton") is not None
         assert window.findChild(QObject, "ocrLayerSelector") is not None
-        selector.setProperty("currentIndex", 0)
-        assert QMetaObject.invokeMethod(selector, "activated", Qt.DirectConnection, Q_ARG(int, 0))
+        assert QMetaObject.invokeMethod(selector, "activated", Qt.DirectConnection, Q_ARG(str, "keep"))
         QTest.qWait(30)
         panel = window.findChild(QObject, "panel")
         assert panel.property("draftTreatment") == "keep", {
-            "index": selector.property("currentIndex"), "value": selector.property("currentValue"),
+            "value": selector.property("currentValue"),
             "enabled": selector.property("enabled"), "width": selector.property("width"),
             "selected": panel.property("clipId"),
         }
@@ -132,16 +143,20 @@ ApplicationWindow {{
         before = len(backend.calls)
         add = window.findChild(QObject, "addOcrLayerButton")
         assert QMetaObject.invokeMethod(add, "clicked", Qt.DirectConnection)
-        assert backend.calls[before:] == [("add", "extra")]
+        QTest.qWait(60)
+        patch_action = add.findChild(QQuickItem, "addPatchMaskAction")
+        assert patch_action.isVisible()
+        assert QMetaObject.invokeMethod(patch_action, "triggered", Qt.DirectConnection)
+        assert backend.calls[before:] == [("add", "patch")]
         assert panel.property("clipId") == "extra"
-        assert panel.property("draftTreatment") == "blur"
-        assert QMetaObject.invokeMethod(selector, "activated", Qt.DirectConnection, Q_ARG(int, 1))
         assert panel.property("draftTreatment") == "patch"
+        assert QMetaObject.invokeMethod(selector, "activated", Qt.DirectConnection, Q_ARG(str, "blur"))
+        assert panel.property("draftTreatment") == "blur"
+        assert window.findChild(QQuickItem, "ocrLayerSelector").property("currentText") == "Làm mờ · Lớp che 1"
         assert QMetaObject.invokeMethod(panel, "applyTreatment", Qt.DirectConnection)
         assert backend.calls[-1][0:2] == ("layer", "extra")
-        assert backend.calls[-1][-1] == "patch"
+        assert backend.calls[-1][-1] == "blur"
         assert not backend.removes  # Independent of the primary keep setting.
-        import os
         if directory := os.getenv("HAIZFLOW_UI_CAPTURE_DIR"):
             QTest.qWait(100)
             Path(directory).mkdir(parents=True, exist_ok=True)

@@ -370,7 +370,6 @@ StackLayout {
     Loader {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.margins: Theme.space20
         active: root.currentRoute === "media-library"
         asynchronous: true
         sourceComponent: Component { MediaLibraryPage {} }

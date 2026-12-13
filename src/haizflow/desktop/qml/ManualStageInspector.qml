@@ -16,9 +16,17 @@ InspectorPanel {
     property int currentSubtitleIndex: -1
     property real playheadSeconds: 0
     property var selectedEditorClip: ({})
+    property var audioClips: []
+    property var audioTracks: []
+    property bool audioImportEnabled: false
+    signal audioSourceRequested(string kind)
+    signal audioClipRequested(string clipId)
+    signal audioClipRemoveRequested(string clipId)
     property var subtitleDrafts: ({})
     property var ocrRegionDraft: null
     property var ocrLayers: []
+    property bool maskLayerEnabled: false
+    signal maskLayerRequested(string mode)
     property var selectedOcrLayer: ({})
     property var ocrModeDrafts: ({})
     signal ocrLayerSelected(string clipId)
@@ -42,7 +50,7 @@ InspectorPanel {
     readonly property bool taskPaused: AppController.selectedStatus === "paused" && !taskQueued
     readonly property bool taskBelongsToTool: AppController.manualTargetTool === toolId
         || (toolId === "source" && AppController.manualTargetTool === "separation")
-    readonly property bool hasPublishedVoice: Boolean(toolState.hasPublishedArtifact)
+    readonly property bool hasPublishedVoice: Boolean(stateForTool("voice").hasPublishedArtifact)
     readonly property var selectedSubtitle: selectedSubtitleIndex >= 0
         && selectedSubtitleIndex < subtitleSegments.length
         ? subtitleSegments[selectedSubtitleIndex] : null
@@ -94,6 +102,10 @@ InspectorPanel {
     function focusTextEditor() {
         if (root.toolId === "subtitle" && root.selectedSubtitle && stageLoader.status === Loader.Ready)
             (stageLoader.item as ManualSubtitleToolPanel).focusEditor();
+    }
+    function showSubtitleStyle() {
+        if (root.toolId === "subtitle" && stageLoader.status === Loader.Ready)
+            (stageLoader.item as ManualSubtitleToolPanel).currentTab = "style";
     }
     function openExpandedTextEditor(findReplace) {
         if (root.toolId === "subtitle" && root.selectedSubtitle) {
@@ -199,28 +211,48 @@ InspectorPanel {
         return qsTr("Chạy công cụ");
     }
 
-    function openVoiceDialog() {
+    function openVoiceDialog(segmentId) {
         const current = root.currentSubtitleIndex >= 0 && root.currentSubtitleIndex < root.subtitleSegments.length
             ? root.subtitleSegments[root.currentSubtitleIndex] : null;
-        const configuration = AppController.manualVoiceConfiguration(current
-            ? String(current.segment_id || "") : "");
+        const configuration = AppController.manualVoiceConfiguration(segmentId
+            || (current ? String(current.segment_id || "") : ""));
         voiceDialogLoader.invoke("openForVoice", [
             Boolean(configuration.hasPublishedVoice),
-            configuration
+            Object.assign({}, configuration, {singleSentence: Boolean(segmentId)})
         ]);
     }
 
-    function openBackgroundMusicLinkDialog() {
-        backgroundMusicLinkDialogLoader.invoke("open", []);
+    function setAudioLevel(trackId, value) {
+        if (!root.canSetAudioLevel(trackId))
+            return;
+        if (trackId === "source-audio")
+            AppController.originalVolume = value;
+        else if (trackId === "voice" && root.hasPublishedVoice)
+            AppController.ttsVolume = value;
+        else
+            return;
+        root.scheduleSave();
     }
 
-    function hasCurrentCache(requestedToolId) {
+    function canSetAudioLevel(trackId) {
+        return root.editable && !root.taskQueued && !root.audioTracks.some(track => track.track_id === trackId && track.locked);
+    }
+
+    function openBackgroundMusicLinkDialog() {
+        backgroundMusicLinkDialogLoader.invoke("openForTimeline", [Math.round(root.playheadSeconds * 1000)]);
+    }
+
+    function stateForTool(requestedToolId) {
         for (let index = 0; index < root.toolModel.length; ++index) {
             const item = root.toolModel[index]
             if (String(item.toolId || "") === requestedToolId)
-                return Boolean(item.cacheHit)
+                return item
         }
-        return false
+        return {}
+    }
+
+    function hasCurrentCache(requestedToolId) {
+        return Boolean(stateForTool(requestedToolId).cacheHit)
     }
 
     Text {

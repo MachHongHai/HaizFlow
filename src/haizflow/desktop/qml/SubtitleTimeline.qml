@@ -24,6 +24,10 @@ Rectangle {
     property string positionPointOwner: ""
     property var notes: []
     property bool mediaCommandsEnabled: false
+    property bool quickActions: false
+    property bool quickVoiceAvailable: false
+    property bool quickVoiceAllowed: false
+    property bool quickVoicePublished: false
     property var mediaStateForClip: null
     property bool sourceAudioEditable: false
     property Item draggedPositionMark: null
@@ -86,6 +90,12 @@ Rectangle {
     signal sourceAudioDetachRequested(string id)
     signal resultSplitRequested(string clipId, int timeMs)
     signal resultDeleteRequested(string clipId)
+    signal trackVolumeRequested(string trackId, Item anchor)
+    signal clipVolumeRequested(string clipId, Item anchor)
+    signal clipMuteRequested(string clipId, bool muted)
+    signal clipPropertiesRequested(string clipId)
+    signal clipPointRequested(string clipId, bool remove)
+    signal subtitleActionRequested(string action, string segmentId)
 
     readonly property real trackLeft: groupedTracks ? 176 : 140
     readonly property real usableWidth: Math.max(1, timelineFlick.width - trackLeft - 8)
@@ -173,6 +183,7 @@ Rectangle {
         positionPointMenu.close();
         noteMenu.close();
         mediaClipMenu.close();
+        cueMenu.close();
         legacySourceMenu.close();
     }
 
@@ -259,32 +270,119 @@ Rectangle {
     TopBarPopupMenu {
         id: mediaClipMenu
         property string clipId: ""
+        property Item opener: null
         property bool missing: false
-        menuContentWidth: 178
+        readonly property var targetClip: root.editorClips[root.clipIndicesById[clipId]] || ({})
+        readonly property var track: root.trackById(String(targetClip.track_id || ""))
+        readonly property bool editable: root.mediaCommandsEnabled && !track.locked && !!targetClip.clip_id
+        readonly property bool hasSound: root.hasClipSound(targetClip)
+        readonly property bool visual: root.visualLayer(String(targetClip.track_id || ""))
+        readonly property int localMs: Math.round(root.position * 1000) - Number(targetClip.start_ms || 0)
+        readonly property var points: visible && visual ? PositionKeyframes.times(targetClip) : []
+        readonly property int point: PositionKeyframes.near(points, localMs)
+        menuContentWidth: 202
 
         function openFor(id, anchor) {
             clipId = id;
+            opener = anchor;
             missing = root.mediaStateForClip && root.mediaStateForClip(id) === "missing";
+            anchor.forceActiveFocus(Qt.MouseFocusReason);
             popup(anchor, 0, anchor.height);
         }
 
         onClosed: {
             clipId = "";
+            opener = null;
             missing = false;
+        }
+        onTargetClipChanged: if (visible && !targetClip.clip_id) close()
+
+        AppMenuItem {
+            objectName: "timelineClipPropertiesAction"
+            text: qsTr("Thuộc tính lớp")
+            iconGlyph: IconCatalog.glyph("edit")
+            collapsed: !root.quickActions || !(mediaClipMenu.visual || mediaClipMenu.targetClip.track_id === "titles"
+                || mediaClipMenu.hasSound)
+            onTriggered: root.clipPropertiesRequested(mediaClipMenu.clipId)
+        }
+        AppMenuItem {
+            objectName: "timelineClipVolumeAction"
+            text: qsTr("Âm lượng đoạn…")
+            iconGlyph: IconCatalog.glyph("volume")
+            collapsed: !root.quickActions || !mediaClipMenu.hasSound
+            enabled: mediaClipMenu.editable && !mediaClipMenu.missing
+            onTriggered: root.clipVolumeRequested(mediaClipMenu.clipId, mediaClipMenu.opener)
+        }
+        AppMenuItem {
+            objectName: "timelineClipMuteAction"
+            text: mediaClipMenu.targetClip.muted ? qsTr("Bật tiếng đoạn") : qsTr("Tắt tiếng đoạn")
+            iconGlyph: IconCatalog.glyph(mediaClipMenu.targetClip.muted ? "volume" : "muted")
+            collapsed: !root.quickActions || !mediaClipMenu.hasSound
+            enabled: mediaClipMenu.editable && !mediaClipMenu.missing
+            onTriggered: root.clipMuteRequested(mediaClipMenu.clipId, !mediaClipMenu.targetClip.muted)
+        }
+        AppMenuItem {
+            objectName: "timelineClipPointAction"
+            text: mediaClipMenu.point >= 0 ? qsTr("Xóa điểm tại đầu phát") : qsTr("Đặt điểm tại đầu phát")
+            collapsed: !root.quickActions || !mediaClipMenu.visual
+            enabled: mediaClipMenu.editable && root.positionPointsEditable && !mediaClipMenu.missing
+                && mediaClipMenu.localMs >= 0 && mediaClipMenu.localMs < Number(mediaClipMenu.targetClip.duration_ms || 0)
+                && (mediaClipMenu.point >= 0 || mediaClipMenu.points.length < 32)
+            onTriggered: root.clipPointRequested(mediaClipMenu.clipId, mediaClipMenu.point >= 0)
         }
 
         AppMenuItem {
             text: qsTr("Tìm lại tệp…")
             iconGlyph: IconCatalog.glyph("folder")
             collapsed: !mediaClipMenu.missing
-            enabled: root.mediaCommandsEnabled && mediaClipMenu.missing
+            enabled: mediaClipMenu.editable && mediaClipMenu.missing
             onTriggered: root.clipRelinkRequested(mediaClipMenu.clipId)
         }
         AppMenuItem {
             text: qsTr("Xóa đoạn")
             iconGlyph: IconCatalog.glyph("delete")
-            enabled: root.mediaCommandsEnabled
+            enabled: mediaClipMenu.editable
             onTriggered: root.clipDeleteRequested(mediaClipMenu.clipId)
+        }
+    }
+
+    TopBarPopupMenu {
+        id: cueMenu
+        objectName: "timelineCueMenu"
+        property string segmentId: ""
+        readonly property bool targetPresent: !visible || root.segments.some(cue => String(cue.segment_id || "") === segmentId)
+        menuContentWidth: 242
+        maximumMenuWidth: 250
+        onClosed: segmentId = ""
+        onTargetPresentChanged: if (!targetPresent) close()
+
+        function openFor(cue, anchor) {
+            segmentId = String(cue.segment_id || "");
+            if (!segmentId)
+                return;
+            anchor.forceActiveFocus(Qt.MouseFocusReason);
+            popup(anchor, 0, anchor.height);
+        }
+
+        AppMenuItem {
+            objectName: "timelineCueTextAction"
+            text: qsTr("Sửa nội dung")
+            iconGlyph: IconCatalog.glyph("edit")
+            enabled: root.mediaCommandsEnabled && !root.trackById("subtitles").locked
+            onTriggered: root.subtitleActionRequested("text", cueMenu.segmentId)
+        }
+        AppMenuItem {
+            text: qsTr("Kiểu phụ đề")
+            iconGlyph: IconCatalog.glyph("text")
+            enabled: root.mediaCommandsEnabled && !root.trackById("subtitles").locked
+            onTriggered: root.subtitleActionRequested("style", cueMenu.segmentId)
+        }
+        AppMenuItem {
+            objectName: "timelineCueVoiceAction"
+            text: root.quickVoicePublished ? qsTr("Tạo lại giọng cho câu này…") : qsTr("Tạo giọng cho câu này…")
+            iconGlyph: IconCatalog.glyph("volume")
+            enabled: root.mediaCommandsEnabled && root.quickVoiceAllowed && !root.dialogueLocked
+            onTriggered: root.subtitleActionRequested("voice", cueMenu.segmentId)
         }
     }
 
@@ -294,6 +392,25 @@ Rectangle {
 
     function visualLayer(trackId) {
         return /^manual-(image|video)-/.test(String(trackId || ""));
+    }
+
+    function hasClipSound(clip) {
+        const metadata = clip.metadata || {};
+        return /^manual-audio-/.test(String(clip.track_id || "")) || clip.track_id === "music"
+            || (clip.kind === "video" && Boolean(metadata.has_audio) && !metadata.audio_detached);
+    }
+
+    function layerTitle(track) {
+        if (track.track_id === "overlays")
+            return qsTr("Watermark");
+        if (track.track_id === "titles")
+            return qsTr("Chữ");
+        const name = I18n.progressDetail(String(track.name || ""));
+        if (!root.quickActions || track.kind !== "ocr" || track.track_id === "ocr-source")
+            return name;
+        const clip = (root.clipsByTrack[track.track_id] || [])[0];
+        return clip && (clip.metadata || {}).removal_mode === "patch"
+            ? qsTr("Vá nền · %1").arg(name) : qsTr("Làm mờ · %1").arg(name);
     }
 
     function groupLabel(id) {
@@ -555,7 +672,7 @@ Rectangle {
     }
     function revealSelectedClip() {
         const clip = editorClips[clipIndicesById[selectedClipIds[0]]];
-        if (clip && (groupedTracks || /^manual-(image|video|audio)-/.test(String(clip.track_id))))
+        if (clip && (groupedTracks || clip.track_id === "music" || /^manual-(image|video|audio)-/.test(String(clip.track_id))))
             revealTrack(String(clip.track_id));
     }
 
@@ -894,6 +1011,8 @@ Rectangle {
                         readonly property int visualOrder: root.visualLayerRows.findIndex(row => row.id === trackId)
                         readonly property bool combinedVoice: trackId === "voice"
                         readonly property bool addedMediaLayer: /^manual-(image|video|audio)-/.test(trackId)
+                        readonly property bool hasMediaMenu: addedMediaLayer || trackId === "music"
+                            || (root.quickActions && trackId === "titles")
                         readonly property bool canEditClips: trackId !== "overlays" && !modelData.locked
                         readonly property bool canMoveClips: canEditClips && trackId !== "result"
                         readonly property var clips: TimelineViewport.intersect(root.clipIntervalIndices[trackId],
@@ -921,10 +1040,7 @@ Rectangle {
                             width: root.trackLeft - 4
                             height: parent.height
                             z: 8
-                            title: layerTrack.trackId === "overlays"
-                                ? qsTr("Watermark")
-                                : layerTrack.trackId === "titles" ? qsTr("Chữ")
-                                : I18n.progressDetail(String(layerTrack.modelData.name || ""))
+                            title: root.layerTitle(layerTrack.modelData)
                             legacyReadOnly: layerTrack.trackId === "overlays" || layerTrack.trackId === "result"
                             kind: String(layerTrack.modelData.kind || "")
                             showKindIcon: root.groupedTracks
@@ -958,6 +1074,13 @@ Rectangle {
                             onLockToggled: root.trackStateRequested(layerTrack.trackId, "locked", !locked)
                             onRenameRequested: root.trackRenameRequested(layerTrack.trackId, title)
                             muted: Boolean(layerTrack.modelData.muted)
+                            quickActions: root.quickActions && audioTrack && !layerTrack.combinedVoice
+                            quickEditable: root.mediaCommandsEnabled && !locked
+                            quickVolumeAvailable: quickActions && ((layerTrack.trackId === "source-audio"
+                                && (root.clipsByTrack[layerTrack.trackId] || []).some(clip => clip.enabled))
+                                || ((layerTrack.trackId === "music" || layerTrack.trackId.startsWith("manual-audio-"))
+                                    && (root.clipsByTrack[layerTrack.trackId] || []).length === 1))
+                            onVolumeRequested: anchor => root.trackVolumeRequested(layerTrack.trackId, anchor)
                             selected: String(AppController.manualEditorDocumentModel.selectedTrackId || "")
                                 === layerTrack.trackId
                             onSelectedRequested: root.trackSelected(layerTrack.trackId)
@@ -1015,22 +1138,27 @@ Rectangle {
                                     : String(modelData.kind || "") === "voice"
                                         ? Theme.success : Theme.interactiveOutline
                                 opacity: Boolean(modelData.enabled) && Boolean(layerTrack.modelData.visible) ? 1 : 0.45
-                                activeFocusOnTab: layerTrack.addedMediaLayer
+                                activeFocusOnTab: layerTrack.hasMediaMenu
                                 Accessible.role: Accessible.Button
-                                Accessible.ignored: !layerTrack.addedMediaLayer
+                                Accessible.ignored: !layerTrack.hasMediaMenu
                                 Accessible.selected: selected
                                 Accessible.name: linked ? qsTr("%1 · Đã liên kết").arg(String(modelData.name || ""))
                                     : String(modelData.name || "")
                                 Accessible.onPressAction: root.clipSelected(clipId, false)
                                 Keys.onReturnPressed: root.clipSelected(clipId, false)
                                 Keys.onPressed: event => {
-                                    if (layerTrack.addedMediaLayer && layerTrack.canEditClips && root.mediaCommandsEnabled
+                                    if (layerTrack.hasMediaMenu && (root.quickActions
+                                            || (layerTrack.canEditClips && root.mediaCommandsEnabled))
                                             && (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10
                                                 && (event.modifiers & Qt.ShiftModifier)))) {
-                                        if (!editorClip.selected) root.clipSelected(editorClip.clipId, false);
                                         mediaClipMenu.openFor(editorClip.clipId, editorClip);
                                         event.accepted = true;
                                     }
+                                }
+                                TapHandler {
+                                    enabled: root.quickActions && layerTrack.hasMediaMenu
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: mediaClipMenu.openFor(editorClip.clipId, editorClip)
                                 }
 
                                 onModelDataChanged: {
@@ -1126,7 +1254,7 @@ Rectangle {
 
                                 Loader {
                                     active: root.mediaCommandsEnabled && editorClip.selected && layerTrack.canEditClips
-                                        && layerTrack.addedMediaLayer && editorClip.width >= 58
+                                        && layerTrack.hasMediaMenu && editorClip.width >= 58
                                         && !editorClip.modelData.muted && (editorClip.modelData.kind === "audio"
                                             || (!!(editorClip.modelData.metadata || {}).has_audio
                                                 && !(editorClip.modelData.metadata || {}).audio_detached))
@@ -1188,7 +1316,8 @@ Rectangle {
                                     anchors.fill: parent
                                     anchors.leftMargin: 8
                                     anchors.rightMargin: 8
-                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    acceptedButtons: root.quickActions && layerTrack.hasMediaMenu
+                                        ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
                                     cursorShape: !layerTrack.canEditClips
                                         ? Qt.ForbiddenCursor : layerTrack.canMoveClips ? Qt.SizeAllCursor : Qt.PointingHandCursor
                                     preventStealing: true
@@ -1196,7 +1325,7 @@ Rectangle {
                                         if (mouse.button !== Qt.RightButton || !editorClip.selected)
                                             root.clipSelected(editorClip.clipId, false);
                                         if (mouse.button === Qt.RightButton) {
-                                            if (layerTrack.addedMediaLayer && layerTrack.canEditClips
+                                            if (layerTrack.hasMediaMenu && layerTrack.canEditClips
                                                     && root.mediaCommandsEnabled) {
                                                 mediaClipMenu.openFor(editorClip.clipId, editorClip);
                                                 return;
@@ -1509,6 +1638,12 @@ Rectangle {
                     studioStyle: root.groupedTracks
                     secondaryAudioTrack: true
                     secondaryMuted: Boolean(root.trackById("voice").muted)
+                    quickActions: root.quickActions
+                    quickAudioAvailable: root.quickVoiceAvailable
+                    quickEditable: root.mediaCommandsEnabled && !locked
+                    secondaryEditable: root.mediaCommandsEnabled && !root.trackById("voice").locked
+                    quickVolumeAvailable: root.quickActions && (root.quickVoiceAvailable || root.quickVoicePublished)
+                    onVolumeRequested: anchor => root.trackVolumeRequested("voice", anchor)
                     canManageTrack: root.mediaCommandsEnabled
                     canRenameTrack: false
                     locked: root.dialogueLocked
@@ -1565,6 +1700,7 @@ Rectangle {
                         )
                         radius: Theme.radiusTiny
                         color: Theme.interactiveMuted
+                        opacity: !root.quickActions || root.trackById("subtitles").visible ? 1 : 0.45
                         border.width: sourceIndex === root.selectedIndex ? 2 : 1
                         border.color: sourceIndex === root.selectedIndex ? Theme.focus : Theme.interactiveOutline
                         z: editingTiming || sourceIndex === root.selectedIndex ? 3 : 2
@@ -1580,6 +1716,18 @@ Rectangle {
                         }
 
                         Keys.onReturnPressed: root.segmentSelected(sourceIndex)
+                        Keys.onPressed: event => {
+                            if (root.quickActions && (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10
+                                    && (event.modifiers & Qt.ShiftModifier)))) {
+                                cueMenu.openFor(clip.modelData, clip);
+                                event.accepted = true;
+                            }
+                        }
+                        TapHandler {
+                            enabled: root.quickActions
+                            acceptedButtons: Qt.RightButton
+                            onTapped: cueMenu.openFor(clip.modelData, clip)
+                        }
 
                         function pointerInCanvas(area, mouse) {
                             return area.mapToItem(timelineCanvas, mouse.x, mouse.y).x;

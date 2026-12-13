@@ -23,6 +23,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QAudioFormat, QAudioOutput, QAudioSink, QMediaDevices, QMediaPlayer
 
 from haizflow.config import TMP_DIR
+from haizflow.core.audio_ducking import envelope as ducking_envelope
 from haizflow.core.interval_index import IntervalIndex
 from haizflow.services.subtitle_identity import voice_source_indices
 from haizflow.utils.ffmpeg import _binary
@@ -90,9 +91,10 @@ def mix_frames(tracks, cursor, count, volumes, muted_ids=frozenset()):
             end = min(end, clip_frames - offset)
         if end <= begin:
             continue
-        gain = float(volumes[track["kind"]]) * float(track.get("gain", 1.0))
+        gain = float(track["absolute_gain"] if "absolute_gain" in track
+                     else volumes[track["kind"]] * track.get("gain", 1.0))
         if track.get("loop"):
-            indices = np.arange(offset + begin, offset + end) % len(samples)
+            indices = (np.arange(offset + begin, offset + end) + track.get("loop_offset_frames", 0)) % len(samples)
             chunk = samples[indices].astype(np.float32)
         else:
             chunk = samples[offset + begin:offset + end].astype(np.float32)
@@ -110,27 +112,12 @@ def mix_frames(tracks, cursor, count, volumes, muted_ids=frozenset()):
             if low < high:
                 envelope[low - begin:high - begin] = 0
         if track.get("duck_ranges"):
-            timeline = np.arange(cursor + begin, cursor + end, dtype=np.float32)
             reduction = float(track.get("duck_gain", 1.0))
             attack = max(1, int(track.get("duck_attack_frames") or 1))
             release = max(1, int(track.get("duck_release_frames") or 1))
-            duck_envelope = np.ones((end - begin,), dtype=np.float32)
             ranges = (track["_duck_index"].intersect(cursor + begin, cursor + end)
                       if "_duck_index" in track else track["duck_ranges"])
-            for voice_start, voice_end in ranges:
-                if cursor + end <= voice_start - attack or cursor + begin >= voice_end + release:
-                    continue
-                attack_gain = 1.0 - (1.0 - reduction) * np.clip(
-                    (timeline - (voice_start - attack)) / attack, 0.0, 1.0
-                )
-                release_gain = reduction + (1.0 - reduction) * np.clip(
-                    (timeline - voice_end) / release, 0.0, 1.0
-                )
-                range_gain = np.where(timeline < voice_start, attack_gain,
-                    np.where(timeline <= voice_end, reduction, release_gain))
-                active = (timeline >= voice_start - attack) & (timeline <= voice_end + release)
-                duck_envelope = np.minimum(duck_envelope, np.where(active, range_gain, 1.0))
-            envelope *= duck_envelope
+            envelope *= ducking_envelope(cursor + begin, end - begin, ranges, reduction, attack, release)
         result[begin:end] += chunk * envelope[:, None]
     return np.clip(result, -32768, 32767).astype("<i2").tobytes()
 
@@ -750,6 +737,7 @@ class ManualPreviewAudioController(QObject):
                     for clip in audio_clips
                 ],
                 "assets": {name: file_identity(path) for name, path in asset_inputs.items()},
+                "ducked_clips": [clip.clip_id for clip in audio_clips if clip.metadata.get("duck_with_voice")],
                 **({"primary_mute_windows": source_mute_windows} if source_mute_windows else {}),
                 "ducking": (
                     document.audio_ducking_enabled,
@@ -841,13 +829,12 @@ class ManualPreviewAudioController(QObject):
                     music_samples = self._decode(music, generation=generation)
                     source_in = int((music_clip.source_in_ms if music_clip else 0) * RATE / 1000)
                     music_samples = music_samples[source_in:]
-                    baseline = max(1, int(video.background_music_volume or 100))
                     tracks.append({
                         "id": "music",
                         "kind": "music",
                         "start": int((music_clip.start_ms if music_clip else 0) * RATE / 1000),
                         "loop": bool(music_clip.loop) if music_clip else True,
-                        "gain": (music_clip.volume_percent / baseline) if music_clip else 1.0,
+                        **({"absolute_gain": music_clip.volume_percent / 100} if music_clip else {}),
                         "duration_frames": int((music_clip.duration_ms if music_clip else 0) * RATE / 1000),
                         "fade_in_frames": int((music_clip.fade_in_ms if music_clip else 0) * RATE / 1000),
                         "fade_out_frames": int((music_clip.fade_out_ms if music_clip else 0) * RATE / 1000),
@@ -901,7 +888,11 @@ class ManualPreviewAudioController(QObject):
                         "fade_in_frames": int(clip.fade_in_ms * RATE / 1000),
                         "fade_out_frames": int(clip.fade_out_ms * RATE / 1000),
                         "gain": clip.volume_percent / 100,
-                        "samples": samples[int(clip.source_in_ms * RATE / 1000):],
+                        "loop": clip.loop and clip.kind == "audio",
+                        "loop_offset_frames": clip.source_in_ms * RATE // 1000,
+                        "duck_with_voice": bool(clip.metadata.get("duck_with_voice")),
+                        "samples": samples if clip.loop and clip.kind == "audio"
+                            else samples[int(clip.source_in_ms * RATE / 1000):],
                     })
                 if generation != self._generation:
                     return generation, [], ""
@@ -973,13 +964,15 @@ class ManualPreviewAudioController(QObject):
                             clip_path, duration, fit, generation=generation, content_signature=signature)
                         tracks.append(track)
                         self._progress_ready.emit((generation, .15 + .8 * (index + 1) / max(1, len(segments))))
-                if document and document.audio_ducking_enabled:
+                if document and (document.audio_ducking_enabled or any(track.get("duck_with_voice") for track in tracks)):
                     voice_ranges = [
                         (track["start"], track["start"] + int(track.get("duration_frames") or len(track["samples"])))
                         for track in tracks if track["kind"] == "voice"
                     ]
                     for track in tracks:
-                        if track["kind"] != "music":
+                        if not track.get("duck_with_voice") and not (
+                            document.audio_ducking_enabled and track["kind"] == "music"
+                        ):
                             continue
                         track["duck_ranges"] = voice_ranges
                         track["duck_gain"] = 10 ** (document.audio_ducking_reduction_db / 20.0)

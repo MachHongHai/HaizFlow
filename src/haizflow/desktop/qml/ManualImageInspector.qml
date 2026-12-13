@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
 
@@ -17,12 +18,20 @@ ColumnLayout {
     readonly property var mediaMetadata: clipData.metadata || ({})
     readonly property bool video: clipData.kind === "video"
     readonly property bool audio: clipData.kind === "audio"
+    readonly property bool canTransform: editable && positionEditable
+    readonly property bool hasAudioControls: audio || (video && Boolean(mediaMetadata.has_audio) && !mediaMetadata.audio_detached)
     signal transformEdited(var patch)
     signal orderEdited(int direction)
     signal deleteRequested()
     signal audioEdited(var patch)
     signal removePositionPoint(int timeMs)
     signal seekPositionPoint(int timeMs)
+
+    function resetTransform() {
+        root.transformEdited({position_x_percent: root.video ? 82 : 50,
+            position_y_percent: root.video ? 22 : 50, scale_x_percent: 100,
+            rotation_degrees: 0, opacity_percent: 100});
+    }
 
     spacing: Theme.space8
     RowLayout {
@@ -31,6 +40,7 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: root.audio ? qsTr("Đoạn âm thanh") : root.video ? qsTr("Video chèn") : qsTr("Lớp ảnh")
+            elide: Text.ElideRight
             font.family: Theme.fontFamily
             font.pixelSize: TypeScale.control
             font.weight: Font.DemiBold
@@ -64,27 +74,52 @@ ColumnLayout {
             onClicked: root.deleteRequested()
         }
     }
-    InspectorClipSummary {
+    Pane {
         Layout.fillWidth: true
-        clipData: root.clipData
+        Layout.minimumWidth: 0
+        padding: root.video ? Theme.space8 : 0
+        background: Rectangle {
+            visible: root.video
+            radius: Theme.radius
+            color: Theme.surface
+            border.color: Theme.divider
+        }
+        contentItem: InspectorClipSummary {
+            stacked: root.video
+            clipData: root.clipData
+        }
     }
-    Text {
+    RowLayout {
         Layout.fillWidth: true
         Layout.topMargin: Theme.space4
         visible: !root.audio
-        text: qsTr("Biến đổi")
-        color: Theme.text
-        font.family: Theme.fontFamily
-        font.pixelSize: TypeScale.control
-        font.weight: Font.DemiBold
+        Text {
+            Layout.fillWidth: true
+            text: qsTr("Biến đổi")
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: TypeScale.control
+            font.weight: Font.DemiBold
+        }
+        StudioIconButton {
+            objectName: "manualVideoResetTransform"
+            visible: root.video
+            enabled: root.canTransform
+            iconName: "reset"
+            controlSize: 28
+            toolTipText: qsTr("Đặt lại biến đổi")
+            showToolTip: true
+            onClicked: root.resetTransform()
+        }
     }
     GridLayout {
         visible: !root.audio
         Layout.fillWidth: true
         columns: 2
-        columnSpacing: Theme.space8
+        uniformCellWidths: root.video
+        columnSpacing: root.video ? Theme.space12 : Theme.space8
         rowSpacing: Theme.space8
-        enabled: root.editable && root.positionEditable
+        enabled: root.canTransform
 
         InspectorValueField {
             Layout.fillWidth: true
@@ -127,16 +162,22 @@ ColumnLayout {
             onValueModified: value => root.transformEdited({opacity_percent: 100 - value})
         }
         StudioButton {
+            visible: !root.video
             Layout.columnSpan: 2
             Layout.alignment: Qt.AlignLeft
             text: qsTr("Đặt lại biến đổi")
             iconName: "reset"
             leadingIconWithText: true
             variant: "ghost"
-            onClicked: root.transformEdited({position_x_percent: root.video ? 82 : 50,
-                position_y_percent: root.video ? 22 : 50, scale_x_percent: 100,
-                rotation_degrees: 0, opacity_percent: 100})
+            onClicked: root.resetTransform()
         }
+    }
+    Rectangle {
+        visible: root.video
+        Layout.fillWidth: true
+        Layout.preferredHeight: 1
+        Layout.topMargin: Theme.space4
+        color: Theme.divider
     }
     Loader {
         Layout.fillWidth: true
@@ -146,14 +187,22 @@ ColumnLayout {
             ManualPositionControls {
                 clipData: root.clipData
                 playheadMs: root.playheadMs
-                editable: root.editable && root.positionEditable
+                editable: root.canTransform
+                compact: root.video
                 onRemoveRequested: timeMs => root.removePositionPoint(timeMs)
                 onSeekRequested: timeMs => root.seekPositionPoint(timeMs)
             }
         }
     }
+    Rectangle {
+        visible: root.video && root.hasAudioControls
+        Layout.fillWidth: true
+        Layout.preferredHeight: 1
+        Layout.topMargin: Theme.space4
+        color: Theme.divider
+    }
     Loader {
-        active: root.audio || (root.video && Boolean(root.mediaMetadata.has_audio) && !root.mediaMetadata.audio_detached)
+        active: root.hasAudioControls
         visible: active
         Layout.fillWidth: true
         sourceComponent: Component {

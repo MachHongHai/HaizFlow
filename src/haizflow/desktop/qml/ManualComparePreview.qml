@@ -49,6 +49,7 @@ Rectangle {
     property bool comparing: false
     readonly property bool compactMonitor: width < 480
     signal compareToggled()
+    signal mixLevelRequested(Item anchor)
     property string activeMonitor: "result"
     property bool synchronizedPlayback: false
     property bool fullscreenResult: true
@@ -727,7 +728,8 @@ Rectangle {
                 visible: !root.comparing && !root.compactMonitor
                 enabled: transportButton.enabled
                 iconName: (transport.source ? root.inputAudioMuted : root.resultAudioMuted) ? "muted" : "volume"
-                toolTipText: qsTr("Bật hoặc tắt tiếng")
+                toolTipText: (transport.source ? root.inputAudioMuted : root.resultAudioMuted)
+                    ? qsTr("Bật tiếng xem trước") : qsTr("Chỉ tắt tiếng xem trước")
                 showToolTip: true
                 onClicked: {
                     if (transport.source)
@@ -862,9 +864,10 @@ Rectangle {
                 }
                 StudioIconButton {
                     id: seekMenuButton
+                    objectName: "manualPreviewOptionsButton"
                     property bool menuWasOpen: false
                     iconName: "more"
-                    toolTipText: qsTr("Tùy chọn tua")
+                    toolTipText: qsTr("Tùy chọn xem trước")
                     showToolTip: true
                     enabled: transportButton.enabled
                     onPressed: menuWasOpen = seekMenu.visible
@@ -877,7 +880,14 @@ Rectangle {
                     onEnabledChanged: if (!enabled) seekMenu.close()
                     TopBarPopupMenu {
                         id: seekMenu
-                        menuContentWidth: 174
+                        menuContentWidth: 202
+                        AppMenuItem {
+                            objectName: "manualPreviewMixLevelAction"
+                            collapsed: transport.source
+                            text: qsTr("Âm thanh bản dựng…")
+                            iconGlyph: IconCatalog.glyph("volume")
+                            onTriggered: root.mixLevelRequested(seekMenuButton)
+                        }
                         AppMenuItem {
                             text: qsTr("Lùi một khung hình")
                             enabled: root.frameRate > 0
@@ -899,7 +909,7 @@ Rectangle {
                         AppMenuItem {
                             collapsed: root.comparing || !root.compactMonitor
                             text: (transport.source ? root.inputAudioMuted : root.resultAudioMuted)
-                                ? qsTr("Bật tiếng") : qsTr("Tắt tiếng")
+                                ? qsTr("Bật tiếng xem trước") : qsTr("Chỉ tắt tiếng xem trước")
                             onTriggered: transport.source ? inputPane.muteRequested() : resultPane.muteRequested()
                         }
                         AppMenuItem {
@@ -1224,7 +1234,8 @@ Rectangle {
                     StudioIconButton {
                         iconName: (root.fullscreenResult ? root.resultAudioMuted : root.inputAudioMuted)
                             ? "muted" : "volume"
-                        toolTipText: qsTr("Bật hoặc tắt tiếng")
+                        toolTipText: (root.fullscreenResult ? root.resultAudioMuted : root.inputAudioMuted)
+                            ? qsTr("Bật tiếng xem trước") : qsTr("Chỉ tắt tiếng xem trước")
                         onClicked: root.togglePaneAudio(!root.fullscreenResult)
                     }
                     PlaybackSpeedButton {
@@ -1779,7 +1790,7 @@ Rectangle {
                 }
                 StudioIconButton {
                     iconName: pane.muted ? "muted" : "volume"
-                    toolTipText: pane.muted ? qsTr("Bật tiếng") : qsTr("Tắt tiếng")
+                    toolTipText: pane.muted ? qsTr("Bật tiếng xem trước") : qsTr("Chỉ tắt tiếng xem trước")
                     onClicked: pane.muteRequested()
                 }
                 StudioIconButton {

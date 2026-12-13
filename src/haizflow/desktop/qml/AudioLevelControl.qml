@@ -7,6 +7,8 @@ ColumnLayout {
 
     property string label: ""
     property int volume: 100
+    property int maximumVolume: 100
+    property bool live: true
     property bool adjustable: true
     property string disabledHint: ""
     signal volumeEdited(int volume)
@@ -36,18 +38,22 @@ ColumnLayout {
     }
 
     AppSlider {
+        objectName: "audioLevelSlider"
         Layout.fillWidth: true
         enabled: root.adjustable
         from: 0
-        to: 100
+        to: root.maximumVolume
+        live: root.live
         stepSize: 1
         value: root.volume
         Accessible.name: root.label
-        onValueChanged: {
-            const nextVolume = Math.round(value)
+        function publishPosition() {
+            const nextVolume = Math.round(valueAt(position));
             if (enabled && nextVolume !== root.volume)
-                root.volumeEdited(nextVolume)
+                root.volumeEdited(nextVolume);
         }
+        onMoved: if (root.live || !pressed) publishPosition()
+        onPressedChanged: if (!pressed && !root.live) publishPosition()
     }
 
     Text {

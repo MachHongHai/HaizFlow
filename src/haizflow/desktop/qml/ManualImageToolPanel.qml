@@ -3,12 +3,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "."
+import "EditorTimecode.js" as Timecode
 
 ColumnLayout {
     property var inspector
     property var controller: AppController
     id: imagePane
-    spacing: Theme.space8
+    spacing: Theme.space12
     readonly property var selectedLayer: inspector.selectedOcrLayer || ({})
     readonly property string clipId: String(selectedLayer.clip_id || "ocr-source-region")
     readonly property bool primary: Boolean(selectedLayer.primary) || clipId === "ocr-source-region"
@@ -16,6 +17,8 @@ ColumnLayout {
         ? (!controller.removeOriginalSubtitles ? "keep" : controller.originalSubtitleRemovalMode)
         : String(selectedLayer.mode || "blur")
     readonly property string draftTreatment: String(inspector.ocrModeDrafts[clipId] || appliedTreatment)
+    readonly property bool editable: inspector.editable && !inspector.taskQueued
+    readonly property bool hasDraft: inspector.ocrRegionDraft !== null || draftTreatment !== appliedTreatment
 
     function applyTreatment() {
         // Committing a region emits model notifications synchronously. Capture
@@ -25,52 +28,84 @@ ColumnLayout {
         return primary ? imagePane.controller.setManualSubtitleTreatment(treatment, region || ({}))
             : imagePane.controller.updateOcrLayer(clipId, region || ({}), treatment);
     }
-    RowLayout {
+    ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.space8
-        OcrLayerList {
+
+        SettingLabel { text: qsTr("Lớp che") }
+        RowLayout {
             Layout.fillWidth: true
-            layers: imagePane.inspector.ocrLayers
-            selectedId: imagePane.clipId
-            editable: imagePane.inspector.editable && !imagePane.inspector.taskQueued
-            onLayerSelected: function(id) { imagePane.inspector.ocrLayerSelected(id); }
-        }
-        StudioButton {
-            objectName: "addOcrLayerButton"
-            text: qsTr("Thêm lớp")
-            iconName: "add"
-            variant: "secondary"
-            enabled: imagePane.inspector.editable && !imagePane.inspector.taskQueued
-            onClicked: {
-                const id = imagePane.controller.addOcrLayer();
-                if (id.length > 0)
-                    imagePane.inspector.ocrLayerSelected(id);
+            spacing: Theme.space8
+            OcrLayerList {
+                Layout.fillWidth: true
+                layers: imagePane.inspector.ocrLayers
+                selectedId: imagePane.clipId
+                selectedTreatment: imagePane.draftTreatment
+                editable: imagePane.editable
+                onLayerSelected: id => imagePane.inspector.ocrLayerSelected(id)
+            }
+            StudioIconButton {
+                id: addLayer
+                objectName: "addOcrLayerButton"
+                iconName: "add"
+                toolTipText: qsTr("Thêm lớp che")
+                showToolTip: true
+                enabled: imagePane.editable && imagePane.inspector.maskLayerEnabled
+                property bool menuWasOpen: false
+                onPressed: menuWasOpen = maskMenu.visible
+                onClicked: {
+                    if (menuWasOpen || maskMenu.visible)
+                        maskMenu.close();
+                    else
+                        maskMenu.popup(addLayer, 0, height);
+                }
+                ManualMaskMenu {
+                    id: maskMenu
+                    onMaskRequested: mode => imagePane.inspector.maskLayerRequested(mode)
+                }
             }
         }
-    }
-    AppComboBox {
-        objectName: "ocrTreatmentSelector"
-        Layout.fillWidth: true
-        enabled: imagePane.inspector.editable && !imagePane.inspector.taskQueued
-        textRole: "label"
-        valueRole: "value"
-        model: imagePane.primary ? [
-            { "label": qsTr("Giữ nguyên"), "value": "keep" },
-            { "label": qsTr("Che · Làm mờ"), "value": "blur" },
-            { "label": qsTr("Che · Vá nền"), "value": "patch" }
-        ] : [
-            { "label": qsTr("Làm mờ"), "value": "blur" },
-            { "label": qsTr("Vá nền"), "value": "patch" }
-        ]
-        currentIndex: imagePane.primary ? (imagePane.draftTreatment === "keep" ? 0
-            : imagePane.draftTreatment === "blur" ? 1 : 2)
-            : imagePane.draftTreatment === "blur" ? 0 : 1
-        onActivated: function(index) {
-            const selected = model[index]
-            if (selected)
-                imagePane.inspector.ocrModeDraftRequested(imagePane.clipId, String(selected.value || "blur"));
+        Text {
+            Layout.fillWidth: true
+            visible: Number(imagePane.selectedLayer.duration_ms || 0) > 0
+            text: qsTr("%1 – %2").arg(Timecode.label(Number(imagePane.selectedLayer.start_ms || 0)))
+                .arg(Timecode.label(Number(imagePane.selectedLayer.start_ms || 0) + Number(imagePane.selectedLayer.duration_ms || 0)))
+            color: Theme.textMuted
+            font.family: Theme.fontFamily
+            font.pixelSize: TypeScale.metadata
         }
     }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Theme.space8
+        SettingLabel { text: qsTr("Cách che") }
+        SegmentedControl {
+            objectName: "ocrTreatmentSelector"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            enabled: imagePane.editable
+            options: (imagePane.primary ? [{label: qsTr("Giữ nguyên"), value: "keep"}] : []).concat([
+                {label: qsTr("Làm mờ"), value: "blur"},
+                {label: qsTr("Vá nền"), value: "patch"}
+            ])
+            currentValue: imagePane.draftTreatment
+            onActivated: mode => imagePane.inspector.ocrModeDraftRequested(imagePane.clipId, mode)
+        }
+        Text {
+            Layout.fillWidth: true
+            text: imagePane.selectedLayer.pending
+                ? qsTr("Kéo khung đến vùng cần che, rồi bấm Áp dụng.")
+                : imagePane.draftTreatment === "patch" ? qsTr("Lấp vùng che bằng nền lân cận.")
+                : imagePane.draftTreatment === "blur" ? qsTr("Làm mờ hình bên trong khung.")
+                : qsTr("Giữ phụ đề gốc trong vùng nhận diện.")
+            color: Theme.textMuted
+            font.family: Theme.fontFamily
+            font.pixelSize: TypeScale.metadata
+            wrapMode: Text.WordWrap
+        }
+    }
+
     Flow {
         Layout.fillWidth: true
         spacing: Theme.space8
@@ -78,14 +113,14 @@ ColumnLayout {
             visible: imagePane.primary && Number((imagePane.controller.reviewPreviewMedia.detectedOcrRegion || {}).width_percent || 0) > 0
             text: qsTr("Khôi phục vùng nhận diện")
             variant: "secondary"
-            enabled: imagePane.inspector.editable && !imagePane.inspector.taskQueued
+            enabled: imagePane.editable
             onClicked: imagePane.inspector.restoreDetectedOcrRegion()
         }
         StudioButton {
-            visible: imagePane.inspector.ocrRegionDraft !== null || imagePane.draftTreatment !== imagePane.appliedTreatment
+            visible: imagePane.hasDraft
             text: qsTr("Bỏ thay đổi")
-            variant: "secondary"
-            enabled: imagePane.inspector.editable && !imagePane.inspector.taskQueued
+            variant: "ghost"
+            enabled: imagePane.editable
             onClicked: imagePane.inspector.ocrRegionDiscardRequested()
         }
     }

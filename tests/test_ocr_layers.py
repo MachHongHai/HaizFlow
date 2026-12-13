@@ -99,6 +99,25 @@ def test_layers_have_independent_geometry_modes_and_timing_and_survive_save(tmp_
     assert loaded.schema_version == 3
 
 
+def test_add_mask_at_playhead_preserves_existing_layers_and_rejects_old_source():
+    value = document()
+    host, history = host_for(value)
+    host.addOcrLayer = lambda mode, start: HaizFlowController.addOcrLayer(host, mode, start)
+    host._manual_visual_owner = lambda video_id, key: video_id == value.video_id and key == "current"
+    assert not HaizFlowController.addManualMaskLayer(host, value.video_id, "old", "patch", 1250)
+    assert not HaizFlowController.addManualMaskLayer(host, value.video_id, "current", "invalid", 1250)
+    patch_id = HaizFlowController.addManualMaskLayer(host, value.video_id, "current", "patch", 1250)
+    blur_id = HaizFlowController.addManualMaskLayer(host, value.video_id, "current", "blur", 4000)
+    patch_clip = editor_documents.clip_by_id(value, patch_id)
+    blur_clip = editor_documents.clip_by_id(value, blur_id)
+    assert patch_clip.metadata["removal_mode"] == "patch" and (patch_clip.start_ms, patch_clip.duration_ms) == (1250, 2750)
+    assert blur_clip.metadata["removal_mode"] == "blur" and (blur_clip.start_ms, blur_clip.duration_ms) == (3920, 80)
+    assert all(clip.metadata["pending"] and not clip.enabled for clip in (patch_clip, blur_clip))
+    assert editor_documents.clip_by_id(value, ocr_layers.PRIMARY_CLIP).duration_ms == 4000
+    assert history.undo()
+    assert not editor_documents.clip_by_id(host._manual_editor_document.document_object, blur_id)
+
+
 def test_restore_primary_preserves_added_layers_and_keep_only_disables_primary():
     host, _ = host_for(document())
     extra = HaizFlowController.addOcrLayer(host)

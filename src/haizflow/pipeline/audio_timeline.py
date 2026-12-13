@@ -5,6 +5,9 @@ import subprocess
 import tempfile
 import time
 
+import numpy as np
+
+from haizflow.core.audio_ducking import envelope as ducking_envelope
 from haizflow.utils.audio import AudioSegment
 
 from haizflow.config import MEDIA_PROCESS_TIMEOUT_SECONDS
@@ -561,7 +564,7 @@ def build_audio_timeline(
     
     arguments = (segments, voice_parts_dir, video_id, cancellation_id, video_dur_ms,
                  window_start, window_end, output_duration_ms, output_wav_path, tts_volume, require_voice_parts,
-                 added_audio_layers)
+                 added_audio_layers, (ducking_reduction_db, ducking_attack_ms, ducking_release_ms))
     if range_ms is None and output_duration_ms >= 120000:
         from haizflow.pipeline.disk_audio_mix import DiskAudioMix
 
@@ -579,19 +582,34 @@ def build_audio_timeline(
 
 def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, cancellation_id,
                            video_dur_ms, window_start, window_end, output_duration_ms,
-                           output_wav_path, tts_volume, require_voice_parts, added_audio_layers=()):
+                           output_wav_path, tts_volume, require_voice_parts, added_audio_layers=(),
+                           added_ducking=(-12.0, 180, 420)):
+    speech = None
     for clip, asset in added_audio_layers:
         start = max(window_start, clip.start_ms)
         end = min(window_end, clip.start_ms + clip.duration_ms)
         # Keep decode allocations bounded even for long imported files.
         for part_start in range(start, end, 30_000):
             offset = part_start - clip.start_ms
-            samples = _decode_window(asset.path, clip.source_in_ms + offset,
-                min(30_000, end - part_start), cancellation_id)
+            source_offset = clip.source_in_ms + offset
+            looping = clip.kind == "audio" and clip.loop and asset.duration_ms > 0
+            if looping:
+                source_offset %= asset.duration_ms
+            samples = _decode_window(asset.path, source_offset,
+                min(30_000, end - part_start), cancellation_id, loop=looping)
             if not len(samples):
                 continue
             samples = samples + 20 * math.log10(clip.volume_percent / 100)
             samples = _window_fades(samples, offset, clip.duration_ms, clip.fade_in_ms, clip.fade_out_ms)
+            if clip.metadata.get("duck_with_voice"):
+                if speech is None:
+                    speech = [(round(float(item["start"]) * 48_000), round(float(item["end"]) * 48_000))
+                              for item in segments if bool(item.get("_voice_enabled", True))]
+                reduction, attack, release = added_ducking
+                pcm = np.asarray(samples.get_array_of_samples()).reshape(-1, samples.channels)
+                gain = ducking_envelope(part_start * 48, len(pcm), speech,
+                                        10 ** (reduction / 20), attack * 48, release * 48)
+                samples = samples._spawn(np.rint(pcm.astype(np.float64) * gain[:, None]).astype(pcm.dtype).tobytes())
             base_audio = base_audio.overlay(samples, position=part_start - window_start)
     total = len(segments)
     for idx, seg in enumerate(segments, 1):

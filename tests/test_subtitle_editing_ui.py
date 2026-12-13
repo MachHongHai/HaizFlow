@@ -201,6 +201,122 @@ SubtitleTimeline {
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, click)
         self.assertEqual(window.property("picked"), "audio-take")
 
+    def test_manual_quick_actions_target_clicked_clip_or_cue_without_moving_playhead(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+property string owner: "video-a"
+property bool locked: false
+property var request: []
+property int selects: 0
+property int level: 130
+SubtitleTimeline {
+    anchors.fill: parent
+    groupedTracks: true
+    quickActions: true
+    quickVoiceAllowed: true
+    quickVoiceAvailable: true
+    positionPointOwner: root.owner
+    mediaCommandsEnabled: true
+    positionPointsEditable: true
+    duration: 10
+    position: 0.3
+    segments: [
+        {segment_id: "cue-a", start: 0, end: 2, text: "First"},
+        {segment_id: "cue-b", start: 3, end: 5, text: "Second"}
+    ]
+    editorTracks: [
+        {track_id: "source-video", kind: "source_video", visible: true},
+        {track_id: "subtitles", kind: "subtitle", visible: true},
+        {track_id: "voice", kind: "voice", visible: true},
+        {track_id: "manual-audio-test", kind: "music", visible: true, muted: true, locked: root.locked}
+    ]
+    editorClips: [
+        {clip_id: "audio-a", track_id: "manual-audio-test", kind: "audio",
+         name: "Intro", start_ms: 0, duration_ms: 2000, enabled: true},
+        {clip_id: "audio-b", track_id: "manual-audio-test", kind: "audio",
+         name: "Cue", start_ms: 3000, duration_ms: 2000, enabled: true}
+    ]
+    onTrackStateRequested: (id, key, value) => root.request = [id, key, value]
+    onClipVolumeRequested: (id, anchor) => {
+        Qt.callLater(() => levels.openFor("clip", id, anchor));
+    }
+    onClipMuteRequested: (id, muted) => root.request = [id, muted]
+    onSubtitleActionRequested: (action, id) => root.request = [action, id]
+    onClipSelected: () => root.selects++
+    onSegmentFocused: () => root.selects++
+}
+ManualAudioQuickPopup {
+    id: levels
+    owner: root.owner
+    editable: !root.locked
+    targetClip: ({name: "Cue", track_id: "manual-audio-test", volume_percent: root.level})
+    clipTrackSilent: true
+    onLevelEdited: (target, value) => {
+        root.level = value;
+        root.request = [target, targetId, value];
+    }
+}
+''')
+
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        def click(item, button=Qt.LeftButton):
+            self.assertIsNotNone(item)
+            self.assertTrue(item.isVisible())
+            point = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+            QTest.mouseClick(window, button, Qt.NoModifier, point)
+            QTest.qWait(120)
+
+        dialogue = visual(window.contentItem(), "timelineDialogueHeader")
+        click(visual(dialogue, "trackQuickCaptionVisibility"))
+        self.assertEqual(window.property("request").toVariant(), ["subtitles", "visible", False])
+        click(visual(dialogue, "trackQuickMute"))
+        self.assertEqual(window.property("request").toVariant(), ["voice", "muted", True])
+        cue = visual(window.contentItem(), "subtitleTimelineClip-1")
+        click(cue, Qt.RightButton)
+        click(window.findChild(QQuickItem, "timelineCueVoiceAction"))
+        self.assertEqual(window.property("request").toVariant(), ["voice", "cue-b"])
+        self.assertEqual(window.property("selects"), 0)
+        audio = visual(window.contentItem(), "timelineClip-audio-b")
+        click(audio, Qt.RightButton)
+        click(window.findChild(QQuickItem, "timelineClipMuteAction"))
+        self.assertEqual(window.property("request").toVariant(), ["audio-b", True])
+
+        audio.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_F10, Qt.ShiftModifier)
+        QTest.qWait(120)
+        click(window.findChild(QQuickItem, "timelineClipVolumeAction"))
+        popup = window.findChild(QObject, "manualAudioQuickPopup")
+        self.assertTrue(popup.property("opened"))
+        self.assertEqual(popup.property("targetId"), "audio-b")
+        clip_level = popup.findChild(QQuickItem, "quickClipVolume")
+        slider = clip_level.findChild(QQuickItem, "audioLevelSlider")
+        self.assertEqual(slider.property("to"), 200)
+        slider.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Right)
+        self.assertEqual(window.property("request").toVariant(), ["clip", "audio-b", 131])
+        QTest.keyClick(window, Qt.Key_Escape)
+        QTest.qWait(120)
+        self.assertFalse(popup.property("visible"))
+        self.assertTrue(audio.hasActiveFocus())
+
+        click(audio, Qt.RightButton)
+        click(window.findChild(QQuickItem, "timelineClipVolumeAction"))
+        window.setProperty("owner", "video-b")
+        QTest.qWait(120)
+        self.assertFalse(popup.property("visible"))
+        window.setProperty("locked", True)
+        click(audio, Qt.RightButton)
+        self.assertFalse(window.findChild(QQuickItem, "timelineClipMuteAction").isEnabled())
+        self.assertFalse(window.findChild(QQuickItem, "timelineClipVolumeAction").isEnabled())
+
     def test_dialog_save_stays_open_and_footer_does_not_move_across_segments(self):
         window = self.create_window('''
 QtObject {
@@ -444,11 +560,14 @@ ManualInsertTools {
     sourceKey: "source"
     timeMs: 2500
     titleEnabled: true
+    maskEnabled: true
     property bool titleOpened: false
     property string activeLayer: ""
+    property var masks: []
     onSubtitleAdded: id => { activeLayer = id; }
     onImageAdded: id => { activeLayer = id; }
     onTitleRequested: titleOpened = true
+    onMaskRequested: mode => { masks = [...masks, mode]; }
 }
 ''')
         button = window.findChild(QQuickItem, "manualInsertButton")
@@ -508,6 +627,20 @@ ManualInsertTools {
             self.assertEqual(button.property("activeLayer"), previous)
             backend.manualMediaImportFinished.emit("video", "source", kind + "-1")
             self.assertEqual(button.property("activeLayer"), kind + "-1")
+        for action_name in ("addBlurMaskAction", "addPatchMaskAction"):
+            QTest.qWait(100)
+            button.clicked.emit()
+            QTest.qWait(80)
+            category = button.findChild(QQuickItem, "manualInsertCategory-mask")
+            self.assertTrue(category.isVisible() and category.isEnabled())
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             category.mapToScene(QPointF(22, category.height() / 2)).toPoint())
+            QTest.qWait(180)
+            action = button.findChild(QQuickItem, action_name)
+            self.assertTrue(action.isVisible())
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             action.mapToScene(QPointF(22, action.height() / 2)).toPoint())
+        self.assertEqual(button.property("masks").toVariant(), ["blur", "patch"])
 
     def test_layer_inspector_reveals_sound_fields_only_when_unmuted(self):
         window = self.create_window('''
@@ -515,13 +648,29 @@ ManualImageInspector {
     objectName: "compactLayerInspector"
     x: 30; y: 30; width: 256
     editable: true
+    playheadMs: 800
     clipData: ({kind: "video", name: "Video chèn", start_ms: 300, duration_ms: 9000,
         muted: true, volume_percent: 75, fade_in_ms: 300, fade_out_ms: 200,
-        metadata: {has_audio: true}, transform: {position_x_percent: 77, position_y_percent: 22}})
+        metadata: {has_audio: true}, transform: {position_x_percent: 77, position_y_percent: 22},
+        keyframes: [{time_ms: 500, property_name: "position_x", value: 77}]})
     onAudioEdited: patch => { clipData = Object.assign({}, clipData, patch); }
+    onTransformEdited: patch => { clipData = Object.assign({}, clipData, {transform: patch}); }
+    onRemovePositionPoint: timeMs => { root.removedAt = timeMs; }
 }
+property int removedAt: -1
 ''')
         inspector = window.findChild(QQuickItem, "compactLayerInspector")
+        reset = inspector.findChild(QQuickItem, "manualVideoResetTransform")
+        scale = inspector.findChild(QQuickItem, "manualVisualScaleField")
+        rotation = inspector.findChild(QQuickItem, "manualVisualRotationField")
+        self.assertAlmostEqual(scale.width(), rotation.width(), delta=1)
+        self.assertTrue(reset.isVisible())
+        reset.clicked.emit()
+        self.assertEqual(inspector.property("clipData").toVariant()["transform"]["position_x_percent"], 82)
+        remove_point = inspector.findChild(QQuickItem, "manualRemoveCompactPositionPoint")
+        self.assertTrue(remove_point.isEnabled())
+        remove_point.clicked.emit()
+        self.assertEqual(window.property("removedAt"), 800)
         mute = inspector.findChild(QQuickItem, "manualLayerMuteButton")
         fields = inspector.findChild(QQuickItem, "manualLayerSoundFields")
         self.assertFalse(fields.isVisible())
@@ -1236,52 +1385,188 @@ CopyrightDialog { id: dialog; Component.onCompleted: open(); }
             self.assertEqual(label.property("text"), text)
             self.assertEqual(tray.height(), height)
 
-    def test_manual_music_loop_control_tracks_document_and_updates_without_ducking(self):
+    def test_old_and_new_audio_share_a_picker_and_clip_controls(self):
         class MusicModel(QObject):
             changed = Signal()
-            payload = {"clips": [{"track_id": "music", "loop": True}], "audio_ducking_enabled": False}
+            payload = {"clips": [
+                {"clip_id": "music-1", "track_id": "music", "name": "Intro.wav", "loop": True},
+                {"clip_id": "audio-2", "track_id": "manual-audio-2", "name": "Cue.wav", "loop": False},
+            ], "audio_ducking_enabled": False}
             document = Property("QVariantMap", lambda self: self.payload, notify=changed)
 
         class MusicController(QObject):
-            changed = Signal()
             model = MusicModel()
             originalVolume = Property(int, lambda self: 60, constant=True)
             ttsVolume = Property(int, lambda self: 100, constant=True)
-            backgroundMusicVolume = Property(int, lambda self: 30, constant=True)
-            backgroundMusicPath = Property(str, lambda self: "D:/project/music.wav", constant=True)
             enableAudioSeparation = Property(bool, lambda self: False, constant=True)
             manualEditorDocumentModel = Property(QObject, lambda self: self.model, constant=True)
-            last_loop = None
+            edits = []
 
-            @Slot(bool, result=bool)
-            def setMusicLoop(self, value):
-                self.last_loop = value
-                self.model.payload = {"clips": [{"track_id": "music", "loop": value}],
-                                      "audio_ducking_enabled": False}
+            @Slot(str, "QVariantMap", result=bool)
+            def updateClipProperties(self, clip_id, patch):
+                self.edits.append((clip_id, patch))
+                for clip in self.model.payload["clips"]:
+                    if clip["clip_id"] == clip_id:
+                        if "duck_with_voice" in patch:
+                            clip.setdefault("metadata", {})["duck_with_voice"] = patch["duck_with_voice"]
+                        else:
+                            clip.update(patch)
                 self.model.changed.emit()
                 return True
 
         controller = MusicController()
         self.engine.rootContext().setContextProperty("AppController", controller)
         window = self.create_window('''
-            QtObject { id: inspector; property bool editable: true
+            QtObject {
+                id: inspector
+                objectName: "audioInspectorModel"
+                property bool editable: true
+                property bool hasPublishedVoice: false
+                property bool audioImportEnabled: true
+                property var audioClips: AppController.manualEditorDocumentModel.document.clips
+                property string selectedAudioId: "music-1"
+                property var selectedEditorClip: ({clip_id: selectedAudioId})
                 function hasCurrentCache(stage) { return false; }
+                function canSetAudioLevel(id) { return editable; }
                 function scheduleSave() {}
+                function audioClipRequested(id) { selectedAudioId = id; }
             }
-            ManualAudioToolPanel { width: 320; inspector: inspector }
+            ManualAudioToolPanel { width: 280; inspector: inspector }
         ''')
-        loop = window.findChild(QQuickItem, "manualMusicLoopSwitch")
+        inspector = window.findChild(QObject, "audioInspectorModel")
+        selector = window.findChild(QQuickItem, "manualAudioClipPicker")
+        loop = window.findChild(QQuickItem, "manualAudioLoopSwitch")
+        duck = window.findChild(QQuickItem, "manualAudioDuckingSwitch")
+        self.assertEqual(selector.property("count"), 2)
+        self.assertEqual(selector.property("currentText"), "Intro.wav")
         self.assertTrue(loop.property("checked"))
-        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
-                         loop.mapToScene(QPointF(loop.width() / 2, loop.height() / 2)).toPoint())
+
+        def click(control):
+            self.assertTrue(control.isVisible())
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             control.mapToScene(QPointF(control.width() / 2, control.height() / 2)).toPoint())
+            QTest.qWait(40)
+
+        click(loop)
+        self.assertEqual(controller.edits[-1], ("music-1", {"loop": False}))
+        inspector.setProperty("selectedAudioId", "audio-2")
         QTest.qWait(40)
-        self.assertFalse(controller.last_loop)
+        self.assertEqual(selector.property("currentText"), "Cue.wav")
         self.assertFalse(loop.property("checked"))
+        click(loop)
+        click(duck)
+        self.assertEqual(controller.edits[-2:], [("audio-2", {"loop": True}), ("audio-2", {"duck_with_voice": True})])
         self.assertFalse(controller.model.payload["audio_ducking_enabled"])
-        controller.model.payload = {"clips": [{"track_id": "music", "loop": True}]}
-        controller.model.changed.emit()
-        QTest.qWait(40)
-        self.assertTrue(loop.property("checked"))
+
+    def test_voice_level_uses_published_result_even_when_current_settings_miss_cache(self):
+        class LevelController(QObject):
+            changed = Signal()
+            drafts = []
+            edit_allowed = True
+            volume = 90
+            canEditSelectedVideo = Property(bool, lambda self: self.edit_allowed, notify=changed)
+            hasSelectedVideo = Property(bool, lambda self: True, constant=True)
+            isSelectedVideoQueued = Property(bool, lambda self: False, constant=True)
+            isSelectedVideoProcessing = Property(bool, lambda self: False, constant=True)
+            selectedVideoId = Property(str, lambda self: "video-1", constant=True)
+            selectedStatus = Property(str, lambda self: "ready", constant=True)
+            manualTargetTool = Property(str, lambda self: "", constant=True)
+            originalVolume = Property(int, lambda self: 50, constant=True)
+            enableAudioSeparation = Property(bool, lambda self: False, constant=True)
+            manualEditorDocumentModel = Property("QVariantMap", lambda self: {"document": {}}, constant=True)
+
+            @Property(int, notify=changed)
+            def ttsVolume(self):
+                return self.volume
+
+            @ttsVolume.setter
+            def ttsVolume(self, value):
+                if self.volume != value:
+                    self.volume = value
+                    self.changed.emit()
+
+            def set_editable(self, value):
+                self.edit_allowed = value
+                self.changed.emit()
+
+            @Slot(str)
+            def captureVideoSettingsDraft(self, video_id):
+                self.drafts.append((video_id, self.volume))
+
+            @Slot(str)
+            def persistVideoSettingsFor(self, video_id):
+                pass
+
+        controller = LevelController()
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+            ManualStageInspector {
+                id: stage
+                objectName: "testVoiceLevelInspector"
+                width: 280
+                height: 500
+                currentStage: 5
+                property bool published: true
+                toolModel: [
+                    {toolId: "source"}, {toolId: "translation"}, {toolId: "subtitle"}, {toolId: "image"},
+                    {toolId: "voice", hasPublishedArtifact: published, cacheHit: false}, {toolId: "audio", label: "Audio"}
+                ]
+            }
+            StudioButton {
+                id: opener
+                x: 320
+                text: "Audio levels"
+            }
+            ManualAudioQuickPopup {
+                id: levels
+                owner: "test-project"
+                voiceLevel: AppController.ttsVolume
+                hasVoice: stage.hasPublishedVoice
+                voiceEditable: stage.canSetAudioLevel("voice")
+                onLevelEdited: (target, value) => stage.setAudioLevel(target, value)
+            }
+            function openMix() { levels.openFor("mix", "", opener); }
+        ''')
+        inspector = window.findChild(QQuickItem, "testVoiceLevelInspector")
+        voice = inspector.findChild(QQuickItem, "manualVoiceLevel")
+        self.assertIsNotNone(voice)
+        self.assertTrue(voice.property("adjustable"))
+        self.assertEqual(voice.property("disabledHint"), "")
+        window.openMix()
+        QTest.qWait(60)
+        popup = window.findChild(QObject, "manualAudioQuickPopup")
+        quick_voice = popup.findChild(QQuickItem, "quickVoiceVolume")
+        slider = quick_voice.findChild(QQuickItem, "audioLevelSlider")
+        self.assertTrue(popup.property("opened"))
+        self.assertTrue(slider.isVisible() and slider.isEnabled())
+        slider.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Left)
+        self.assertEqual(slider.property("value"), 89)
+        self.assertEqual(controller.volume, 89)
+        self.assertEqual(controller.drafts[-1], ("video-1", 89))
+        self.assertEqual(voice.property("volume"), 89)
+        QTest.keyClick(window, Qt.Key_Escape)
+        QTest.qWait(100)
+        voice.findChild(QQuickItem, "audioLevelSlider").forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Left)
+        self.assertEqual(controller.drafts[-1], ("video-1", 88))
+        window.openMix()
+        QTest.qWait(60)
+        self.assertEqual(quick_voice.property("volume"), 88)
+        inspector.setProperty("audioTracks", [{"track_id": "voice", "locked": True}])
+        QTest.qWait(30)
+        self.assertFalse(voice.property("adjustable"))
+        self.assertFalse(quick_voice.property("adjustable"))
+        inspector.setProperty("audioTracks", [])
+        controller.set_editable(False)
+        QTest.qWait(30)
+        self.assertFalse(voice.property("adjustable"))
+        self.assertEqual(voice.property("disabledHint"), "")
+        controller.set_editable(True)
+        inspector.setProperty("published", False)
+        QTest.qWait(30)
+        self.assertFalse(voice.property("adjustable"))
+        self.assertEqual(voice.property("disabledHint"), "Chưa tạo giọng đọc")
 
     def test_api_settings_switch_providers_mask_secrets_and_handle_first_install(self):
         class ApiController(QObject):

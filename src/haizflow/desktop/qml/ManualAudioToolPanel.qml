@@ -3,10 +3,35 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "."
+import "EditorTimecode.js" as Timecode
 
 ColumnLayout {
     id: root
     property var inspector
+    readonly property var document: AppController.manualEditorDocumentModel.document || ({})
+    readonly property var clips: inspector.audioClips || []
+    readonly property string selectedId: String((inspector.selectedEditorClip || {}).clip_id || "")
+    readonly property int clipIndex: {
+        const index = clips.findIndex(item => item.clip_id === selectedId);
+        return index >= 0 ? index : clips.length > 0 ? 0 : -1;
+    }
+    readonly property var clip: clips[clipIndex] || ({})
+    readonly property bool legacyMusic: clip.track_id === "music"
+    readonly property bool canEditClip: inspector.editable && clipIndex >= 0 && !clip.locked
+    readonly property bool ducking: legacyMusic ? Boolean(document.audio_ducking_enabled)
+        : Boolean((clip.metadata || {}).duck_with_voice)
+    readonly property real reductionDb: Number(document.audio_ducking_reduction_db ?? -12)
+
+    function editClip(patch) {
+        if (canEditClip)
+            AppController.updateClipProperties(String(clip.clip_id), patch);
+    }
+
+    function setDucking(enabled, value) {
+        AppController.setAudioDucking(enabled, value, Number(document.audio_ducking_attack_ms ?? 180),
+            Number(document.audio_ducking_release_ms ?? 420));
+    }
+
     spacing: Theme.space8
 
     AudioLevelControl {
@@ -14,122 +39,145 @@ ColumnLayout {
         label: AppController.enableAudioSeparation && root.inspector.hasCurrentCache("source")
             ? qsTr("Âm nền") : qsTr("Âm thanh gốc")
         volume: AppController.originalVolume
-        adjustable: root.inspector.editable
-        onVolumeEdited: function(value) {
-            AppController.originalVolume = value;
-            root.inspector.scheduleSave();
-        }
+        adjustable: root.inspector.canSetAudioLevel("source-audio")
+        onVolumeEdited: value => root.inspector.setAudioLevel("source-audio", value)
     }
     AudioLevelControl {
+        objectName: "manualVoiceLevel"
         Layout.fillWidth: true
         label: qsTr("Giọng đọc")
         volume: AppController.ttsVolume
-        adjustable: root.inspector.editable && root.inspector.hasCurrentCache("voice")
-        disabledHint: qsTr("Chưa tạo giọng đọc")
-        onVolumeEdited: function(value) {
-            AppController.ttsVolume = value;
-            root.inspector.scheduleSave();
-        }
+        adjustable: root.inspector.canSetAudioLevel("voice") && root.inspector.hasPublishedVoice
+        disabledHint: root.inspector.hasPublishedVoice ? "" : qsTr("Chưa tạo giọng đọc")
+        onVolumeEdited: value => root.inspector.setAudioLevel("voice", value)
     }
-    AudioLevelControl {
+    FormSection {
         Layout.fillWidth: true
-        label: qsTr("Nhạc nền")
-        volume: AppController.backgroundMusicVolume
-        adjustable: root.inspector.editable && AppController.backgroundMusicPath.length > 0
-        disabledHint: qsTr("Chưa chọn nhạc nền")
-        onVolumeEdited: function(value) {
-            AppController.backgroundMusicVolume = value;
-            root.inspector.scheduleSave();
-        }
-    }
-    ColumnLayout {
-        id: duckingSection
-        Layout.fillWidth: true
-        spacing: Theme.space8
-        readonly property var editorDocument: AppController.manualEditorDocumentModel.document || ({})
-        readonly property bool duckingEnabled: Boolean(editorDocument.audio_ducking_enabled)
-        readonly property var musicClip: (editorDocument.clips || []).find(function(clip) {
-            return clip.track_id === "music";
-        }) || ({})
+        title: qsTr("Âm thanh thêm")
 
-        PropertyRow {
-            label: qsTr("Lặp nhạc nền")
-            AppSwitch {
-                objectName: "manualMusicLoopSwitch"
-                checked: Boolean(duckingSection.musicClip.loop)
-                enabled: root.inspector.editable && AppController.backgroundMusicPath.length > 0
-                onToggled: AppController.setMusicLoop(checked)
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.space8
+
+            StudioComboBox {
+                objectName: "manualAudioClipPicker"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: root.clips.length > 0
+                model: root.clips
+                textRole: "name"
+                valueRole: "clip_id"
+                currentIndex: root.clipIndex
+                Accessible.name: qsTr("Chọn đoạn âm thanh")
+                onActivated: root.inspector.audioClipRequested(String(currentValue))
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: root.clips.length === 0
+                text: qsTr("Chưa có âm thanh thêm")
+                color: Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: TypeScale.metadata
+                wrapMode: Text.WordWrap
+            }
+            StudioIconButton {
+                id: addAudio
+                objectName: "manualAudioAddButton"
+                iconName: "add"
+                controlSize: UiMetrics.controlHeight
+                enabled: root.inspector.editable && root.inspector.audioImportEnabled
+                toolTipText: qsTr("Thêm âm thanh")
+                showToolTip: true
+                onClicked: addMenu.popup(addAudio, 0, height)
+                TopBarPopupMenu {
+                    id: addMenu
+                    menuContentWidth: 168
+                    AppMenuItem {
+                        objectName: "manualAudioAddFromFile"
+                        text: qsTr("Từ tệp…")
+                        onTriggered: root.inspector.audioSourceRequested("file")
+                    }
+                    AppMenuItem {
+                        text: qsTr("Từ Thư viện…")
+                        onTriggered: root.inspector.audioSourceRequested("library")
+                    }
+                    AppMenuItem {
+                        text: qsTr("Từ liên kết…")
+                        onTriggered: root.inspector.openBackgroundMusicLinkDialog()
+                    }
+                }
             }
         }
 
-        PropertyRow {
-            label: qsTr("Tự giảm nhạc khi có lời")
-            AppSwitch {
-                checked: duckingSection.duckingEnabled
-                enabled: root.inspector.editable && AppController.backgroundMusicPath.length > 0
-                onToggled: AppController.setAudioDucking(
-                    checked,
-                    Number(duckingSection.editorDocument.audio_ducking_reduction_db || -12),
-                    Number(duckingSection.editorDocument.audio_ducking_attack_ms || 180),
-                    Number(duckingSection.editorDocument.audio_ducking_release_ms || 420))
+        ColumnLayout {
+            visible: root.clipIndex >= 0
+            Layout.fillWidth: true
+            spacing: Theme.space8
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("%1 – %2").arg(Timecode.label(Number(root.clip.start_ms || 0)))
+                        .arg(Timecode.label(Number(root.clip.start_ms || 0) + Number(root.clip.duration_ms || 0)))
+                    color: Theme.textMuted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: TypeScale.metadata
+                    elide: Text.ElideRight
+                }
+                StudioIconButton {
+                    iconName: "delete"
+                    controlSize: 28
+                    enabled: root.canEditClip
+                    toolTipText: qsTr("Bỏ đoạn âm thanh")
+                    showToolTip: true
+                    onClicked: root.inspector.audioClipRemoveRequested(String(root.clip.clip_id))
+                }
             }
-        }
-        PropertyRow {
-            visible: duckingSection.duckingEnabled
-            label: qsTr("Mức giảm")
-            NumericField {
-                from: -36; to: 0
-                value: Math.round(Number(duckingSection.editorDocument.audio_ducking_reduction_db || -12))
-                suffix: " dB"
-                onValueModified: AppController.setAudioDucking(
-                    true, value,
-                    Number(duckingSection.editorDocument.audio_ducking_attack_ms || 180),
-                    Number(duckingSection.editorDocument.audio_ducking_release_ms || 420))
+
+            ManualLayerAudioControls {
+                Layout.fillWidth: true
+                enabled: root.canEditClip
+                clipData: root.clip
+                heading: qsTr("Mức âm")
+                maximumVolume: root.legacyMusic ? 100 : 200
+                onSettingsEdited: patch => root.editClip(patch)
             }
-        }
-    }
-    SettingLabel {
-        Layout.fillWidth: true
-        text: qsTr("Nhạc nền")
-    }
-    Text {
-        Layout.fillWidth: true
-        text: AppController.backgroundMusicPath || qsTr("Chưa có nhạc nền")
-        color: Theme.textMuted
-        font.family: Theme.fontFamily
-        font.pixelSize: TypeScale.metadata
-        textFormat: Text.PlainText
-        elide: Text.ElideMiddle
-    }
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.space4
-        StudioButton {
-            Layout.fillWidth: true
-            text: qsTr("Chọn tệp")
-            variant: "secondary"
-            enabled: root.inspector.editable
-            onClicked: AppController.browseBackgroundMusic()
-        }
-        MediaLibraryButton {
-            Layout.fillWidth: true
-            usage: "audio"
-            enabled: root.inspector.editable
-            onMediaChosen: path => AppController.setLibraryBackgroundMusic(path)
-        }
-        StudioButton {
-            Layout.fillWidth: true
-            text: qsTr("Từ liên kết")
-            variant: "secondary"
-            enabled: root.inspector.editable
-            onClicked: root.inspector.openBackgroundMusicLinkDialog()
-        }
-        IconButton {
-            visible: AppController.backgroundMusicPath.length > 0
-            glyph: "\uE74D"
-            toolTipText: qsTr("Xóa nhạc nền")
-            enabled: root.inspector.editable
-            onClicked: AppController.clearBackgroundMusic()
+
+            PropertyRow {
+                label: qsTr("Lặp âm thanh")
+                AppSwitch {
+                    objectName: "manualAudioLoopSwitch"
+                    enabled: root.canEditClip
+                    checked: Boolean(root.clip.loop)
+                    onToggled: root.editClip({loop: checked})
+                }
+            }
+            PropertyRow {
+                label: qsTr("Tự giảm tiếng khi có lời")
+                AppSwitch {
+                    objectName: "manualAudioDuckingSwitch"
+                    enabled: root.canEditClip
+                    checked: root.ducking
+                    onToggled: {
+                        if (root.legacyMusic)
+                            root.setDucking(checked, root.reductionDb);
+                        else
+                            root.editClip({duck_with_voice: checked});
+                    }
+                }
+            }
+            PropertyRow {
+                visible: root.ducking
+                label: qsTr("Mức giảm chung")
+                NumericField {
+                    enabled: root.canEditClip
+                    from: -60; to: 0
+                    value: Math.round(root.reductionDb)
+                    suffix: " dB"
+                    onValueModified: root.setDucking(Boolean(root.document.audio_ducking_enabled), value)
+                }
+            }
         }
     }
 }

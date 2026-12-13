@@ -14,11 +14,13 @@ StudioIconButton {
     property int timeMs: 0
     property bool mediaImportBusy: false
     property bool titleEnabled: false
+    property bool maskEnabled: false
     property var imageContext: null
     property string libraryKind: "image"
     signal subtitleAdded(string id)
     signal imageAdded(string id)
     signal titleRequested()
+    signal maskRequested(string mode)
 
     objectName: "manualInsertButton"
     iconName: mediaImportBusy ? "" : "add"
@@ -99,8 +101,9 @@ StudioIconButton {
         delegate: AppMenuItem {
             id: category
             readonly property ManualMediaSourceMenu sourceMenu: subMenu as ManualMediaSourceMenu
-            objectName: sourceMenu ? "manualInsertCategory-" + sourceMenu.kind : ""
-            iconGlyph: sourceMenu ? IconCatalog.glyph(sourceMenu.mediaIcon) : ""
+            readonly property ManualMaskMenu maskMenu: subMenu as ManualMaskMenu
+            objectName: sourceMenu ? "manualInsertCategory-" + sourceMenu.kind : maskMenu ? "manualInsertCategory-mask" : ""
+            iconGlyph: sourceMenu ? IconCatalog.glyph(sourceMenu.mediaIcon) : maskMenu ? IconCatalog.glyph("hide") : ""
             leadingIconWithText: true
             hoverEnabled: true
             rightPadding: Theme.space24
@@ -144,6 +147,10 @@ StudioIconButton {
             title: qsTr("Thêm âm thanh")
             onFileRequested: kind => root.fromFile(kind)
             onLibraryRequested: kind => root.fromLibrary(kind)
+        }
+        ManualMaskMenu {
+            enabled: root.maskEnabled
+            onMaskRequested: mode => root.maskRequested(mode)
         }
     }
 

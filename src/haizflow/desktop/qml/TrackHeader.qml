@@ -25,6 +25,11 @@ Rectangle {
     property bool canManageTrack: false
     property bool canRenameTrack: canManageTrack
     property bool locked: false
+    property bool quickActions: false
+    property bool quickAudioAvailable: audioTrack || secondaryAudioTrack
+    property bool quickEditable: !locked
+    property bool secondaryEditable: quickEditable
+    property bool quickVolumeAvailable: false
     property int itemCount: 0
     property string kindIcon: kind === "music" || audioTrack ? "audio"
         : kind === "ocr" ? "hide" : kind === "subtitle" || kind === "text" ? "text"
@@ -45,6 +50,7 @@ Rectangle {
     signal layerStepRequested(int direction)
     signal lockToggled()
     signal renameRequested()
+    signal volumeRequested(Item anchor)
 
     implicitWidth: 152
     implicitHeight: 40
@@ -194,6 +200,44 @@ Rectangle {
             onClicked: root.lockToggled()
         }
 
+        ColumnLayout {
+            visible: root.quickActions && (root.quickAudioAvailable || root.secondaryAudioTrack)
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 0
+
+            StudioIconButton {
+                objectName: "trackQuickCaptionVisibility"
+                visible: root.secondaryAudioTrack
+                enabled: root.quickEditable
+                controlSize: 24
+                iconSize: Theme.iconSmall
+                iconName: root.trackVisible ? "show" : "hide"
+                opacity: !root.trackVisible || root.selected || titleHover.hovered || hovered || visualFocus ? 1 : 0.64
+                toolTipText: root.trackVisible ? qsTr("Ẩn hàng phụ đề") : qsTr("Hiện hàng phụ đề")
+                showToolTip: true
+                onClicked: root.visibilityToggled()
+            }
+            StudioIconButton {
+                objectName: "trackQuickMute"
+                readonly property bool silent: root.secondaryAudioTrack ? root.secondaryMuted : root.muted
+                visible: root.quickAudioAvailable
+                enabled: root.secondaryAudioTrack ? root.secondaryEditable : root.quickEditable
+                controlSize: 24
+                iconSize: Theme.iconSmall
+                iconName: silent ? "muted" : "volume"
+                opacity: silent || root.selected || titleHover.hovered || hovered || visualFocus ? 1 : 0.64
+                toolTipText: silent ? qsTr("Bật tiếng hàng") : qsTr("Tắt tiếng hàng")
+                Accessible.name: qsTr("%1 · %2").arg(toolTipText).arg(root.secondaryAudioTrack ? qsTr("Giọng đọc") : root.title)
+                showToolTip: true
+                onClicked: {
+                    if (root.secondaryAudioTrack)
+                        root.secondaryMuteToggled();
+                    else
+                        root.muteToggled();
+                }
+            }
+        }
+
         StudioIconButton {
             id: menuButton
             objectName: "trackMenuButton"
@@ -206,7 +250,7 @@ Rectangle {
             toolTipText: qsTr("Tùy chọn lớp")
             showToolTip: true
             Accessible.name: qsTr("Tùy chọn lớp · %1").arg(root.title)
-            iconName: !root.trackVisible ? "hide"
+            iconName: root.quickActions ? "more" : !root.trackVisible ? "hide"
                 : root.muted || root.secondaryMuted ? "muted" : "more"
             onPressed: menuWasOpenOnPress = trackMenu.visible
             onClicked: {
@@ -223,6 +267,13 @@ Rectangle {
         objectName: "trackMenu"
         menuContentWidth: 188
 
+        AppMenuItem {
+            objectName: "trackQuickVolumeAction"
+            collapsed: !root.quickVolumeAvailable
+            text: root.secondaryAudioTrack ? qsTr("Âm lượng giọng đọc…") : qsTr("Âm lượng…")
+            iconGlyph: IconCatalog.glyph("volume")
+            onTriggered: root.volumeRequested(menuButton)
+        }
         AppMenuItem {
             objectName: "timelineRaiseLayerAction"
             text: qsTr("Đưa lớp lên")
@@ -242,6 +293,7 @@ Rectangle {
         AppMenuItem {
             text: root.trackVisible ? qsTr("Ẩn lớp") : qsTr("Hiện lớp")
             collapsed: root.legacyReadOnly
+            enabled: !root.quickActions || root.quickEditable
             iconGlyph: root.trackVisible ? "\uED1A" : "\uE890"
             onTriggered: root.visibilityToggled()
         }
@@ -265,12 +317,14 @@ Rectangle {
         }
         AppMenuItem {
             collapsed: !root.audioTrack
+            enabled: !root.quickActions || root.quickEditable
             text: root.muted ? qsTr("Bật tiếng") : qsTr("Tắt tiếng")
             iconGlyph: root.muted ? "\uE767" : "\uE74F"
             onTriggered: root.muteToggled()
         }
         AppMenuItem {
             collapsed: !root.secondaryAudioTrack
+            enabled: !root.quickActions || (root.quickAudioAvailable && root.secondaryEditable)
             text: root.secondaryMuted ? qsTr("Bật giọng đọc") : qsTr("Tắt giọng đọc")
             iconGlyph: root.secondaryMuted ? "\uE767" : "\uE74F"
             onTriggered: root.secondaryMuteToggled()
