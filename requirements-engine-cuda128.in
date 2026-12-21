@@ -21,5 +21,5 @@ multidict==6.9.1
 # Match the Core transport; fixes the 3.14.3 client/server advisories.
 aiohttp==3.14.5
 # Security-fixed transitive dependencies; keep unrelated model packages pinned.
-filelock==4.2.1
+filelock==4.7.0
 opentelemetry-api==1.45.2

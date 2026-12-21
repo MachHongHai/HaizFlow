@@ -10,14 +10,14 @@
     "basis": "Explicit owner approval and request to clarify redistribution and commercial software restrictions",
     "language_precedence": "vi"
   },
-  "effective_release": "1.0.7 Whisper resource download hotfix; publication tracked by GitHub release state",
+  "effective_release": "1.0.7 Whisper download hotfix and CPU/CUDA filelock update; publication tracked by GitHub release state",
   "public_release_review": {
     "approved_by": "Codex (scoped technical packaging review, not independent legal certification)",
     "approved_at": "2026-12-21",
-    "source_commit": "3ecf63b plus scoped issue #7 model download hotfix; final clean commit is bound by BUILD-INFO",
+    "source_commit": "3ecf63b plus scoped issue #7 model download hotfix and filelock update; final clean commits are bound by BUILD-INFO and engine manifests",
     "release_version": "1.0.7",
-    "owner_release_authorization": "Direct owner request to fix the latest issue and publish 1.0.7; preserve support for updates from 1.0.2 and prior immutable assets.",
-    "publication_condition": "Follow legal/reviews/release-1.0.7.md. Keep the existing complete corresponding-source asset, immutable engine packs, and original legal clearances and notices. Require clean-source, frozen, installer and update acceptance before publication. Preserve unsigned caveats and all existing license terms.",
+    "owner_release_authorization": "Direct owner request to fix the latest issue and publish 1.0.7, followed by explicit approval to update filelock and rebuild CPU/CUDA engines; preserve updates from 1.0.2 and prior immutable assets.",
+    "publication_condition": "Follow legal/reviews/release-1.0.7.md. Keep the existing complete corresponding-source asset, older immutable engine packs, and original legal clearances. Regenerate notices for updated engines and pin their new verified archives. Require clean-source, frozen, installer and update acceptance before publication. Preserve unsigned caveats and all existing license terms.",
     "clearances": {
       "owned-code-and-contributor-scope": {
         "path": "legal/reviews/application-scope-2026-10-06.md",

@@ -4,19 +4,19 @@
   "inputs": {
     "requirements-build.in": "7309450d5cd889d612a46df34cf443a2f10e7bbe0d449a57ee7f36d028b72d9e",
     "requirements-engine-common.in": "3d4a1143c0eae86c2dfce9e8dffd23f2f0b739a9590ba2bb5c916c43316f6c1b",
-    "requirements-engine-cpu.in": "a6fcc0e2862bec593ac550b57597773c34551b55fc36f54bcd0430879a50d608",
-    "requirements-engine-cuda128.in": "b3c1f3107e009f0c4b0bd39b50b9e7312dd998e8162713a1dd332bdb2e53db12",
+    "requirements-engine-cpu.in": "840f9d013039e289efdeb4d51d440a2dcd669728e9955b8541e9a6ad66265602",
+    "requirements-engine-cuda128.in": "c449f09bf33ed248b85f8d68ad8caf6cc5612ebf8fce3153dafb172a57bcbda1",
     "requirements-engine-vision.in": "4e124f61d50d9cb0b401c556e25e7611c60eea6eaada0f560a6e086ea9ff9dca"
   },
   "locks": {
     "cpu": {
       "file": "requirements-lock-engine-cpu-py313-win64.txt",
-      "sha256": "bd7f02702c4d6d7f5af68d6af7f307ad7d1354b7f8fac9e396ad20cca5c85aa3",
+      "sha256": "8b11ab621a7acfd735ad1f76b230852afe93422c5b62eb5cb87891f9f00339e3",
       "packages": 137
     },
     "cuda128": {
       "file": "requirements-lock-engine-cuda128-py313-win64.txt",
-      "sha256": "0779ce19d09bdc797aef3575ed5750247086af3d223fb873f01c0838859585ac",
+      "sha256": "d0b27592a2390ae8289ec0d6d49a962a429e2f608282511bf63ec18154cfc717",
       "packages": 135
     },
     "vision": {
