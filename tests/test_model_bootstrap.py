@@ -275,6 +275,30 @@ class ModelBootstrapTests(unittest.TestCase):
             )
         )
 
+    def test_pytorch_alignment_redirects_to_the_pinned_files_on_its_cdn(self):
+        assets = [asset for asset in model_bootstrap.required_assets("cpu") if asset.component == "alignment"]
+        self.assertEqual(len(assets), len(model_bootstrap.ALIGNMENT_MODELS))
+        for asset in assets:
+            with self.subTest(asset=asset.relative_path):
+                redirect = asset.url.replace("https://download.pytorch.org/", "https://download-r2.pytorch.org/", 1)
+                self.assertNotEqual(redirect, asset.url)
+                response = _Response(b"", redirect)
+                with patch.object(model_bootstrap.urllib.request, "urlopen", return_value=response):
+                    self.assertIs(model_bootstrap._open_download(asset, 0), response)
+
+    def test_pytorch_cdn_exception_does_not_approve_arbitrary_downloads(self):
+        filename = model_bootstrap.ALIGNMENT_MODELS["en"][1]
+        path = f"/torchaudio/models/{filename}"
+        for url in (
+            f"http://download-r2.pytorch.org{path}",
+            f"https://download-r2.pytorch.org.invalid{path}",
+            f"https://download-r2.pytorch.org:8443{path}",
+            f"https://download-r2.pytorch.org/other/{filename}",
+            "https://download-r2.pytorch.org/torchaudio/models/unknown.pt",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(model_bootstrap._approved_download_url(url))
+
     def test_existing_resources_are_warmed_without_legacy_setup_overlay(self):
         class _Warmup:
             def __init__(self):
