@@ -169,6 +169,11 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed for $PackId." }
 
   if ($Profile -in @("cpu", "cuda128")) {
+    $MediaManifest = Get-Content -LiteralPath (Join-Path $Root "runtime\engine-ffmpeg-manifest.json") -Raw | ConvertFrom-Json
+    $InstalledPyAv = & $Python -c "from importlib.metadata import version; print(version('av'))"
+    if ($LASTEXITCODE -ne 0 -or $InstalledPyAv -ne $MediaManifest.pyav_binding_version) {
+      throw "The engine's PyAV binding differs from the reviewed media manifest."
+    }
     & $VerifierPython (Join-Path $PSScriptRoot "package-engine-media.py") --artifact $Artifact
     if ($LASTEXITCODE -ne 0) { throw "Pinned LGPL-only media backend packaging failed." }
   }
