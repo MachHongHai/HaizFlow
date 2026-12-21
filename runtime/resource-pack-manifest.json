@@ -3,28 +3,28 @@
   "protocol_version": 1,
   "packs": {
     "engine-cpu-py313": {
-      "version": "19",
-      "url": "https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/engine-cpu-py313-19.zip",
-      "sha256": "db6b34d6187ff17a24a391a1dc18454db966dc0b2c8558e3e58fa19d0ca4e0d9",
-      "download_size": 358614708,
-      "installed_size": 881379740
+      "version": "20",
+      "url": "https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.7/engine-cpu-py313-20.zip",
+      "sha256": "f9bafdb57925f990227c6633eb3aafc69df116640720586b254c92ccfec30e0b",
+      "download_size": 358824282,
+      "installed_size": 882086832
     },
     "engine-cuda128-py313": {
-      "version": "21",
+      "version": "22",
       "url": "",
-      "sha256": "2f001a0d0e73a5cd6ab6d2b7bfee09f1f19cb67afb7fa46cb981b1ee8e48f271",
-      "download_size": 3197335868,
-      "installed_size": 5099590080,
+      "sha256": "039dda0ac9c41253c7c847cd5371d0081760e2d1d7fca6ac13cfe4d8cf5cbb5a",
+      "download_size": 3197545765,
+      "installed_size": 5100297172,
       "parts": [
         {
-          "url": "https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/engine-cuda128-py313-21.zip.001",
+          "url": "https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.7/engine-cuda128-py313-22.zip.001",
           "size": 1610612736,
-          "sha256": "44799eff4d8d403f0e6389a3a7542646cd81ab71ab307071a9a9751ca87c40ca"
+          "sha256": "4d4da326498869135145d45e39d4dc9e7d57c1e5cdb85fa12ef47a5397e01f2e"
         },
         {
-          "url": "https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/engine-cuda128-py313-21.zip.002",
-          "size": 1586723132,
-          "sha256": "e48f2b81608279852abf4452537861f13f05af3c645cf4270d36b7df7e0e1b92"
+          "url": "https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.7/engine-cuda128-py313-22.zip.002",
+          "size": 1586933029,
+          "sha256": "e679d448cf99ce47bbe7ef76cda26f3e6f12efc7e43756e75bf7c2279e5ebdee"
         }
       ]
     },
