@@ -14,9 +14,9 @@ Chọn ổ còn đủ chỗ cho ứng dụng, tài nguyên, video nguồn và vi
 
 ## 2. Cài ứng dụng
 
-**[Tải HaizFlow-1.0.6-Setup.exe](https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/HaizFlow-1.0.6-Setup.exe).** Đây là file duy nhất bạn cần để cài ứng dụng. Các tệp Core ở [trang phiên bản](https://github.com/MachHongHai/HaizFlow/releases/latest) dành cho cập nhật trong app; không tải hoặc giải nén chúng để cài.
+Mở **[trang phiên bản mới nhất](https://github.com/MachHongHai/HaizFlow/releases/latest)** và tải tệp `HaizFlow-<version>-Setup.exe` trong mục **Assets**. Bạn chỉ cần tệp này để cài mới. Các tệp Core dành cho trình cập nhật trong ứng dụng.
 
-1. Mở tệp **Setup.exe**, chọn ngôn ngữ và đọc điều kiện sử dụng.
+1. Chạy bộ cài vừa tải, chọn ngôn ngữ và đọc điều kiện sử dụng.
 2. Chọn thư mục cài. Có thể dùng ổ D hoặc ổ khác còn đủ chỗ.
 3. Hoàn tất cài đặt và mở **HaizFlow** bằng shortcut hoặc **HaizFlow.exe**.
 
@@ -68,11 +68,11 @@ Key được lưu trong Windows Credential Manager. Không gửi key trong ảnh
 
 Giữ một bản sao độc lập của video nguồn và video xuất quan trọng. Dữ liệu làm việc của bản cài nằm trong thư mục runtime của ứng dụng; tài nguyên có thể được chuyển qua **Chuyển vị trí** trong Gói tài nguyên. Để ứng dụng hoàn tất thao tác, không di chuyển thư mục khi đang xử lý.
 
-Nút kiểm tra cập nhật sẽ thông báo khi có phiên bản mới. Bạn xác nhận tải và xác nhận khởi động lại để áp dụng. Hoàn tất hoặc tạm dừng công việc đang chạy trước khi cập nhật.
+Nếu đang dùng HaizFlow **1.0.2 trở lên**, bấm **Phiên bản mới** trong ứng dụng để cập nhật mà không cần cài lại. Hoàn tất hoặc tạm dừng công việc, rồi xác nhận tải và khởi động lại.
 
-Bản **1.0.2–1.0.5** có thể cập nhật lên 1.0.6 trong app, không cần cài lại. Sau lần thoát bình thường đầu tiên của 1.0.6, launcher mới được thay an toàn cho các lần mở sau. Tiếp tục dùng shortcut thông thường, không mở trực tiếp tệp Core trong thư mục phiên bản.
+Từ bản 1.0.6, nếu bản cập nhật có bộ khởi động mới, ứng dụng sẽ thay bộ khởi động sau lần thoát bình thường đầu tiên. Tiếp tục mở HaizFlow bằng lối tắt như thường lệ, không mở trực tiếp tệp Core trong thư mục phiên bản.
 
-Cập nhật bộ xử lý **CPU 19 / GPU CUDA 21** trong Gói tài nguyên khi cần. Model và dự án đã có được giữ nguyên; OCR vẫn ở phiên bản 10.
+Bản [1.0.7](https://github.com/MachHongHai/HaizFlow/releases/tag/v1.0.7) dùng gói xử lý **CPU 20** và **NVIDIA CUDA 22**; OCR vẫn ở phiên bản **10**. Nếu có gói mới, cập nhật trong **Cài đặt → Gói tài nguyên**. Nếu từng cài Whisper Small hoặc Whisper Turbo không thành công, hãy cập nhật HaizFlow rồi vào đây bấm **Thử lại**. Dự án và các tệp model đã tải hợp lệ được giữ nguyên.
 
 ## 7. Kết nối AI agent — tùy chọn
 

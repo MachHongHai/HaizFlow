@@ -2,7 +2,7 @@
   <img src="docs/images/haizflow-mark-transparent.png" width="96" alt="Logo HaizFlow">
   <h1>HaizFlow</h1>
   <p><strong>Ứng dụng miễn phí để tải, dịch, tạo phụ đề và lồng tiếng video trên Windows.</strong></p>
-  <p><a href="https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/HaizFlow-1.0.6-Setup.exe">Cài đặt</a> · <a href="docs/user-guide.vi.md">Hướng dẫn sử dụng</a> · <a href="docs/support.vi.md">Trợ giúp</a> · <a href="README.md">English</a></p>
+  <p><a href="https://github.com/MachHongHai/HaizFlow/releases/latest">Tải ứng dụng</a> · <a href="docs/user-guide.vi.md">Hướng dẫn sử dụng</a> · <a href="docs/support.vi.md">Trợ giúp</a> · <a href="README.md">English</a></p>
 </div>
 
 ## Giới thiệu
@@ -102,12 +102,14 @@ Gemini, Zernio và các dịch vụ bên ngoài có điều khoản, hạn mức
 
 ## Cài đặt và bắt đầu
 
-**[Tải bộ cài Windows](https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/HaizFlow-1.0.6-Setup.exe).** Chỉ mở file EXE này; không cần tải hoặc giải nén các tệp Core. Bản 1.0.2–1.0.5 có thể cập nhật trực tiếp trong app. Launcher/updater mới được thay an toàn sau lần thoát bình thường đầu tiên của 1.0.6; lần mở tiếp theo dùng bộ khởi động mới, không cần cài lại. Cập nhật bộ xử lý CPU/GPU trong Gói tài nguyên khi app yêu cầu; model và dự án đã có được giữ nguyên. [Thông tin phiên bản và cài đặt](https://github.com/MachHongHai/HaizFlow/releases/latest).
+**[Tải bản Windows mới nhất](https://github.com/MachHongHai/HaizFlow/releases/latest).** Trong mục **Assets**, tải tệp `HaizFlow-<version>-Setup.exe`. Các tệp Core dành cho cập nhật trong ứng dụng, không dùng để cài mới.
 
 1. Cài và mở HaizFlow. Giao diện mặc định là tiếng Việt.
 2. Chọn CPU hoặc GPU NVIDIA trong **Cài đặt → Chung** và cài các gói cần dùng trong **Gói tài nguyên**.
 3. Tạo dự án **Tự động**, **Thủ công** hoặc **Hàng loạt**, rồi thêm video.
 4. Chọn ngôn ngữ, model và giọng đọc nếu cần. Chạy xử lý, kiểm tra kết quả rồi **Xuất** video.
+
+Nếu đang dùng HaizFlow 1.0.2 trở lên, bấm **Phiên bản mới** trong ứng dụng để cập nhật mà không cần cài lại. Nếu có gói xử lý mới, cập nhật trong **Cài đặt → Gói tài nguyên**.
 
 Ứng dụng hỗ trợ Windows 10 phiên bản 1809 trở lên và Windows 11 x64, RAM hệ thống từ 16 GB. Không cần cài Python khi dùng bộ cài. Cần thêm dung lượng cho gói tài nguyên, video và tệp xuất; bộ cài và trang Gói tài nguyên hiển thị yêu cầu tương ứng.
 

@@ -2,7 +2,7 @@
   <img src="docs/images/haizflow-mark-transparent.png" width="96" alt="HaizFlow logo">
   <h1>HaizFlow</h1>
   <p><strong>A free Windows app for downloading, translating, subtitling and dubbing videos.</strong></p>
-  <p><a href="https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/HaizFlow-1.0.6-Setup.exe">Installation</a> · <a href="docs/user-guide.md">User guide</a> · <a href="docs/support.md">Help</a> · <a href="README.vi.md">Tiếng Việt</a></p>
+  <p><a href="https://github.com/MachHongHai/HaizFlow/releases/latest">Download</a> · <a href="docs/user-guide.md">User guide</a> · <a href="docs/support.md">Help</a> · <a href="README.vi.md">Tiếng Việt</a></p>
 </div>
 
 ## About HaizFlow
@@ -102,12 +102,14 @@ Gemini, Zernio and other external services have their own terms, limits and char
 
 ## Install and get started
 
-**[Download the Windows installer](https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/HaizFlow-1.0.6-Setup.exe).** Run this EXE only; do not download or extract Core files. Versions 1.0.2–1.0.5 can update directly in the app. The launcher/updater is safely replaced after the first normal exit from 1.0.6; the next launch uses the new bootstrap without reinstalling. Update CPU/GPU engines in Resource Packs when prompted; existing models and projects are kept. [Release and installation details](https://github.com/MachHongHai/HaizFlow/releases/latest).
+**[Get the latest Windows release](https://github.com/MachHongHai/HaizFlow/releases/latest).** Under **Assets**, download `HaizFlow-<version>-Setup.exe`. The Core files are for in-app updates, not new installations.
 
 1. Install and open HaizFlow. Vietnamese is the default; English is available in Settings.
 2. Choose CPU or NVIDIA GPU in **Settings → General**, then install the resource packs you need.
 3. Create an **Automatic**, **Manual** or **Batch** project and add videos.
 4. Select language, models and voice if needed. Process, review and **Export** the video.
+
+Already on HaizFlow 1.0.2 or later? Use **New version** in the app to update without reinstalling. Install any engine updates offered in **Settings → Resource packs**.
 
 Supported systems are Windows 10 version 1809 or later and Windows 11 x64, with at least 16 GB system RAM. Installer users do not need Python. Resource packs, projects and exports need additional storage; Setup and the Resource packs page show their corresponding requirements.
 

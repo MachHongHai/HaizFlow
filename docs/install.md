@@ -14,9 +14,9 @@ Allow space for the app, packs, source videos and exports. Setup shows the requi
 
 ## 2. Install the app
 
-**[Download HaizFlow-1.0.6-Setup.exe](https://github.com/MachHongHai/HaizFlow/releases/download/v1.0.6/HaizFlow-1.0.6-Setup.exe).** This is the only file you need to install the app. Core files on the [release page](https://github.com/MachHongHai/HaizFlow/releases/latest) are for in-app updates; do not download or extract them for installation.
+Open the **[latest release](https://github.com/MachHongHai/HaizFlow/releases/latest)**, then download `HaizFlow-<version>-Setup.exe` under **Assets**. This is the only file needed for a fresh installation. Leave the Core files to the in-app updater.
 
-1. Open **Setup.exe**, select the language and read the terms.
+1. Run the installer you downloaded, select the language and read the terms.
 2. Choose an installation folder on a drive with enough free space.
 3. Finish setup and open **HaizFlow** using its shortcut or **HaizFlow.exe**.
 
@@ -70,11 +70,11 @@ Keys are stored in Windows Credential Manager. Never include them in screenshots
 
 Keep independent copies of important source and exported videos. Working data lives in the installation's runtime folder. Use **Move location** in Resource packs to move resource storage; let the operation finish and do not move folders during processing.
 
-Update checks notify you when a new version is available. Confirm the download, then confirm restarting to apply it. Finish or pause active work before updating.
+If you have HaizFlow **1.0.2 or later**, select **New version** in the app to update without reinstalling. Finish or pause active work, then confirm the download and restart.
 
-Versions **1.0.2–1.0.5** can update to 1.0.6 in the app without reinstalling. After your first normal exit from 1.0.6, the new launcher is installed safely for subsequent launches. Keep the normal application shortcut; do not launch a versioned Core file directly.
+Since 1.0.6, when an update includes a new launcher, it is installed after the first normal exit from the updated app. Keep using the usual HaizFlow shortcut rather than opening a versioned Core file directly.
 
-Update the **CPU 19 / GPU CUDA 21** engines in Resource packs when needed. Existing model downloads and projects are kept; OCR remains at version 10.
+For [1.0.7](https://github.com/MachHongHai/HaizFlow/releases/tag/v1.0.7), the processing packs are **CPU 20** and **NVIDIA CUDA 22**; OCR stays at version **10**. Install pack updates when offered in **Settings → Resource packs**. If a Whisper Small or Whisper Turbo installation previously failed, select **Retry** there after updating HaizFlow. Existing projects and valid model downloads are kept.
 
 ## 7. Connect an AI agent (optional)
 
