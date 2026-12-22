@@ -24,6 +24,7 @@ Rectangle {
     property bool outputFormatEditable: true
     property bool titleEnabled: false
     property bool positionPointEnabled: false
+    property bool volumePoint: false
     property bool positionPointRemoveEnabled: false
     property bool previousMainSubtitlesAvailable: false
     property bool atPositionPoint: false
@@ -130,7 +131,8 @@ Rectangle {
             visible: root.hasVideo
             controlSize: root.toolControlSize
             enabled: root.atPositionPoint ? root.positionPointRemoveEnabled : root.positionPointEnabled
-            toolTipText: root.atPositionPoint ? qsTr("Xóa điểm chuyển động") : qsTr("Đặt điểm chuyển động")
+            toolTipText: root.volumePoint ? (root.atPositionPoint ? qsTr("Xóa điểm âm lượng") : qsTr("Đặt điểm âm lượng"))
+                : root.atPositionPoint ? qsTr("Xóa điểm chuyển động") : qsTr("Đặt điểm chuyển động")
             showToolTip: true
             contentItem: Item {
                 Rectangle {

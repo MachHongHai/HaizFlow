@@ -921,10 +921,12 @@ class ProjectImportController:
         from haizflow.services.source_media import SOURCE_AUDIO_EXTENSIONS, SOURCE_VIDEO_EXTENSIONS
 
         video = kind == "video"
-        patterns = " ".join(f"*{ext}" for ext in sorted(SOURCE_VIDEO_EXTENSIONS if video else SOURCE_AUDIO_EXTENSIONS))
-        label = "Video files" if video else "Audio files"
-        path, _ = QFileDialog.getOpenFileName(None, "Choose a timeline video" if video else "Choose timeline audio",
-                                             self._media_dialog_directory(), f"{label} ({patterns})")
+        video_patterns = " ".join(f"*{ext}" for ext in sorted(SOURCE_VIDEO_EXTENSIONS))
+        audio_patterns = " ".join(f"*{ext}" for ext in sorted(SOURCE_AUDIO_EXTENSIONS))
+        filters = f"Video files ({video_patterns})" if video else (
+            f"Audio and video ({audio_patterns} {video_patterns});;Audio files ({audio_patterns});;Video files ({video_patterns})")
+        path, _ = QFileDialog.getOpenFileName(None, "Choose a timeline video" if video else "Choose audio or video",
+                                             self._media_dialog_directory(), filters)
         return os.path.abspath(path) if path else ""
 
     def set_watermark_image(self, path: str) -> bool:

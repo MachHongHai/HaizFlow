@@ -11,6 +11,7 @@ ColumnLayout {
     property bool live: true
     property bool adjustable: true
     property string disabledHint: ""
+    readonly property bool adjusting: slider.pressed
     signal volumeEdited(int volume)
 
     Layout.fillWidth: true
@@ -38,6 +39,7 @@ ColumnLayout {
     }
 
     AppSlider {
+        id: slider
         objectName: "audioLevelSlider"
         Layout.fillWidth: true
         enabled: root.adjustable

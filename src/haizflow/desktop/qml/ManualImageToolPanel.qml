@@ -21,6 +21,8 @@ ColumnLayout {
     readonly property bool hasDraft: inspector.ocrRegionDraft !== null || draftTreatment !== appliedTreatment
 
     function applyTreatment() {
+        if (selectedLayer.locked)
+            return false;
         // Committing a region emits model notifications synchronously. Capture
         // the complete draft before those bindings can refresh.
         const region = inspector.ocrRegionDraft || selectedLayer.region;
@@ -84,7 +86,7 @@ ColumnLayout {
             objectName: "ocrTreatmentSelector"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            enabled: imagePane.editable
+            enabled: imagePane.editable && !imagePane.selectedLayer.locked
             options: (imagePane.primary ? [{label: qsTr("Giữ nguyên"), value: "keep"}] : []).concat([
                 {label: qsTr("Làm mờ"), value: "blur"},
                 {label: qsTr("Vá nền"), value: "patch"}
@@ -94,7 +96,13 @@ ColumnLayout {
         }
         Text {
             Layout.fillWidth: true
-            text: imagePane.selectedLayer.pending
+            text: (imagePane.selectedLayer.motion_points || []).length && imagePane.draftTreatment === imagePane.appliedTreatment
+                ? qsTr("Tua tới mốc khác rồi kéo khung để tạo chuyển động. Xem trước cập nhật khi thả.")
+                : imagePane.selectedLayer.live_blur && imagePane.draftTreatment === "blur"
+                ? imagePane.selectedLayer.baked_in_preview
+                    ? qsTr("Tự lưu khi thả. Xem trước sẽ cập nhật cùng lớp che phía trên.")
+                    : qsTr("Kéo hoặc đổi cỡ khung. Tự lưu khi thả.")
+                : imagePane.selectedLayer.pending
                 ? qsTr("Kéo khung đến vùng cần che, rồi bấm Áp dụng.")
                 : imagePane.draftTreatment === "patch" ? qsTr("Lấp vùng che bằng nền lân cận.")
                 : imagePane.draftTreatment === "blur" ? qsTr("Làm mờ hình bên trong khung.")

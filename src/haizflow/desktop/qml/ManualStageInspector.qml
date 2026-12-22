@@ -22,6 +22,8 @@ InspectorPanel {
     signal audioSourceRequested(string kind)
     signal audioClipRequested(string clipId)
     signal audioClipRemoveRequested(string clipId)
+    signal audioClipSettingsEdited(string clipId, var values)
+    property var clipVolumeEditable: null
     property var subtitleDrafts: ({})
     property var ocrRegionDraft: null
     property var ocrLayers: []
@@ -29,6 +31,8 @@ InspectorPanel {
     signal maskLayerRequested(string mode)
     property var selectedOcrLayer: ({})
     property var ocrModeDrafts: ({})
+    readonly property bool liveOcrSelected: Boolean(selectedOcrLayer.live_blur)
+        && (ocrModeDrafts[selectedOcrLayer.clip_id] || selectedOcrLayer.mode) === "blur"
     signal ocrLayerSelected(string clipId)
     signal ocrModeDraftRequested(string clipId, string mode)
     property var exportPreflight: ({ "canExport": false, "issues": [],
@@ -73,7 +77,7 @@ InspectorPanel {
     signal ocrRegionDiscardRequested()
 
     function applyImageTreatment() {
-        if (stageLoader.status !== Loader.Ready || !root.editable || root.taskQueued)
+        if (stageLoader.status !== Loader.Ready || !root.editable || root.taskQueued || root.liveOcrSelected)
             return false;
         const imagePane = stageLoader.item as ManualImageToolPanel;
         const clipId = String(root.selectedOcrLayer.clip_id || "ocr-source-region");
@@ -432,7 +436,8 @@ InspectorPanel {
                 objectName: "manualResumeToolButton"
                 Layout.fillWidth: true
                 visible: (root.taskBelongsToTool && (root.taskQueued || root.taskPaused))
-                    || ["translation", "image", "export"].indexOf(root.toolId) >= 0
+                    || (["translation", "image", "export"].indexOf(root.toolId) >= 0
+                        && (root.toolId !== "image" || !root.liveOcrSelected))
                 readyText: root.taskProcessing && root.taskBelongsToTool ? qsTr("Tạm dừng")
                     : root.taskQueued && root.taskBelongsToTool ? qsTr("Hủy tác vụ")
                     : root.taskPaused && root.taskBelongsToTool ? qsTr("Tiếp tục") : root.runLabel()

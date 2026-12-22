@@ -8,6 +8,7 @@ LazyDialogLoader {
     id: root
     property string usage: "all"
     property string actionText: qsTr("Sử dụng")
+    property string pickerTitle: ""
     signal mediaChosen(string path)
 
     function contextKey() {
@@ -22,10 +23,10 @@ LazyDialogLoader {
             objectName: "mediaLibraryPicker"
             property string ownerKey: ""
             property string pickerError: ""
-            title: browser.usage === "image" ? qsTr("Chọn ảnh từ Thư viện")
+            title: root.pickerTitle || (browser.usage === "image" ? qsTr("Chọn ảnh từ Thư viện")
                 : browser.usage === "video" ? qsTr("Chọn video từ Thư viện")
                 : browser.usage === "audio" ? qsTr("Chọn âm thanh từ Thư viện")
-                : qsTr("Chọn từ thư viện")
+                : qsTr("Chọn từ thư viện"))
             preferredWidth: 850
             preferredHeight: 606
             maximumHeight: 700

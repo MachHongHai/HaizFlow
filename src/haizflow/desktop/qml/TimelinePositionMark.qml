@@ -14,6 +14,7 @@ IconButton {
     property bool moveEnabled: removable
     property string owner: ""
     property bool dragging: false
+    property bool volumePoint: false
     signal seekRequested()
     signal removeRequested()
     signal optionsRequested()
@@ -23,7 +24,8 @@ IconButton {
     objectName: "timelinePositionMark-" + timeMs
     controlSize: 20
     tone: current || dragging ? "selected" : "ghost"
-    readonly property string pointLabel: qsTr("Điểm chuyển động · %1").arg(Timecode.label(displayTimeMs))
+    readonly property string pointLabel: (volumePoint ? qsTr("Điểm âm lượng · %1") : qsTr("Điểm chuyển động · %1"))
+        .arg(Timecode.label(displayTimeMs))
     toolTipText: moveEnabled ? qsTr("%1 · Kéo để đổi mốc, nhấp phải để xóa").arg(pointLabel) : pointLabel
     Accessible.name: pointLabel
     Accessible.selected: current

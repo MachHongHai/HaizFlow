@@ -48,6 +48,49 @@ def test_manual_canvas_switch_reuses_existing_ocr_request_without_worker(tmp_pat
         worker.assert_called_once()
 
 
+def test_manual_live_mask_add_move_trim_and_hide_do_not_restart_preview(tmp_path):
+    from PySide6.QtQuick import QSGRendererInterface
+
+    from haizflow.schemas.editor import EditorClip, EditorDocument, EditorSequence, EditorTrack
+
+    source = tmp_path / 'source.mp4'
+    source.write_bytes(b'isolated video')
+    video = VideoInfo(**VideoConfig(project_type='manual', remove_original_subtitles=False).model_dump(),
+                      video_id='live-mask', original_filename='source.mp4', status='manual_ready',
+                      created_at='', updated_at='', video_width=640, video_height=360)
+    document = EditorDocument(video_id=video.video_id, sequence=EditorSequence(duration_ms=6000))
+    host = SimpleNamespace(_selected_video=lambda: video, _resolve_video_file=lambda *_: str(source),
+                           manualPreviewAudio=object(), editorPreviewChanged=Mock())
+    controller = EditorPreviewController(host)
+    with (patch('haizflow.desktop.editor_preview_controller.video_store.get_video_dir', return_value=str(tmp_path)),
+          patch('haizflow.services.editor_documents.load', return_value=document),
+          patch('haizflow.desktop.editor_preview_controller.QQuickWindow') as window,
+          patch.object(controller, '_manual_voice_artifact', return_value=None),
+          patch.object(controller, '_restore_manual_disk_cache'),
+          patch.object(controller, '_published_source_is_intact', return_value=True),
+          patch('haizflow.desktop.editor_preview_controller.threading.Thread') as worker):
+        window.graphicsApi.return_value = QSGRendererInterface.GraphicsApi.Direct3D11
+        assert controller.request('[]', 0)
+        fingerprint = controller._request_fingerprint
+        controller._busy = False
+        controller._stage = 'ready'
+        controller._source = controller._base_source = source.as_uri()
+        track = EditorTrack(track_id='mask', kind='ocr', name='Blur')
+        document.tracks.append(track)
+        mask = EditorClip(clip_id='mask', track_id='mask', kind='ocr', duration_ms=4000,
+                          metadata={'live_blur': True, 'removal_mode': 'blur',
+                                    'region': {'x_percent': 20, 'y_percent': 40,
+                                               'width_percent': 60, 'height_percent': 15}})
+        document.clips.append(mask)
+        for edit in (lambda: None, lambda: mask.metadata['region'].update(x_percent=30),
+                     lambda: setattr(mask, 'duration_ms', 2000), lambda: setattr(track, 'visible', False)):
+            edit()
+            assert controller.request('[]', 1250)
+            assert controller._request_fingerprint == fingerprint
+            assert not controller.busy
+        worker.assert_called_once()
+
+
 def _check_live_frame_ui():
     from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl, QPointF, Qt
     from PySide6.QtGui import QGuiApplication, QImage, QPainter, QColor, QFontDatabase
@@ -348,8 +391,94 @@ def test_original_background_waits_for_native_blur_component_before_creation():
     assert 'onLoaded: root.requestRefresh()' in background
 
 
+def _check_live_mask_pixels():
+    from PySide6.QtCore import QObject, QRectF, QUrl
+    from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter
+    from PySide6.QtMultimedia import QVideoFrame
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    from PySide6.QtTest import QTest
+
+    app = QGuiApplication.instance() or QGuiApplication([])
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(f'''import QtQuick
+import "{QML_DIR.as_uri()}"
+Window {{
+    width: 640; height: 360; visible: true
+    OutputFramePreview {{
+        objectName: "frame"; anchors.fill: parent; sourcePixelSize: Qt.size(640, 360)
+        liveBlurRegions: [{{ x_percent: cropX, y_percent: 25, width_percent: 25, height_percent: 50 }}]
+        property real cropX: 25
+    }}
+    Rectangle {{ x: 220; y: 160; width: 12; height: 4; color: "#ff0000" }}
+}}'''.encode(), QUrl())
+    assert component.isReady(), [error.toString() for error in component.errors()]
+    window = component.create()
+    frame = window.findChild(QObject, 'frame')
+    sink = frame.property('videoSink')
+
+    def put_frame(dark, light):
+        image = QImage(640, 360, QImage.Format_RGB32)
+        painter = QPainter(image)
+        for x in range(0, 640, 8):
+            painter.fillRect(x, 0, 8, 360, QColor(light if x % 16 else dark))
+        painter.end()
+        sink.setVideoFrame(QVideoFrame(image))
+
+    def red_at(shot, x, y):
+        return shot.pixelColor(round(x * shot.width() / 640), round(y * shot.height() / 360)).red()
+
+    try:
+        put_frame('black', 'white')
+        QTest.qWait(400)
+        shot = window.grabWindow()
+        assert red_at(shot, 36, 205) < 10 and red_at(shot, 44, 205) > 245
+        assert all(35 < red_at(shot, x, 205) < 220 for x in (212, 220, 228, 236))
+        subtitle = shot.pixelColor(round(225 * shot.width() / 640), round(162 * shot.height() / 360))
+        assert subtitle == QColor('#ff0000')
+        frame.setProperty('cropX', 50)  # A paused frame, with no new render or decode.
+        QTest.qWait(100)
+        shot = window.grabWindow()
+        assert red_at(shot, 212, 205) < 10 and red_at(shot, 220, 205) > 245
+        assert all(35 < red_at(shot, x, 205) < 220 for x in (372, 380, 388, 396))
+        put_frame('black', '#606060')
+        QTest.qWait(100)
+        assert 15 < red_at(window.grabWindow(), 380, 205) < 85  # Follows the next video frame too.
+        put_frame('black', 'white')
+        # With the middle half of the source cropped into view, the mask
+        # starts at 50% of the view and ends at the right edge, not at 75%.
+        frame.setProperty('videoSourceFramePercent', QRectF(-50, 0, 200, 100))
+        QTest.qWait(100)
+        shot = window.grabWindow()
+        assert red_at(shot, 260, 205) < 10 and red_at(shot, 268, 205) > 245
+        assert 35 < red_at(shot, 548, 205) < 220
+        frame.setProperty('liveBlurOnVideo', False)  # Never blur a fallback exported video's subtitles.
+        QTest.qWait(100)
+        assert red_at(window.grabWindow(), 548, 205) < 10
+        frame.setProperty('liveBlurOnVideo', True)
+        frame.setProperty('videoSourceFramePercent', QRectF(0, 0, 100, 100))
+        frame.setProperty('outputFormat', 'blur_background_9_16')
+        QTest.qWait(180)
+        assert 35 < red_at(window.grabWindow(), 320, 40) < 220  # No black nested capture.
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_live_mask_pixels_in_native_qt_process():
+    import pytest
+
+    if os.environ.get('HAIZFLOW_FRAME_PIXEL_QA') != '1':
+        pytest.skip('Requires a native GPU-backed Qt window')
+    result = subprocess.run([sys.executable, '-X', 'faulthandler', str(Path(__file__).resolve()), '--live-mask'],
+                            capture_output=True, text=True, timeout=40)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 if __name__ == "__main__":
-    if '--cold' in sys.argv:
+    if '--live-mask' in sys.argv:
+        _check_live_mask_pixels()
+    elif '--cold' in sys.argv:
         _check_cold_ratio_switch()
     else:
         _check_live_frame_ui()

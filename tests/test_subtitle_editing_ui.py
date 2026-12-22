@@ -764,6 +764,102 @@ ManualToolNavigator {
             self.assertEqual(navigator.property("activated"), index)
             QTest.qWait(120)
 
+    def test_hovering_a_track_speaker_exposes_volume_without_toggling_mute(self):
+        window = self.create_window('''
+property int muteClicks: 0
+property int savedVolume: 60
+TrackHeader {
+    x: 12; y: 530; width: 200; height: 34
+    kind: "source_audio"; title: "Âm thanh nguồn"
+    quickActions: true; quickVolumeAvailable: true
+    onVolumeHovered: anchor => audioPopup.openFor("source-audio", "source-audio", anchor, true)
+    onMuteToggled: root.muteClicks++
+}
+ManualAudioQuickPopup {
+    id: audioPopup; owner: "project"
+    sourceLabel: "Âm thanh gốc"; sourceLevel: root.savedVolume
+    onLevelEdited: (target, level) => { if (target === "source-audio") root.savedVolume = level; }
+}
+''')
+        speaker = window.findChild(QQuickItem, "trackQuickMute")
+        popup = window.findChild(QObject, "manualAudioQuickPopup")
+        center = lambda item: item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+        QTest.mouseMove(window, QPoint(5, 510))
+        QTest.mouseMove(window, center(speaker))
+        QTest.qWait(300)
+        self.assertTrue(popup.property("opened"), (speaker.property("hovered"), speaker.property("hoverEnabled"),
+                                               center(speaker), popup.property("visible")))
+        self.assertEqual(window.property("muteClicks"), 0)
+        self.assertTrue(popup.property("compact"))
+        self.assertLessEqual(popup.property("height"), 45)
+        self.assertFalse(popup.findChild(QQuickItem, "quickVolumeDetails").isVisible())
+        slider = popup.findChild(QQuickItem, "compactVolumeSlider")
+        point = slider.mapToScene(QPointF(slider.width() * 0.35, slider.height() / 2)).toPoint()
+        QTest.mouseMove(window, point)
+        QTest.qWait(340)
+        self.assertTrue(popup.property("opened"))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+        self.assertLess(window.property("savedVolume"), 60)
+        self.assertEqual(window.property("muteClicks"), 0)
+        QTest.mouseMove(window, QPoint(510, 320))
+        QTest.qWait(340)
+        self.assertFalse(popup.property("visible"))
+        QTest.mouseMove(window, center(speaker))
+        QTest.qWait(220)
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center(speaker))
+        self.assertEqual(window.property("muteClicks"), 1)
+
+    def test_voice_speaker_remains_clickable_when_timeline_edits_are_disabled(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+property bool voiceMuted: false
+SubtitleTimeline {
+    anchors.fill: parent
+    quickActions: true; quickVoicePublished: true
+    voiceControlsEnabled: true; mediaCommandsEnabled: false
+    editorTracks: [{track_id: "voice", kind: "voice", visible: true, muted: root.voiceMuted}]
+    onTrackStateRequested: (id, property, value) => {
+        if (id === "voice" && property === "muted") root.voiceMuted = value;
+    }
+}
+''')
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        track = visual(window.contentItem(), "timelineDialogueHeader")
+        speaker = visual(track, "trackQuickMute")
+        self.assertTrue(speaker.isVisible() and speaker.isEnabled())
+        self.assertFalse(visual(track, "trackQuickCaptionVisibility").isEnabled())
+        center = speaker.mapToScene(QPointF(speaker.width() / 2, speaker.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center)
+        self.assertTrue(window.property("voiceMuted"))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center)
+        self.assertFalse(window.property("voiceMuted"))
+
+    def test_labeled_speed_and_open_speed_popup_do_not_repeat_the_tooltip(self):
+        window = self.create_window('''
+PlaybackSpeedButton { objectName: "labeledSpeed"; x: 20; y: 300; showSpeedLabel: true }
+PlaybackSpeedButton { objectName: "iconSpeed"; x: 220; y: 300 }
+StudioButton { objectName: "duplicateLabel"; x: 20; y: 400; text: "Apply"; toolTipText: "Apply"; showToolTip: true }
+''')
+        labeled = window.findChild(QQuickItem, "labeledSpeed")
+        icon = window.findChild(QQuickItem, "iconSpeed")
+        duplicate = window.findChild(QQuickItem, "duplicateLabel")
+        self.assertFalse(labeled.property("showToolTip"))
+        self.assertTrue(icon.property("showToolTip"))
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         icon.mapToScene(QPointF(icon.width() / 2, icon.height() / 2)).toPoint())
+        QTest.qWait(100)
+        self.assertTrue(icon.findChild(QObject, "previewSpeedPopup").property("opened"))
+        self.assertFalse(icon.property("showToolTip"))
+        self.assertFalse(duplicate.property("hasExtraHint"))
+
     def test_timeline_drag_reorders_visual_rows_but_does_not_move_clips(self):
         model = QQmlPropertyMap()
         model.insert("selectedTrackId", "")
@@ -772,7 +868,7 @@ ManualToolNavigator {
         self.engine.rootContext().setContextProperty("AppController", controller)
         window = self.create_window('''
 SubtitleTimeline {
-    anchors.fill: parent
+    objectName: "reorderTimeline"; anchors.fill: parent
     layerReorderEnabled: true
     groupedTracks: true
     editorTracks: [
@@ -805,16 +901,31 @@ property bool selectedTrack: false
         self.assertIsNone(visual(row("audio-d"), "timelineLayerGrip"))
         grip = visual(back, "timelineLayerGrip")
         start = grip.mapToScene(QPointF(grip.width() / 2, grip.height() / 2)).toPoint()
-        end = front.mapToScene(QPointF(start.x(), 3)).toPoint()
+        end = middle.mapToScene(QPointF(start.x(), middle.height() - 4)).toPoint()
+        guide = visual(window.contentItem(), "timelineLayerDropGuide")
+        header = visual(back, "timelineLayerHeader")
         QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
         QTest.mouseMove(window, end)
-        self.assertTrue(visual(window.contentItem(), "timelineLayerDropGuide").isVisible())
+        self.assertTrue(guide.isVisible())
+        self.assertAlmostEqual(guide.y(), middle.y() - 2)
+        self.assertTrue(header.property("layerDragging"))
         self.assertEqual(window.property("requests"), 0)
         QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
         self.assertEqual(window.property("requests"), 1)
-        self.assertEqual(window.property("move").toVariant(), ["manual-image-a", "manual-image-c", True])
+        self.assertEqual(window.property("move").toVariant(), ["manual-image-a", "manual-video-b", True])
         self.assertFalse(window.property("movedClip"))
-        self.assertFalse(visual(window.contentItem(), "timelineLayerDropGuide").isVisible())
+        self.assertFalse(guide.isVisible())
+        self.assertFalse(header.property("layerDragging"))
+        front_title = visual(front, "timelineLayerTitleDrag")
+        front_start = front_title.mapToScene(QPointF(front_title.width() / 2, front_title.height() / 2)).toPoint()
+        down = middle.mapToScene(QPointF(front_start.x(), 3)).toPoint()
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, front_start)
+        QTest.mouseMove(window, down)
+        self.assertTrue(guide.isVisible())
+        self.assertAlmostEqual(guide.y(), middle.y() + middle.height())
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, down)
+        self.assertEqual(window.property("move").toVariant(), ["manual-image-c", "manual-video-b", False])
+        grip.forceActiveFocus()
         QTest.keyClick(window, Qt.Key_Up)
         self.assertEqual(window.property("move").toVariant(), ["manual-image-a", "manual-video-b", True])
         menu = visual(back, "trackMenuButton")
@@ -830,6 +941,267 @@ property bool selectedTrack: false
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
                          raise_layer.mapToScene(QPointF(22, raise_layer.height() / 2)).toPoint())
         self.assertEqual(window.property("requests"), previous + 1)
+        previous = window.property("requests")
+        title = visual(back, "timelineLayerTitleDrag")
+        start = title.mapToScene(QPointF(title.width() / 2, title.height() / 2)).toPoint()
+        end = front.mapToScene(QPointF(start.x(), 3)).toPoint()
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, end)
+        self.assertTrue(visual(window.contentItem(), "timelineLayerDropGuide").isVisible())
+        QTest.keyClick(window, Qt.Key_Escape)
+        QTest.mouseMove(window, end + QPoint(0, 6))
+        self.assertFalse(guide.isVisible())
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end + QPoint(0, 6))
+        self.assertEqual(window.property("requests"), previous)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, end)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertEqual(window.property("requests"), previous + 1)
+        self.assertFalse(window.property("selectedTrack"))
+
+    def test_manual_layer_drag_scrolls_to_offscreen_rows(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+property var move: []
+SubtitleTimeline {
+    id: timeline
+    width: parent.width; height: 300
+    quickActions: true; layerReorderEnabled: true
+    editorTracks: Array.from({length: 14}, (_, index) => ({
+        track_id: "manual-image-" + index, kind: "overlay", name: "Layer " + index, visible: true
+    }))
+    onLayerOrderRequested: (id, anchor, inFront) => { root.move = [id, anchor, inFront]; }
+}
+''')
+
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        scene = window.contentItem()
+        viewport = visual(scene, "timelineViewport")
+        source = visual(scene, "timelineTrack-manual-image-13")
+        title = visual(source, "timelineLayerTitleDrag")
+        guide = visual(scene, "timelineLayerDropGuide")
+        start = title.mapToScene(QPointF(title.width() / 2, title.height() / 2)).toPoint()
+        destination = viewport.mapToScene(QPointF(start.x(), viewport.height() - 14)).toPoint()
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, destination)
+        self.assertTrue(guide.isVisible())
+        initial_y = guide.y()
+        QTest.qWait(325)
+        self.assertGreater(viewport.property("contentY"), 48)
+        self.assertGreater(guide.y(), initial_y)
+        self.assertEqual(window.property("move").toVariant(), [])
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, destination)
+        source_id, target_id, in_front = window.property("move").toVariant()
+        self.assertEqual(source_id, "manual-image-13")
+        self.assertLess(int(target_id.rsplit("-", 1)[1]), 8)
+        self.assertFalse(in_front)
+        self.assertFalse(guide.isVisible())
+
+    def test_compact_timeline_uses_stable_columns_and_shields_scrolled_rows(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "manual-video-v")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+property string track: ""
+property string clip: ""
+property real seekTime: -1
+property int moves: 0
+property int scrubs: 0
+SubtitleTimeline {
+    id: timeline
+    anchors.fill: parent
+    quickActions: true; showTimelineToolbar: true; mediaCommandsEnabled: true
+    quickVoiceAvailable: true; layerReorderEnabled: true
+    duration: 27; position: 8
+    toolbarContent: ManualRangeTools {
+        Layout.fillWidth: true
+        durationSeconds: timeline.duration
+        positionSeconds: timeline.position
+        splitEnabled: true
+        notesEnabled: true
+        snappingEnabled: true
+    }
+    Component.onCompleted: I18n.language = "vi"
+    editorTracks: [
+        {track_id: "result", name: "Kết quả", kind: "result", visible: true},
+        {track_id: "source-video", name: "Video nguồn", kind: "source_video", visible: true},
+        {track_id: "ocr-source", name: "Vùng nhận diện", kind: "ocr", visible: true},
+        {track_id: "manual-audio-a", name: "Nhạc mở đầu", kind: "music", visible: true},
+        {track_id: "manual-image-i", name: "Ảnh giới thiệu", kind: "overlay", visible: true},
+        {track_id: "ocr-mask", name: "Lớp che 1", kind: "ocr", visible: true},
+        {track_id: "manual-video-v", name: "Video chèn", kind: "overlay", visible: true},
+        {track_id: "source-audio", name: "Âm thanh nguồn", kind: "source_audio", visible: true},
+        {track_id: "voice", name: "Giọng đọc", kind: "voice", visible: true}]
+    editorClips: [
+        {clip_id: "result-1", track_id: "result", kind: "result", duration_ms: 27000, enabled: true},
+        {clip_id: "source-1", track_id: "source-video", kind: "video", duration_ms: 27000, enabled: true},
+        {clip_id: "v", track_id: "manual-video-v", kind: "video", name: "Video chèn", start_ms: 1000,
+            duration_ms: 9500, enabled: true},
+        {clip_id: "i", track_id: "manual-image-i", kind: "image", name: "Ảnh giới thiệu", start_ms: 2000,
+            duration_ms: 12500, enabled: true},
+        {clip_id: "ocr", track_id: "ocr-mask", kind: "ocr", name: "Làm mờ", start_ms: 4000,
+            duration_ms: 18000, enabled: true},
+        {clip_id: "a", track_id: "manual-audio-a", kind: "audio", name: "Nhạc mở đầu", start_ms: 4000,
+            duration_ms: 23000, enabled: true},
+        {clip_id: "voice-1", track_id: "voice", kind: "voice", start_ms: 0, duration_ms: 2400, enabled: true}]
+    segments: [{start: 0, end: 2.4, text: "Phần giới thiệu"},
+        {start: 5, end: 10.8, text: "Một đoạn phụ đề trên timeline"},
+        {start: 14.5, end: 18.5, text: "Lời thoại tiếp theo"}]
+    onTrackSelected: id => { root.track = id; }
+    onClipSelected: (id, additive) => { root.clip = id; }
+    onSeekRequested: seconds => { root.seekTime = seconds; }
+    onLayerOrderRequested: () => { root.moves += 1; }
+    onScrubStarted: () => { root.scrubs += 1; }
+}
+''')
+
+        def visual(parent, name):
+            if parent.objectName() == name:
+                return parent
+            return next((found for child in parent.childItems() if (found := visual(child, name))), None)
+
+        def item(name, parent=window.contentItem()):
+            child = visual(parent, name)
+            self.assertIsNotNone(child, name)
+            return child
+
+        def row(track_id):
+            return item("timelineTrack-" + track_id)
+
+        video = row("manual-video-v")
+        image = row("manual-image-i")
+        mask = row("ocr-mask")
+        source = item("timelineSourceHeader")
+        audio = row("source-audio")
+        dialogue = item("timelineDialogueHeader")
+        viewport = item("timelineViewport")
+        guide = item("timelineLayerDropGuide")
+        title = item("timelineTrackTitle", video)
+        self.assertLess(source.y(), video.y())
+        self.assertLess(video.y(), image.y())
+        self.assertLess(image.y(), dialogue.y())
+        self.assertLess(dialogue.y(), mask.y())
+        self.assertLess(mask.y(), audio.y())
+        self.assertTrue(item("timelineTrackSecondaryLabel", dialogue).isVisible())
+
+        def label_x(header):
+            return item("timelineTrackPrimaryLabel", header).mapToScene(QPointF()).x()
+
+        for width in (960, 640):
+            window.setWidth(width)
+            QTest.qWait(35)
+            self.assertAlmostEqual(label_x(video), label_x(source))
+            self.assertAlmostEqual(label_x(video), label_x(audio))
+            self.assertAlmostEqual(label_x(video), label_x(dialogue))
+        window.setWidth(960)
+        window.setHeight(426)
+        QTest.qWait(40)
+        if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-timeline.png")))
+
+        playhead = item("timelinePlayhead")
+        playhead_x = playhead.mapToScene(QPointF()).x()
+        video_clip_y = item("timelineClip-v").mapToScene(QPointF(0, 12)).y()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(playhead_x), round(video_clip_y)))
+        self.assertEqual(window.property("clip"), "v")
+        self.assertEqual(window.property("scrubs"), 0)
+
+        focus = item("timelineTrackTitleFocus", video)
+        title.forceActiveFocus(Qt.TabFocusReason)
+        self.assertTrue(focus.isVisible())
+        start = title.mapToScene(QPointF(title.width() / 2, title.height() / 2)).toPoint()
+        end = image.mapToScene(QPointF(start.x(), image.height() / 2)).toPoint()
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, end)
+        self.assertTrue(guide.isVisible())
+        self.assertFalse(focus.isVisible())
+        if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-timeline-drag.png")))
+        QTest.keyClick(window, Qt.Key_Escape)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertEqual(window.property("moves"), 0)
+
+        window.setHeight(267)
+        viewport.setProperty("contentY", video.y())
+        QTest.qWait(35)
+        new_start = item("timelineTrackTitle", image).mapToScene(QPointF(title.width() / 2, 16)).toPoint()
+        ruler = viewport.mapToScene(QPointF(new_start.x(), 14)).toPoint()
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, new_start)
+        QTest.mouseMove(window, ruler)
+        self.assertFalse(guide.isVisible())
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, ruler)
+        self.assertEqual(window.property("moves"), 0)
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, ruler)
+        self.assertEqual(window.property("track"), "")
+        self.assertAlmostEqual(playhead.y() - viewport.property("contentY"), 20)
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, playhead.mapToScene(QPointF(1, 3)).toPoint())
+        self.assertEqual(window.property("scrubs"), 1)
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         viewport.mapToScene(QPointF(520, 12)).toPoint())
+        self.assertGreater(window.property("seekTime"), 8)
+
+    def test_mask_and_audio_headers_reorder_only_inside_their_group(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+property var move
+SubtitleTimeline {
+    anchors.fill: parent; layerReorderEnabled: true; groupedTracks: true; foldedGroups: ({})
+    editorTracks: [
+        {track_id: "manual-image-a", kind: "overlay", visible: true},
+        {track_id: "manual-audio-a", kind: "music", visible: true},
+        {track_id: "manual-audio-b", kind: "music", visible: true},
+        {track_id: "manual-audio-locked", kind: "music", visible: true, locked: true},
+        {track_id: "manual-audio-last", kind: "music", visible: true},
+        {track_id: "ocr-blur", kind: "ocr", visible: true},
+        {track_id: "ocr-patch", kind: "ocr", visible: true},
+        {track_id: "ocr-source", kind: "ocr", visible: true}]
+    onLayerOrderRequested: (id, anchor, inFront) => { root.move = [id, anchor, inFront]; }
+}
+''')
+
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        def row(identifier):
+            return visual(window.contentItem(), "timelineTrack-" + identifier)
+
+        def drag(source, target):
+            title = visual(row(source), "timelineLayerTitleDrag")
+            start = title.mapToScene(QPointF(title.width() / 2, 16)).toPoint()
+            end = row(target).mapToScene(QPointF(start.x(), 2)).toPoint()
+            QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+            QTest.mouseMove(window, end)
+            accepted = visual(window.contentItem(), "timelineLayerDropGuide").isVisible()
+            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+            return accepted
+
+        self.assertIsNone(visual(row("ocr-source"), "timelineLayerTitleDrag"))
+        self.assertTrue(drag("ocr-patch", "ocr-blur"))
+        self.assertEqual(window.property("move").toVariant(), ["ocr-patch", "ocr-blur", True])
+        self.assertFalse(drag("ocr-patch", "manual-image-a"))
+        self.assertEqual(window.property("move").toVariant(), ["ocr-patch", "ocr-blur", True])
+        self.assertTrue(drag("manual-audio-b", "manual-audio-a"))
+        self.assertEqual(window.property("move").toVariant(), ["manual-audio-b", "manual-audio-a", True])
+        self.assertIsNone(visual(row("manual-audio-locked"), "timelineLayerTitleDrag"))
+        self.assertFalse(drag("manual-audio-b", "manual-audio-locked"))
+        self.assertFalse(drag("manual-audio-b", "manual-audio-last"))
+        self.assertEqual(window.property("move").toVariant(), ["manual-audio-b", "manual-audio-a", True])
 
     def test_timeline_groups_fold_their_rows_without_moving_other_media(self):
         model = QQmlPropertyMap()
@@ -1027,6 +1399,53 @@ property bool trimmed: false
         window.focusClipTools()
         QTest.keyClick(window, Qt.Key_Delete)
         self.assertEqual(window.property("clipDeletes"), 1)
+
+    def test_added_audio_and_mask_use_draggable_timeline_diamonds(self):
+        model = QQmlPropertyMap()
+        model.insert("selectedTrackId", "")
+        controller = QQmlPropertyMap()
+        controller.insert("manualEditorDocumentModel", model)
+        self.engine.rootContext().setContextProperty("AppController", controller)
+        window = self.create_window('''
+property var moved: []
+property var removed: []
+SubtitleTimeline {
+    anchors.fill: parent; duration: 5; groupedTracks: true; foldedGroups: ({})
+    positionPointsEditable: true; positionPointOwner: "test-source"
+    editorTracks: [
+        {track_id: "manual-audio-test", kind: "music", visible: true},
+        {track_id: "ocr-test", kind: "ocr", visible: true}
+    ]
+    editorClips: [
+        {clip_id: "audio-test", track_id: "manual-audio-test", kind: "audio", enabled: true,
+         start_ms: 500, duration_ms: 2000, metadata: {automation_points: [{time_ms: 500, volume_percent: 70}]}},
+        {clip_id: "mask-test", track_id: "ocr-test", kind: "ocr", enabled: true,
+         start_ms: 500, duration_ms: 2000, metadata: {automation_points: [{time_ms: 1000, x_percent: 20, y_percent: 30}]}}
+    ]
+    onPositionPointMoveRequested: (id, fromMs, toMs) => { root.moved = [id, fromMs, toMs]; }
+    onPositionPointRemoveRequested: (id, at) => { root.removed = [id, at]; }
+}
+''')
+
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        for clip_id, time_ms, volume in (("audio-test", 1000, True), ("mask-test", 1500, False)):
+            marker = visual(window.contentItem(), f"timelinePositionMark-{time_ms}")
+            self.assertIsNotNone(marker)
+            self.assertEqual(marker.property("volumePoint"), volume)
+            center = marker.mapToScene(QPointF(marker.width() / 2, marker.height() / 2)).toPoint()
+            QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, center)
+            QTest.mouseMove(window, center + QPoint(48, 0))
+            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, center + QPoint(48, 0))
+            move = window.property("moved").toVariant()
+            self.assertEqual(move[:2], [clip_id, time_ms])
+            self.assertGreater(move[2], time_ms)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center)
+            QTest.keyClick(window, Qt.Key_Delete)
+            self.assertEqual(window.property("removed").toVariant(), [clip_id, time_ms])
 
     def test_timeline_diamond_drag_previews_then_moves_once_without_moving_the_clip(self):
         window, visual = self.create_position_timeline()

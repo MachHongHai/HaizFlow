@@ -493,7 +493,15 @@ def _manual_visual_filters(clip, base_width, stage, scale, scale_y, rotation, op
     # Keep the final rescale last: a converter inserted after a fixed-format
     # filter such as colorchannelmixer could otherwise freeze its output size.
     resize = ""
-    if rotation != "0":
+    if base_width is None:
+        # Titles keep the sprite's native dimensions. Rotate the original
+        # sprite first so the output bounds don't depend on animated scale.
+        if rotation != "0":
+            chain.append(f"rotate='{rotation}*PI/180':ow='ceil(hypot(iw,ih)/2)*2':oh=ow:c=none")
+        if scale != "100" or scale_y != "100":
+            resize = (f"scale=w='max(1,iw*({scale})/100)':"
+                      f"h='max(1,ih*({scale_y})/100)':eval=frame")
+    elif rotation != "0":
         # Keep rotate's input and output geometry fixed. Rescale the square
         # afterwards, so the axis of rotation doesn't jump as the size changes.
         keyed_scale = [frame.value for frame in clip.keyframes if frame.property_name == "scale"]
@@ -809,8 +817,9 @@ def apply_overlays(
                     f"h='ih*{_number(base_width)}/iw*({scale_y})/100':eval=frame"
                 )
             )
-            visual_filters = _manual_visual_filters(clip, base_width, stage, scale, scale_y, rotation, opacity) \
-                if manual_visual else (
+            visual_filters = _manual_visual_filters(clip, base_width if manual_visual else None,
+                                                     stage, scale, scale_y, rotation, opacity) \
+                if manual_visual or clip.track_id == "titles" else (
                     f"{scale_filter},format=rgba,colorchannelmixer=aa='{opacity}/100',"
                     f"rotate='{rotation}*PI/180':ow=rotw(iw):oh=roth(ih):c=none"
                 )

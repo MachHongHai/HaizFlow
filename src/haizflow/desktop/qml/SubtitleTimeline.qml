@@ -24,6 +24,7 @@ Rectangle {
     property string positionPointOwner: ""
     property var notes: []
     property bool mediaCommandsEnabled: false
+    property bool voiceControlsEnabled: mediaCommandsEnabled
     property bool quickActions: false
     property bool quickVoiceAvailable: false
     property bool quickVoiceAllowed: false
@@ -31,15 +32,15 @@ Rectangle {
     property var mediaStateForClip: null
     property bool sourceAudioEditable: false
     property Item draggedPositionMark: null
-    readonly property bool timelineGestureActive: editingClip || draggedPositionMark !== null
+    readonly property bool timelineGestureActive: editingClip || draggedPositionMark !== null || draggedLayerId !== ""
     property bool groupedTracks: false
     property var foldedGroups: ({mask: true})
     property string draggedLayerId: ""
     property point layerPointer: Qt.point(0, 0)
     readonly property point layerViewportPoint: timelineFlick.mapFromItem(null, layerPointer.x, layerPointer.y)
-    readonly property var visualLayerRows: extraTracks.filter(track => visualLayer(track.track_id)
-        && trackLayout.positions[track.track_id] !== undefined)
-        .map(track => ({id: String(track.track_id), y: trackLayout.positions[track.track_id]}))
+    readonly property var visualLayerRows: layerRows(track => stackedVisualLayer(track.track_id))
+    readonly property var maskLayerRows: layerRows(track => addedMaskLayer(track))
+    readonly property var audioLayerRows: layerRows(track => track.track_id.startsWith("manual-audio-"))
     readonly property var layerDrop: draggedLayerId ? dropTarget(layerViewportPoint) : null
     property bool managedScrubbing: false
     property bool snappingEnabled: true
@@ -91,13 +92,16 @@ Rectangle {
     signal resultSplitRequested(string clipId, int timeMs)
     signal resultDeleteRequested(string clipId)
     signal trackVolumeRequested(string trackId, Item anchor)
+    signal trackVolumeHovered(string trackId, Item anchor)
     signal clipVolumeRequested(string clipId, Item anchor)
     signal clipMuteRequested(string clipId, bool muted)
     signal clipPropertiesRequested(string clipId)
     signal clipPointRequested(string clipId, bool remove)
     signal subtitleActionRequested(string action, string segmentId)
 
-    readonly property real trackLeft: groupedTracks ? 176 : 140
+    readonly property real trackLeft: groupedTracks || quickActions ? clamp(Math.round(width * 0.22), 156, 212) : 140
+    readonly property int rulerHeight: 28
+    readonly property int layerRowHeight: quickActions ? 36 : 32
     readonly property real usableWidth: Math.max(1, timelineFlick.width - trackLeft - 8)
     readonly property real latestClipEnd: editorClips.reduce(function(latest, clip) {
         return Math.max(latest, (Number(clip.start_ms || 0)
@@ -163,10 +167,10 @@ Rectangle {
             return true;
         });
         // Topmost independent layer is drawn in front; keep other rows in place.
-        const visualRows = rows.filter(track => visualLayer(track.track_id));
-        return rows.map(track => visualLayer(track.track_id) ? visualRows.pop() : track);
+        const visualRows = rows.filter(track => stackedVisualLayer(track.track_id));
+        return rows.map(track => stackedVisualLayer(track.track_id) ? visualRows.pop() : track);
     }
-    readonly property var trackLayout: TrackLayout.project(extraTracks, groupedTracks, foldedGroups)
+    readonly property var trackLayout: TrackLayout.project(extraTracks, groupedTracks, foldedGroups, quickActions)
     readonly property real trackCanvasHeight: trackLayout.height
     readonly property bool sourceRowVisible: trackLayout.positions["source-video"] !== undefined
     readonly property bool dialogueRowVisible: trackLayout.positions.subtitles !== undefined
@@ -178,7 +182,13 @@ Rectangle {
     border.width: 0
     clip: true
     Keys.onDeletePressed: event => { event.accepted = root.activeFocus; }
+    Keys.onEscapePressed: event => {
+        event.accepted = !!root.draggedLayerId;
+        if (event.accepted)
+            root.finishLayerDrag(null, false);
+    }
     onPositionPointOwnerChanged: {
+        draggedLayerId = "";
         positionPointMenu.targetPoint = null;
         positionPointMenu.close();
         noteMenu.close();
@@ -203,7 +213,7 @@ Rectangle {
 
     function hasPositionPoint(clipId, timeMs) {
         const clip = editorClips[clipIndicesById[clipId]];
-        return !!clip && visualLayer(clip.track_id)
+        return !!clip && (stackedVisualLayer(clip.track_id) || PositionKeyframes.automationKind(clip))
             && !extraTracks.some(track => track.track_id === clip.track_id && track.locked)
             && PositionKeyframes.times(clip).includes(timeMs - Number(clip.start_ms || 0));
     }
@@ -276,9 +286,10 @@ Rectangle {
         readonly property var track: root.trackById(String(targetClip.track_id || ""))
         readonly property bool editable: root.mediaCommandsEnabled && !track.locked && !!targetClip.clip_id
         readonly property bool hasSound: root.hasClipSound(targetClip)
-        readonly property bool visual: root.visualLayer(String(targetClip.track_id || ""))
+        readonly property bool visual: root.stackedVisualLayer(String(targetClip.track_id || ""))
+        readonly property string automationKind: PositionKeyframes.automationKind(targetClip)
         readonly property int localMs: Math.round(root.position * 1000) - Number(targetClip.start_ms || 0)
-        readonly property var points: visible && visual ? PositionKeyframes.times(targetClip) : []
+        readonly property var points: visible && (visual || automationKind) ? PositionKeyframes.times(targetClip) : []
         readonly property int point: PositionKeyframes.near(points, localMs)
         menuContentWidth: 202
 
@@ -301,7 +312,7 @@ Rectangle {
             objectName: "timelineClipPropertiesAction"
             text: qsTr("Thuộc tính lớp")
             iconGlyph: IconCatalog.glyph("edit")
-            collapsed: !root.quickActions || !(mediaClipMenu.visual || mediaClipMenu.targetClip.track_id === "titles"
+            collapsed: !root.quickActions || !(mediaClipMenu.visual || mediaClipMenu.automationKind === "mask"
                 || mediaClipMenu.hasSound)
             onTriggered: root.clipPropertiesRequested(mediaClipMenu.clipId)
         }
@@ -324,7 +335,7 @@ Rectangle {
         AppMenuItem {
             objectName: "timelineClipPointAction"
             text: mediaClipMenu.point >= 0 ? qsTr("Xóa điểm tại đầu phát") : qsTr("Đặt điểm tại đầu phát")
-            collapsed: !root.quickActions || !mediaClipMenu.visual
+            collapsed: !root.quickActions || !(mediaClipMenu.visual || mediaClipMenu.automationKind)
             enabled: mediaClipMenu.editable && root.positionPointsEditable && !mediaClipMenu.missing
                 && mediaClipMenu.localMs >= 0 && mediaClipMenu.localMs < Number(mediaClipMenu.targetClip.duration_ms || 0)
                 && (mediaClipMenu.point >= 0 || mediaClipMenu.points.length < 32)
@@ -394,6 +405,24 @@ Rectangle {
         return /^manual-(image|video)-/.test(String(trackId || ""));
     }
 
+    function stackedVisualLayer(trackId) {
+        return trackId === "titles" || visualLayer(trackId);
+    }
+
+    function addedMaskLayer(track) {
+        return track.kind === "ocr" && track.track_id !== "ocr-source";
+    }
+
+    function layerRows(predicate) {
+        return extraTracks.filter(track => predicate(track) && trackLayout.positions[track.track_id] !== undefined)
+            .map(track => ({id: String(track.track_id), y: trackLayout.positions[track.track_id], locked: Boolean(track.locked)}));
+    }
+
+    function layerStackRows(trackId) {
+        return stackedVisualLayer(trackId) ? visualLayerRows
+            : trackId.startsWith("manual-audio-") ? audioLayerRows : maskLayerRows;
+    }
+
     function hasClipSound(clip) {
         const metadata = clip.metadata || {};
         return /^manual-audio-/.test(String(clip.track_id || "")) || clip.track_id === "music"
@@ -440,7 +469,8 @@ Rectangle {
     function revealMaskTracks() {
         setGroupFolded("mask", false);
         Qt.callLater(() => {
-            const track = root.extraTracks.find(row => row.kind === "ocr");
+            const track = root.extraTracks.find(row => root.addedMaskLayer(row))
+                || root.extraTracks.find(row => row.kind === "ocr");
             if (track)
                 root.revealTrack(track.track_id);
         });
@@ -452,37 +482,45 @@ Rectangle {
         const y = trackLayout.positions[trackId];
         if (y === undefined)
             return;
-        const height = trackId === "subtitles" ? 50 : 40;
-        if (y < timelineFlick.contentY + 28 || y + height > timelineFlick.contentY + timelineFlick.height)
-            timelineFlick.contentY = root.clamp(y - 32, 0,
+        const height = trackId === "subtitles" ? 50 : trackId === "source-video" ? 40 : root.layerRowHeight;
+        if (y < timelineFlick.contentY + root.rulerHeight || y + height > timelineFlick.contentY + timelineFlick.height)
+            timelineFlick.contentY = root.clamp(y - root.rulerHeight - 4, 0,
                 Math.max(0, timelineFlick.contentHeight - timelineFlick.height));
     }
 
     function dropTarget(pointInViewport) {
-        if (pointInViewport.x < 0 || pointInViewport.x >= timelineFlick.width)
+        if (pointInViewport.x < 0 || pointInViewport.x >= timelineFlick.width
+                || pointInViewport.y < root.rulerHeight || pointInViewport.y >= timelineFlick.height)
             return null;
         const y = pointInViewport.y + timelineFlick.contentY;
+        const rows = layerStackRows(draggedLayerId);
         let target = -1;
         let source = -1;
-        let gap = Infinity;
-        for (let i = 0; i < visualLayerRows.length; ++i) {
-            const row = visualLayerRows[i];
+        for (let i = 0; i < rows.length; ++i) {
+            const row = rows[i];
             if (row.id === draggedLayerId)
                 source = i;
-            const distance = Math.abs(y - (row.y + 16));
-            if (distance < gap) {
-                gap = distance;
+            if (y >= row.y && y < row.y + layerRowHeight)
                 target = i;
-            }
         }
         if (target < 0 || source < 0 || target === source)
             return null;
-        const row = visualLayerRows[target];
-        if (groupedTracks && Math.abs(y - (row.y + 16)) > 23)
-            return null;
-        const inFront = y < row.y + 16;
-        const destination = target + (inFront ? 0 : 1) - (source < target ? 1 : 0);
-        return destination !== source ? { id: row.id, y: row.y, inFront: inFront } : null;
+        const row = rows[target];
+        // Either half of the target row accepts the move. Insertion follows
+        // the drag direction, so a short drag into the adjacent row works.
+        const inFront = target < source;
+        return canDropLayer(rows, source, target) ? { id: row.id, y: row.y, inFront: inFront } : null;
+    }
+
+    function beginLayerDrag(trackId, scene) {
+        layerPointer = scene;
+        draggedLayerId = trackId;
+    }
+
+    function canDropLayer(rows, source, destination) {
+        return source >= 0 && destination >= 0 && destination < rows.length && source !== destination
+            && !rows.slice(Math.min(source, destination), Math.max(source, destination) + 1)
+                .some(row => row.locked);
     }
 
     function finishLayerDrag(scene, commit) {
@@ -497,9 +535,10 @@ Rectangle {
     }
 
     function stepLayer(trackId, direction) {
-        const index = visualLayerRows.findIndex(row => row.id === trackId);
-        const target = visualLayerRows[index - direction];
-        if (index >= 0 && target)
+        const rows = layerStackRows(trackId);
+        const index = rows.findIndex(row => row.id === trackId);
+        const target = rows[index - direction];
+        if (layerReorderEnabled && target && canDropLayer(rows, index, index - direction))
             layerOrderRequested(trackId, target.id, direction > 0);
     }
 
@@ -770,10 +809,14 @@ Rectangle {
             Timer {
                 interval: 24
                 repeat: true
-                running: !!root.draggedLayerId && (root.layerViewportPoint.y < 44
-                    || root.layerViewportPoint.y > timelineFlick.height - 20)
+                running: !!root.draggedLayerId && root.layerViewportPoint.x >= 0
+                    && root.layerViewportPoint.x < timelineFlick.width && root.layerViewportPoint.y >= 0
+                    && root.layerViewportPoint.y < timelineFlick.height
+                    && ((root.layerViewportPoint.y < 46 && timelineFlick.contentY > 0)
+                        || (root.layerViewportPoint.y > timelineFlick.height - 32
+                            && timelineFlick.contentY < timelineFlick.contentHeight - timelineFlick.height))
                 onTriggered: {
-                    const delta = root.layerViewportPoint.y < 44 ? -9 : 9;
+                    const delta = root.layerViewportPoint.y < 46 ? -8 : 8;
                     timelineFlick.contentY = root.clamp(timelineFlick.contentY + delta, 0,
                         timelineFlick.contentHeight - timelineFlick.height);
                 }
@@ -818,9 +861,27 @@ Rectangle {
                     x: timelineFlick.contentX
                     y: timelineFlick.contentY
                     width: timelineFlick.width
-                    height: 28
+                    height: root.rulerHeight
                     z: 10
-                    color: Theme.surface
+                    color: root.quickActions ? Theme.surfaceElevated : Theme.surface
+                    Rectangle {
+                        visible: root.quickActions
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: 1
+                        color: Theme.divider
+                    }
+                    MouseArea {
+                        enabled: root.quickActions
+                        anchors.fill: parent
+                        onClicked: mouse => {
+                            const x = mouse.x + timelineFlick.contentX - root.trackLeft;
+                            if (mouse.x >= root.trackLeft) {
+                                root.interactionDismissed();
+                                root.seekRequested(root.clamp(x / root.pixelsPerSecond, 0, root.duration));
+                            }
+                        }
+                    }
                 }
 
                 Rectangle {
@@ -864,9 +925,24 @@ Rectangle {
                     x: timelineFlick.contentX
                     y: timelineFlick.contentY
                     width: root.trackLeft
-                    height: 28
-                    color: Theme.surface
+                    height: root.rulerHeight
+                    color: root.quickActions ? Theme.surfaceElevated : Theme.surface
                     z: 12
+                    Text {
+                        visible: root.quickActions && root.showTimelineToolbar
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.space12
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Lớp")
+                        color: Theme.textMuted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: TypeScale.label
+                        font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        enabled: root.quickActions
+                        anchors.fill: parent
+                    }
                 }
 
                 Repeater {
@@ -940,14 +1016,16 @@ Rectangle {
                     x: timelineFlick.contentX
                     y: root.sourceRowY
                     visible: root.sourceRowVisible
-                    width: root.trackLeft - 4
+                    width: root.trackLeft - (root.quickActions ? 1 : 4)
                     height: 40
                     z: 8
                     readonly property var track: root.trackById("source-video")
                     title: String(track.name || qsTr("Video nguồn"))
                     kind: "source_video"
-                    showKindIcon: root.groupedTracks
+                    showKindIcon: root.groupedTracks || root.quickActions
                     studioStyle: root.groupedTracks
+                    compactStyle: root.quickActions
+                    layerDragInProgress: !!root.draggedLayerId
                     legacyReadOnly: true
                     trackVisible: Boolean(track.visible)
                     selected: String(AppController.manualEditorDocumentModel.selectedTrackId || "") === "source-video"
@@ -987,15 +1065,22 @@ Rectangle {
                     }
                 }
 
-                Rectangle {
+                TimelineLayerDropGuide {
                     objectName: "timelineLayerDropGuide"
                     visible: root.layerDrop !== null
-                    x: timelineFlick.contentX
-                    y: root.layerDrop ? root.layerDrop.y + (root.layerDrop.inFront ? -2 : 33) : 0
-                    width: timelineFlick.width - 4
-                    height: 2
+                    x: timelineFlick.contentX + Theme.space4
+                    y: root.layerDrop ? root.layerDrop.y + (root.layerDrop.inFront ? -2 : root.layerRowHeight) : 0
+                    width: Math.max(0, timelineFlick.width - Theme.space12)
                     z: 9
-                    color: Theme.interactive
+                }
+
+                Rectangle {
+                    visible: root.quickActions
+                    x: timelineFlick.contentX + root.trackLeft - 1
+                    width: 1
+                    height: timelineCanvas.height
+                    z: 8
+                    color: Theme.divider
                 }
 
                 Repeater {
@@ -1008,10 +1093,22 @@ Rectangle {
                         required property int entryIndex
                         readonly property var modelData: root.extraTracks[entryIndex] || ({})
                         readonly property string trackId: String(modelData.track_id || "")
-                        readonly property int visualOrder: root.visualLayerRows.findIndex(row => row.id === trackId)
+                        readonly property var stackRows: root.layerStackRows(trackId)
+                        readonly property int stackOrder: stackRows.findIndex(row => row.id === trackId)
                         readonly property bool combinedVoice: trackId === "voice"
                         readonly property bool addedMediaLayer: /^manual-(image|video|audio)-/.test(trackId)
-                        readonly property bool hasMediaMenu: addedMediaLayer || trackId === "music"
+                        readonly property bool rowSelected:
+                            String(AppController.manualEditorDocumentModel.selectedTrackId || "") === trackId
+                        readonly property bool dropTarget: !!root.layerDrop && root.layerDrop.id === trackId
+                        readonly property string clipRole: ["music", "source_audio", "voice"].includes(modelData.kind) ? "audio"
+                            : modelData.kind === "ocr" ? "mask" : trackId === "result" ? "picture" : "visual"
+                        readonly property color clipStroke: clipRole === "audio" ? Theme.timelineAudio
+                            : clipRole === "mask" ? Theme.timelineMask
+                            : clipRole === "picture" ? Theme.timelinePicture : Theme.timelineVisual
+                        readonly property color clipFill: clipRole === "audio" ? Theme.timelineAudioFill
+                            : clipRole === "mask" ? Theme.timelineMaskFill
+                            : clipRole === "picture" ? Theme.timelinePictureFill : Theme.timelineVisualFill
+                        readonly property bool hasMediaMenu: addedMediaLayer || root.addedMaskLayer(modelData) || trackId === "music"
                             || (root.quickActions && trackId === "titles")
                         readonly property bool canEditClips: trackId !== "overlays" && !modelData.locked
                         readonly property bool canMoveClips: canEditClips && trackId !== "result"
@@ -1031,36 +1128,40 @@ Rectangle {
                         x: 0
                         y: root.trackLayout.positions[trackId] ?? 0
                         width: root.trackLeft + root.trackWidth
-                        height: combinedVoice ? 16 : 32
+                        height: combinedVoice ? 16 : root.layerRowHeight
                         z: combinedVoice ? 6 : 0
 
                         TrackHeader {
+                            objectName: "timelineLayerHeader"
                             visible: !layerTrack.combinedVoice
                             x: timelineFlick.contentX
-                            width: root.trackLeft - 4
+                            width: root.trackLeft - (root.quickActions ? 1 : 4)
                             height: parent.height
                             z: 8
                             title: root.layerTitle(layerTrack.modelData)
                             legacyReadOnly: layerTrack.trackId === "overlays" || layerTrack.trackId === "result"
                             kind: String(layerTrack.modelData.kind || "")
-                            showKindIcon: root.groupedTracks
+                            showKindIcon: root.groupedTracks || root.quickActions
                             studioStyle: root.groupedTracks
+                            compactStyle: root.quickActions
                             kindIcon: layerTrack.trackId.startsWith("manual-video-") ? "video"
                                 : layerTrack.trackId === "titles" ? "text"
-                                : layerTrack.trackId === "overlays" ? "lock"
-                                : layerTrack.trackId === "result" ? "video"
+                                : layerTrack.trackId === "overlays" ? "image"
+                                : layerTrack.trackId === "result" ? "play"
                                 : kind === "music" || kind === "source_audio" ? "audio"
+                                : layerTrack.trackId === "ocr-source" ? "filter"
                                 : kind === "ocr" ? "hide" : "image"
                             removableLayer: kind === "ocr" && layerTrack.trackId !== "ocr-source"
+                            showLayerGrip: layerTrack.stackOrder >= 0
+                                && (!layerTrack.trackId.startsWith("manual-audio-") || layerTrack.stackRows.length > 1)
+                            layerDragging: root.draggedLayerId === layerTrack.trackId
+                            layerDropTarget: layerTrack.dropTarget
+                            layerDragInProgress: !!root.draggedLayerId
                             layerReorderable: root.layerReorderEnabled
-                                && root.visualLayerRows.length > 1 && layerTrack.visualOrder >= 0
-                            canRaiseLayer: layerTrack.visualOrder > 0
-                            canLowerLayer: layerTrack.visualOrder >= 0
-                                && layerTrack.visualOrder < root.visualLayerRows.length - 1
-                            onLayerDragStarted: scene => {
-                                root.layerPointer = scene;
-                                root.draggedLayerId = layerTrack.trackId;
-                            }
+                                && layerTrack.stackRows.length > 1 && layerTrack.stackOrder >= 0
+                            canRaiseLayer: root.canDropLayer(layerTrack.stackRows, layerTrack.stackOrder, layerTrack.stackOrder - 1)
+                            canLowerLayer: root.canDropLayer(layerTrack.stackRows, layerTrack.stackOrder, layerTrack.stackOrder + 1)
+                            onLayerDragStarted: scene => root.beginLayerDrag(layerTrack.trackId, scene)
                             onLayerDragMoved: scene => { root.layerPointer = scene; }
                             onLayerDragFinished: scene => root.finishLayerDrag(scene, true)
                             onLayerDragCanceled: root.finishLayerDrag(null, false)
@@ -1068,6 +1169,7 @@ Rectangle {
                             onLayerDeleteRequested: root.layerDeleteRequested(layerTrack.trackId)
                             trackVisible: Boolean(layerTrack.modelData.visible)
                             canManageTrack: root.mediaCommandsEnabled && (layerTrack.addedMediaLayer
+                                || root.addedMaskLayer(layerTrack.modelData)
                                 || ["titles", "music"].includes(layerTrack.trackId))
                             canRenameTrack: layerTrack.addedMediaLayer && canManageTrack
                             locked: Boolean(layerTrack.modelData.locked)
@@ -1081,8 +1183,8 @@ Rectangle {
                                 || ((layerTrack.trackId === "music" || layerTrack.trackId.startsWith("manual-audio-"))
                                     && (root.clipsByTrack[layerTrack.trackId] || []).length === 1))
                             onVolumeRequested: anchor => root.trackVolumeRequested(layerTrack.trackId, anchor)
-                            selected: String(AppController.manualEditorDocumentModel.selectedTrackId || "")
-                                === layerTrack.trackId
+                            onVolumeHovered: anchor => root.trackVolumeHovered(layerTrack.trackId, anchor)
+                            selected: layerTrack.rowSelected
                             onSelectedRequested: root.trackSelected(layerTrack.trackId)
                             onVisibilityToggled: root.trackStateRequested(
                                 layerTrack.trackId, "visible", !trackVisible)
@@ -1090,20 +1192,14 @@ Rectangle {
                                 layerTrack.trackId, "muted", !muted)
                         }
 
-                        Rectangle {
+                        TimelineLane {
+                            visible: !layerTrack.combinedVoice
                             x: root.trackLeft
                             width: root.trackWidth
                             height: parent.height
-                            color: layerTrack.combinedVoice ? "transparent" : Theme.input
-                            border.width: layerTrack.combinedVoice || root.groupedTracks ? 0 : 1
-                            border.color: Theme.divider
-                            Rectangle {
-                                visible: root.groupedTracks && !layerTrack.combinedVoice
-                                anchors.bottom: parent.bottom
-                                width: parent.width
-                                height: 1
-                                color: Theme.divider
-                            }
+                            compactStyle: root.groupedTracks || root.quickActions
+                            selected: root.quickActions && layerTrack.rowSelected
+                            dropTarget: layerTrack.dropTarget
                         }
 
                         Repeater {
@@ -1129,12 +1225,13 @@ Rectangle {
                                 width: Math.max(8, previewDurationMs / 1000 * root.pixelsPerSecond)
                                 height: layerTrack.combinedVoice ? 16 : layerTrack.height - 6
                                 radius: Theme.radiusTiny
-                                color: String(modelData.kind || "") === "voice"
+                                color: root.quickActions ? layerTrack.clipFill : String(modelData.kind || "") === "voice"
                                     ? Theme.successMuted
                                     : String(modelData.kind || "") === "audio"
                                         ? Theme.interactiveMuted : Theme.warningMuted
                                 border.width: selected ? 2 : 1
-                                border.color: selected ? Theme.focus
+                                border.color: selected ? Theme.focus : root.quickActions
+                                    ? Qt.alpha(layerTrack.clipStroke, 0.64)
                                     : String(modelData.kind || "") === "voice"
                                         ? Theme.success : Theme.interactiveOutline
                                 opacity: Boolean(modelData.enabled) && Boolean(layerTrack.modelData.visible) ? 1 : 0.45
@@ -1197,7 +1294,8 @@ Rectangle {
 
                                 Repeater {
                                     id: motionMarks
-                                    readonly property var points: layerTrack.addedMediaLayer && editorClip.modelData.kind !== "audio"
+                                    readonly property string automationKind: PositionKeyframes.automationKind(editorClip.modelData)
+                                    readonly property var points: root.stackedVisualLayer(layerTrack.trackId) || automationKind
                                         ? PositionKeyframes.times(editorClip.modelData) : []
                                     readonly property int activeTime: editorClip.selected
                                         ? PositionKeyframes.near(points, Math.round(root.position * 1000)
@@ -1208,6 +1306,7 @@ Rectangle {
                                         required property int modelData
                                         readonly property int clipStartMs: Number(editorClip.modelData.start_ms || 0)
                                         property int draftLocalMs: modelData
+                                        volumePoint: motionMarks.automationKind === "volume"
                                         visible: editorClip.width >= 24
                                         timeMs: clipStartMs + modelData
                                         displayTimeMs: dragging ? clipStartMs + draftLocalMs : timeMs
@@ -1511,16 +1610,26 @@ Rectangle {
                     }
                 }
 
+                TimelineLane {
+                    visible: root.quickActions && root.sourceRowVisible
+                    compactStyle: true
+                    x: root.trackLeft
+                    y: root.sourceRowY
+                    width: root.trackWidth
+                    height: 40
+                    selected: sourceTrackHeader.selected
+                }
+
                 Rectangle {
                     id: videoTrack
                     x: root.trackLeft
-                    y: root.sourceRowY
+                    y: root.sourceRowY + (root.quickActions ? 3 : 0)
                     visible: root.sourceRowVisible
                     width: (root.sourcePictureEnd || root.duration) * root.pixelsPerSecond
-                    height: 40
+                    height: root.quickActions ? 34 : 40
                     color: Theme.video
                     border.width: 1
-                    border.color: Theme.divider
+                    border.color: root.quickActions ? Theme.timelinePictureFill : Theme.divider
                     clip: true
 
                     Row {
@@ -1628,22 +1737,25 @@ Rectangle {
                     x: timelineFlick.contentX
                     y: root.dialogueRowY
                     visible: root.dialogueRowVisible
-                    width: root.trackLeft - 4
+                    width: root.trackLeft - (root.quickActions ? 1 : 4)
                     height: 50
                     z: 8
                     readonly property var track: root.trackById("subtitles")
                     title: qsTr("Phụ đề · Giọng đọc")
                     kind: "subtitle"
-                    showKindIcon: root.groupedTracks
+                    showKindIcon: root.groupedTracks || root.quickActions
                     studioStyle: root.groupedTracks
+                    compactStyle: root.quickActions
+                    layerDragInProgress: !!root.draggedLayerId
                     secondaryAudioTrack: true
                     secondaryMuted: Boolean(root.trackById("voice").muted)
                     quickActions: root.quickActions
-                    quickAudioAvailable: root.quickVoiceAvailable
+                    quickAudioAvailable: root.quickVoiceAvailable || root.quickVoicePublished
                     quickEditable: root.mediaCommandsEnabled && !locked
-                    secondaryEditable: root.mediaCommandsEnabled && !root.trackById("voice").locked
+                    secondaryEditable: root.voiceControlsEnabled && !root.trackById("voice").locked
                     quickVolumeAvailable: root.quickActions && (root.quickVoiceAvailable || root.quickVoicePublished)
                     onVolumeRequested: anchor => root.trackVolumeRequested("voice", anchor)
+                    onVolumeHovered: anchor => root.trackVolumeHovered("voice", anchor)
                     canManageTrack: root.mediaCommandsEnabled
                     canRenameTrack: false
                     locked: root.dialogueLocked
@@ -1656,15 +1768,15 @@ Rectangle {
                     onSecondaryMuteToggled: root.trackStateRequested("voice", "muted", !secondaryMuted)
                 }
 
-                Rectangle {
+                TimelineLane {
                     x: root.trackLeft
                     y: root.dialogueRowY
                     visible: root.dialogueRowVisible
                     width: root.trackWidth
                     height: 50
-                    color: Theme.surface
-                    border.width: 1
-                    border.color: Theme.divider
+                    compactStyle: root.quickActions
+                    legacyColor: Theme.surface
+                    selected: root.quickActions && subtitleTrackHeader.selected
                 }
 
                 Repeater {
@@ -1798,7 +1910,8 @@ Rectangle {
                                 anchors.bottomMargin: 3
                                 text: String(clip.modelData.text || "")
                                 color: Theme.text
-                                font.pixelSize: Theme.caption
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: root.quickActions ? TypeScale.metadata : Theme.caption
                                 wrapMode: Text.NoWrap
                                 elide: Text.ElideRight
                                 maximumLineCount: 1
@@ -1849,7 +1962,8 @@ Rectangle {
                             anchors.bottom: parent.bottom
                             width: 9
                             radius: Theme.radiusTiny
-                            color: clip.sourceIndex === root.selectedIndex || leftResize.containsMouse ? Theme.interactive : Theme.interactiveOutline
+                            color: clip.sourceIndex === root.selectedIndex || leftResize.containsMouse ? Theme.interactive
+                                : root.quickActions ? Qt.alpha(Theme.interactive, 0.2) : Theme.interactiveOutline
 
                             MouseArea {
                                 id: leftResize
@@ -1882,7 +1996,8 @@ Rectangle {
                             anchors.bottom: parent.bottom
                             width: 9
                             radius: Theme.radiusTiny
-                            color: clip.sourceIndex === root.selectedIndex || rightResize.containsMouse ? Theme.interactive : Theme.interactiveOutline
+                            color: clip.sourceIndex === root.selectedIndex || rightResize.containsMouse ? Theme.interactive
+                                : root.quickActions ? Qt.alpha(Theme.interactive, 0.2) : Theme.interactiveOutline
 
                             MouseArea {
                                 id: rightResize
@@ -1911,12 +2026,14 @@ Rectangle {
 
                 Rectangle {
                     id: playhead
+                    objectName: "timelinePlayhead"
                     x: root.trackLeft + root.position * root.pixelsPerSecond
-                    y: 20
+                    y: (root.quickActions ? timelineFlick.contentY : 0) + 20
                     width: 2
-                    height: root.trackCanvasHeight - 20
+                    height: Math.max(0, timelineCanvas.height - y)
+                    visible: !root.quickActions || x >= timelineFlick.contentX + root.trackLeft
                     color: Theme.danger
-                    z: 7
+                    z: root.quickActions ? 11 : 7
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -1928,10 +2045,12 @@ Rectangle {
                     }
 
                     MouseArea {
-                        anchors.horizontalCenter: parent.horizontalCenter
                         y: -4
-                        width: 24
-                        height: parent.height + 8
+                        x: root.quickActions ? Math.max(-11, timelineFlick.contentX + root.trackLeft - playhead.x) : -11
+                        width: 13 - x
+                        // In Manual the ruler handle scrubs, while the line
+                        // below stays click-through for clips and keyframes.
+                        height: root.quickActions ? 16 : parent.height + 8
                         cursorShape: Qt.SizeHorCursor
                         preventStealing: true
                         property real lastTarget: 0

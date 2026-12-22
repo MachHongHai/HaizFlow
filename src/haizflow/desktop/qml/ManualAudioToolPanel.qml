@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import "."
 import "EditorTimecode.js" as Timecode
+import "PositionKeyframes.js" as Automation
 
 ColumnLayout {
     id: root
@@ -23,7 +24,11 @@ ColumnLayout {
     readonly property real reductionDb: Number(document.audio_ducking_reduction_db ?? -12)
 
     function editClip(patch) {
-        if (canEditClip)
+        if (!canEditClip)
+            return;
+        if (typeof inspector.audioClipSettingsEdited === "function")
+            inspector.audioClipSettingsEdited(String(clip.clip_id), patch);
+        else
             AppController.updateClipProperties(String(clip.clip_id), patch);
     }
 
@@ -141,6 +146,8 @@ ColumnLayout {
                 clipData: root.clip
                 heading: qsTr("Mức âm")
                 maximumVolume: root.legacyMusic ? 100 : 200
+                volume: Automation.volumeAt(root.clip, Number(root.inspector.playheadSeconds || 0) * 1000)
+                volumeEditable: !root.inspector.clipVolumeEditable || root.inspector.clipVolumeEditable(root.clip)
                 onSettingsEdited: patch => root.editClip(patch)
             }
 

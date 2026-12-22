@@ -1,7 +1,7 @@
 """Non-destructive commands for independently inserted timeline media."""
 
 from haizflow.schemas.editor import EditorMarker
-from haizflow.services import editor_documents, manual_position
+from haizflow.services import editor_documents, manual_automation, manual_position
 
 MIN_DURATION_MS = 80
 MEDIA_KINDS = {"image", "video", "audio"}
@@ -77,17 +77,21 @@ def trim_linked(document, clip, edge, position):
         edits.append((part, start, length, source_in))
     for part, start, length, source_in in edits:
         old = part.model_copy(deep=True) if manual_position.point_times(part) else None
+        old_automation = part.model_copy(deep=True) if manual_automation.points(part) else None
         part.start_ms, part.duration_ms = start, length
         part.source_in_ms, part.source_out_ms = source_in, source_in + length
         part.fade_in_ms = min(part.fade_in_ms, length)
         part.fade_out_ms = min(part.fade_out_ms, length)
         if old:
             manual_position.retime_after_trim(part, old)
+        if old_automation:
+            manual_automation.retime_after_trim(part, old_automation)
 
 
 def lockable_track(track_id):
     return track_id in DIALOGUE_ROWS or track_id in {"titles", "music"} or track_id.startswith(
-        ("manual-image-", "manual-video-", "manual-audio-"))
+        ("manual-image-", "manual-video-", "manual-audio-")) or (
+        track_id.startswith("ocr-") and track_id != "ocr-source")
 
 
 def relink(document, asset_id, replacement, has_audio):

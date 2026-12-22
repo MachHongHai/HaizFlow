@@ -13,11 +13,39 @@ function groupFor(track) {
     return "visual";
 }
 
-function project(tracks, grouped, folded) {
+function pinFirst(items, match) {
+    return items.filter(match).concat(items.filter(item => !match(item)));
+}
+
+function project(tracks, grouped, folded, compact) {
     const positions = {};
     const groups = [];
     const result = tracks.some(track => track.track_id === "result");
     let y = 30;
+    if (compact && !grouped) {
+        if (result) {
+            positions.result = y;
+            y += 36;
+        }
+        positions["source-video"] = y;
+        y += 44;
+        const addRows = (category, first) => {
+            const rows = pinFirst(tracks.filter(track => groupFor(track) === category), first);
+            for (const track of rows) {
+                positions[track.track_id] = y;
+                y += 36;
+            }
+            if (rows.length)
+                y += 4;
+        };
+        addRows("visual", track => track.track_id === "overlays");
+        positions.subtitles = y;
+        positions.voice = y + 30;
+        y += 54;
+        addRows("mask", track => track.track_id !== "ocr-source");
+        addRows("audio", track => track.track_id === "source-audio");
+        return {positions, groups, height: y + 4};
+    }
     if (!grouped) {
         const offset = result ? 36 : 0;
         if (result)
@@ -49,10 +77,8 @@ function project(tracks, grouped, folded) {
         if (id !== "result" && id !== "voice")
             byGroup[groupFor(track)].push(id);
     }
-    const visualRank = id => id === "titles" ? 1 : id === "overlays" ? 2 : 0;
-    byGroup.visual.sort((left, right) => visualRank(left) - visualRank(right));
-    const audioRank = id => id === "source-audio" ? 0 : id === "music" ? 1 : 2;
-    byGroup.audio.sort((left, right) => audioRank(left) - audioRank(right));
+    byGroup.visual = pinFirst(byGroup.visual, id => id !== "overlays");
+    byGroup.audio = pinFirst(pinFirst(byGroup.audio, id => id === "music"), id => id === "source-audio");
 
     for (const id of ["picture", "visual", "dialogue", "audio", "mask"]) {
         const rows = byGroup[id];

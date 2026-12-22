@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QPoint, Property, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication
-from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
 
@@ -198,6 +198,86 @@ ApplicationWindow {{
         assert menu.property("width") >= 180
         labels = [obj.property("text") for obj in window.findChildren(QObject, "menuItemLabel")]
         assert "Ẩn lớp" in labels and "Xóa lớp" in labels
+    finally:
+        window.close()
+        window.deleteLater()
+        engine.deleteLater()
+        app.processEvents()
+
+
+def test_live_mask_drag_previews_without_writing_until_release():
+    app = QGuiApplication.instance() or QGuiApplication([])
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(f'''import QtQuick
+import "{QML_DIR.as_uri()}"
+Window {{
+    width: 400; height: 300; visible: true
+    OcrRegionOverlay {{
+        objectName: "mask"; anchors.fill: parent
+        interactive: true; editing: true; livePreview: true
+        region: ({{x_percent: 25, y_percent: 20, width_percent: 50, height_percent: 20}})
+        property int commits: 0
+        property real previewX: -1
+        property real savedX: -1
+        onRegionPreviewed: value => previewX = value ? value.x_percent : -1
+        onRegionEdited: value => {{ commits++; savedX = value.x_percent }}
+    }}
+}}'''.encode(), QUrl())
+    assert component.isReady(), [error.toString() for error in component.errors()]
+    window = component.create()
+    try:
+        assert window is not None
+        QTest.qWait(40)
+        mask = window.findChild(QObject, "mask")
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(200, 90))
+        QTest.mouseMove(window, QPoint(240, 90))
+        assert mask.property("previewX") == 35
+        assert mask.property("commits") == 0
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(240, 90))
+        assert mask.property("commits") == 1
+        assert mask.property("savedX") == 35
+        assert mask.property("previewX") == -1
+    finally:
+        window.close()
+        window.deleteLater()
+        engine.deleteLater()
+        app.processEvents()
+
+
+def test_only_the_selected_mask_has_a_frame_while_editing():
+    app = QGuiApplication.instance() or QGuiApplication([])
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(f'''import QtQuick
+import "{QML_DIR.as_uri()}"
+Window {{
+    width: 400; height: 300; visible: true
+    OcrLayersOverlay {{
+        objectName: "maskOverlay"; anchors.fill: parent
+        interactive: true; editing: true; selectedLayerId: "blur"
+        layers: [
+            {{clip_id: "blur", enabled: true, start_ms: 0, duration_ms: 500,
+              region: {{x_percent: 25, y_percent: 20, width_percent: 50, height_percent: 20}}}},
+            {{clip_id: "patch", enabled: true, start_ms: 0, duration_ms: 500,
+              region: {{x_percent: 25, y_percent: 40, width_percent: 50, height_percent: 20}}}}
+        ]
+    }}
+}}'''.encode(), QUrl())
+    assert component.isReady(), [error.toString() for error in component.errors()]
+    window = component.create()
+    assert window is not None
+    try:
+        overlay = window.findChild(QQuickItem, "maskOverlay")
+
+        def widths():
+            boxes = [child for layer in overlay.childItems() for canvas in layer.childItems()
+                     for child in canvas.childItems() if child.objectName() == "ocrRegionBox"]
+            return sorted(QQmlExpression(engine.rootContext(), box, "border.width").evaluate()[0] for box in boxes)
+
+        assert widths() == [0, 2]
+        overlay.setProperty("editing", False)
+        assert widths() == [0, 0]
     finally:
         window.close()
         window.deleteLater()

@@ -18,9 +18,14 @@ Rectangle {
     property bool secondaryMuted: false
     property bool removableLayer: false
     property bool layerReorderable: false
+    property bool showLayerGrip: layerReorderable
+    property bool layerDragging: false
+    property bool layerDropTarget: false
+    property bool layerDragInProgress: false
     property bool canRaiseLayer: false
     property bool canLowerLayer: false
     property bool studioStyle: false
+    property bool compactStyle: false
     property bool showKindIcon: false
     property bool canManageTrack: false
     property bool canRenameTrack: canManageTrack
@@ -36,7 +41,9 @@ Rectangle {
         : kind === "overlay" ? "image" : "video"
     readonly property bool audioTrack: ["voice", "source_audio", "music"].indexOf(kind) >= 0
     readonly property bool menuAvailable: !legacyReadOnly || audioTrack || secondaryAudioTrack
-    readonly property bool stackedDialogue: studioStyle && secondaryAudioTrack
+    readonly property bool stackedDialogue: (studioStyle || compactStyle) && secondaryAudioTrack
+    readonly property bool rowStyle: studioStyle || compactStyle || showLayerGrip
+    readonly property bool canDragLayer: layerReorderable && !locked && (canRaiseLayer || canLowerLayer)
 
     signal visibilityToggled()
     signal muteToggled()
@@ -51,23 +58,25 @@ Rectangle {
     signal lockToggled()
     signal renameRequested()
     signal volumeRequested(Item anchor)
+    signal volumeHovered(Item anchor)
 
     implicitWidth: 152
     implicitHeight: 40
-    color: !studioStyle ? (selected ? Theme.sidebarSelected : Theme.surface)
+    color: layerDragging ? Theme.surfaceStrong : layerDropTarget ? Theme.interactiveMuted
+        : !rowStyle ? (selected ? Theme.sidebarSelected : Theme.surface)
         : selected ? Theme.surfaceMuted : titleHover.hovered ? Theme.sidebarHover : Theme.sidebar
-    border.width: studioStyle ? 0 : 1
+    border.width: rowStyle ? 0 : 1
     border.color: selected ? Theme.interactiveOutline : Theme.divider
 
     Rectangle {
-        visible: root.studioStyle
+        visible: root.rowStyle
         anchors.bottom: parent.bottom
         width: parent.width
         height: 1
         color: Theme.divider
     }
     Rectangle {
-        visible: root.studioStyle && root.selected
+        visible: root.rowStyle && (root.selected || root.layerDragging)
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.topMargin: 4
@@ -79,15 +88,20 @@ Rectangle {
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: root.studioStyle ? Theme.space12 : Theme.space8
+        anchors.leftMargin: root.showLayerGrip || root.compactStyle ? Theme.space4
+            : root.studioStyle ? Theme.space12 : Theme.space8
         anchors.rightMargin: Theme.space4
         spacing: 2
 
         Loader {
-            active: root.layerReorderable
-            visible: active
+            active: root.showLayerGrip
+            visible: active || root.compactStyle
+            Layout.preferredWidth: 28
+            Layout.fillHeight: true
             sourceComponent: TimelineLayerGrip {
-                enabled: !root.locked
+                available: root.canDragLayer
+                dragOwned: root.layerDragging
+                suppressTooltip: root.layerDragInProgress
                 onDragStarted: scene => root.layerDragStarted(scene)
                 onDragMoved: scene => root.layerDragMoved(scene)
                 onDragFinished: scene => root.layerDragFinished(scene)
@@ -96,12 +110,12 @@ Rectangle {
             }
         }
 
-        Item {
+        Control {
             id: titleTarget
             objectName: "timelineTrackTitle"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            activeFocusOnTab: root.studioStyle
+            activeFocusOnTab: root.rowStyle
             Accessible.role: Accessible.Button
             Accessible.name: root.locked ? qsTr("%1 · Đã khóa").arg(root.title)
                 : root.itemCount > 0 ? qsTr("%1 · %2 đoạn").arg(root.title).arg(root.itemCount) : root.title
@@ -109,7 +123,17 @@ Rectangle {
             Accessible.onPressAction: root.selectedRequested()
             Keys.onReturnPressed: root.selectedRequested()
             Keys.onSpacePressed: root.selectedRequested()
-            ToolTip.visible: titleHover.hovered && titleText.truncated
+            Keys.onUpPressed: event => {
+                event.accepted = root.canDragLayer;
+                if (event.accepted)
+                    root.layerStepRequested(1);
+            }
+            Keys.onDownPressed: event => {
+                event.accepted = root.canDragLayer;
+                if (event.accepted)
+                    root.layerStepRequested(-1);
+            }
+            ToolTip.visible: titleHover.hovered && titleText.truncated && !root.layerDragInProgress
             ToolTip.text: root.title
             ToolTip.delay: 400
 
@@ -117,7 +141,8 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
                 radius: Theme.radiusTiny
-                visible: titleTarget.activeFocus
+                objectName: "timelineTrackTitleFocus"
+                visible: titleTarget.visualFocus && !root.layerDragInProgress
                 color: "transparent"
                 border.color: Theme.controlFocus
             }
@@ -171,8 +196,33 @@ Rectangle {
             }
             HoverHandler { id: titleHover }
             TapHandler {
+                enabled: !titleDragLoader.active
                 acceptedButtons: Qt.LeftButton
-                onTapped: root.selectedRequested()
+                onTapped: {
+                    titleTarget.forceActiveFocus(Qt.MouseFocusReason);
+                    root.selectedRequested();
+                }
+            }
+            Loader {
+                id: titleDragLoader
+                anchors.fill: parent
+                active: root.canDragLayer
+                sourceComponent: TimelineLayerGrip {
+                    objectName: "timelineLayerTitleDrag"
+                    showHandle: false
+                    dragOwned: root.layerDragging
+                    onTapped: {
+                        titleTarget.forceActiveFocus(Qt.MouseFocusReason);
+                        root.selectedRequested();
+                    }
+                    onDragStarted: scene => {
+                        titleTarget.forceActiveFocus(Qt.MouseFocusReason);
+                        root.layerDragStarted(scene);
+                    }
+                    onDragMoved: scene => root.layerDragMoved(scene)
+                    onDragFinished: scene => root.layerDragFinished(scene)
+                    onDragCanceled: root.layerDragCanceled()
+                }
             }
         }
 
@@ -214,26 +264,41 @@ Rectangle {
                 iconName: root.trackVisible ? "show" : "hide"
                 opacity: !root.trackVisible || root.selected || titleHover.hovered || hovered || visualFocus ? 1 : 0.64
                 toolTipText: root.trackVisible ? qsTr("Ẩn hàng phụ đề") : qsTr("Hiện hàng phụ đề")
-                showToolTip: true
+                showToolTip: !root.layerDragInProgress
                 onClicked: root.visibilityToggled()
             }
             StudioIconButton {
+                id: speaker
                 objectName: "trackQuickMute"
                 readonly property bool silent: root.secondaryAudioTrack ? root.secondaryMuted : root.muted
                 visible: root.quickAudioAvailable
                 enabled: root.secondaryAudioTrack ? root.secondaryEditable : root.quickEditable
+                hoverEnabled: true
                 controlSize: 24
                 iconSize: Theme.iconSmall
                 iconName: silent ? "muted" : "volume"
                 opacity: silent || root.selected || titleHover.hovered || hovered || visualFocus ? 1 : 0.64
                 toolTipText: silent ? qsTr("Bật tiếng hàng") : qsTr("Tắt tiếng hàng")
                 Accessible.name: qsTr("%1 · %2").arg(toolTipText).arg(root.secondaryAudioTrack ? qsTr("Giọng đọc") : root.title)
-                showToolTip: true
+                showToolTip: !root.quickVolumeAvailable && !root.layerDragInProgress
+                onHoveredChanged: {
+                    if (hovered && enabled && root.quickVolumeAvailable && !trackMenu.visible && !root.layerDragInProgress)
+                        hoverVolumeTimer.restart();
+                    else
+                        hoverVolumeTimer.stop();
+                }
                 onClicked: {
                     if (root.secondaryAudioTrack)
                         root.secondaryMuteToggled();
                     else
                         root.muteToggled();
+                }
+                Timer {
+                    id: hoverVolumeTimer
+                    interval: 160
+                    onTriggered: if (speaker.visible && speaker.hovered && speaker.enabled
+                                     && root.quickVolumeAvailable && !root.layerDragInProgress)
+                        root.volumeHovered(speaker)
                 }
             }
         }
@@ -245,10 +310,10 @@ Rectangle {
             visible: root.menuAvailable
             controlSize: 28
             iconSize: Theme.iconSmall
-            opacity: !root.studioStyle || root.selected || hovered || visualFocus || trackMenu.visible
+            opacity: !(root.studioStyle || root.compactStyle) || root.selected || hovered || visualFocus || trackMenu.visible
                 || !root.trackVisible || root.muted || root.secondaryMuted ? 1 : 0.76
             toolTipText: qsTr("Tùy chọn lớp")
-            showToolTip: true
+            showToolTip: !trackMenu.visible && !root.layerDragInProgress
             Accessible.name: qsTr("Tùy chọn lớp · %1").arg(root.title)
             iconName: root.quickActions ? "more" : !root.trackVisible ? "hide"
                 : root.muted || root.secondaryMuted ? "muted" : "more"
@@ -270,6 +335,7 @@ Rectangle {
         AppMenuItem {
             objectName: "trackQuickVolumeAction"
             collapsed: !root.quickVolumeAvailable
+            enabled: root.secondaryAudioTrack ? root.secondaryEditable : root.quickEditable
             text: root.secondaryAudioTrack ? qsTr("Âm lượng giọng đọc…") : qsTr("Âm lượng…")
             iconGlyph: IconCatalog.glyph("volume")
             onTriggered: root.volumeRequested(menuButton)
@@ -311,6 +377,7 @@ Rectangle {
         }
         AppMenuItem {
             collapsed: !root.removableLayer
+            enabled: !root.locked
             text: qsTr("Xóa lớp")
             iconGlyph: IconCatalog.glyph("delete")
             onTriggered: root.layerDeleteRequested()

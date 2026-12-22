@@ -7,6 +7,7 @@ import time
 
 import numpy as np
 
+from haizflow.core.audio_automation import apply_fades, gain_curve
 from haizflow.core.audio_ducking import envelope as ducking_envelope
 from haizflow.utils.audio import AudioSegment
 
@@ -584,8 +585,11 @@ def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, canc
                            video_dur_ms, window_start, window_end, output_duration_ms,
                            output_wav_path, tts_volume, require_voice_parts, added_audio_layers=(),
                            added_ducking=(-12.0, 180, 420)):
+    from haizflow.services.manual_automation import points
+
     speech = None
     for clip, asset in added_audio_layers:
+        volume_points = points(clip) if clip.kind == "audio" else []
         start = max(window_start, clip.start_ms)
         end = min(window_end, clip.start_ms + clip.duration_ms)
         # Keep decode allocations bounded even for long imported files.
@@ -599,17 +603,34 @@ def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, canc
                 min(30_000, end - part_start), cancellation_id, loop=looping)
             if not len(samples):
                 continue
-            samples = samples + 20 * math.log10(clip.volume_percent / 100)
-            samples = _window_fades(samples, offset, clip.duration_ms, clip.fade_in_ms, clip.fade_out_ms)
-            if clip.metadata.get("duck_with_voice"):
-                if speech is None:
-                    speech = [(round(float(item["start"]) * 48_000), round(float(item["end"]) * 48_000))
-                              for item in segments if bool(item.get("_voice_enabled", True))]
-                reduction, attack, release = added_ducking
+            duck = bool(clip.metadata.get("duck_with_voice"))
+            if duck and speech is None:
+                speech = [(round(float(item["start"]) * 48_000), round(float(item["end"]) * 48_000))
+                          for item in segments if bool(item.get("_voice_enabled", True))]
+            if volume_points:
                 pcm = np.asarray(samples.get_array_of_samples()).reshape(-1, samples.channels)
-                gain = ducking_envelope(part_start * 48, len(pcm), speech,
-                                        10 ** (reduction / 20), attack * 48, release * 48)
-                samples = samples._spawn(np.rint(pcm.astype(np.float64) * gain[:, None]).astype(pcm.dtype).tobytes())
+                rate = samples.frame_rate
+                offset_frames = offset * rate // 1000
+                gain = gain_curve(volume_points, offset_frames, len(pcm), rate)
+                apply_fades(gain, offset_frames, clip.duration_ms * rate // 1000,
+                            clip.fade_in_ms * rate // 1000, clip.fade_out_ms * rate // 1000)
+                if duck:
+                    reduction, attack, release = added_ducking
+                    gain *= ducking_envelope(part_start * 48, len(pcm), speech,
+                                             10 ** (reduction / 20), attack * 48, release * 48)
+                limits = np.iinfo(pcm.dtype)
+                samples = samples._spawn(np.clip(pcm * gain[:, None], limits.min, limits.max).astype(pcm.dtype).tobytes())
+            else:
+                if clip.volume_percent <= 0:
+                    continue
+                samples = samples + 20 * math.log10(clip.volume_percent / 100)
+                samples = _window_fades(samples, offset, clip.duration_ms, clip.fade_in_ms, clip.fade_out_ms)
+                if duck:
+                    reduction, attack, release = added_ducking
+                    pcm = np.asarray(samples.get_array_of_samples()).reshape(-1, samples.channels)
+                    gain = ducking_envelope(part_start * 48, len(pcm), speech,
+                                            10 ** (reduction / 20), attack * 48, release * 48)
+                    samples = samples._spawn(np.rint(pcm.astype(np.float64) * gain[:, None]).astype(pcm.dtype).tobytes())
             base_audio = base_audio.overlay(samples, position=part_start - window_start)
     total = len(segments)
     for idx, seg in enumerate(segments, 1):

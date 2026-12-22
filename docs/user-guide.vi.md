@@ -132,11 +132,11 @@ Nút **+** nằm trên thanh công cụ phía trên khung xem.
 - **Video chèn:** Chọn video từ máy hoặc Thư viện trong menu **+**. Video hiện nhỏ ở góc và mặc định tắt tiếng. Kéo trực tiếp trên khung xem để đổi vị trí; kéo hai mép trên timeline để cắt. Panel bên phải có kích thước, độ trong suốt, thứ tự lớp và tùy chọn bật tiếng.
 - **Âm thanh theo đoạn:** Chọn nhạc hoặc hiệu ứng từ máy hay Thư viện trong menu **+**. Kéo và cắt từng đoạn trên timeline, chỉnh riêng âm lượng, tăng dần và giảm dần ở panel bên phải. Các đoạn được trộn vào cả video lẫn WAV khi xuất.
 
-Kéo tay nắm chấm ở đầu hàng ảnh hoặc video chèn để đổi thứ tự lớp. Hàng ở trên nằm trước khi xem và khi xuất. Thao tác này không đổi thời điểm hay thời lượng của đoạn.
+Kéo tên lớp hoặc tay nắm chấm rồi thả vào bất kỳ chỗ nào trên hàng đích trong cùng nhóm. Vạch chèn cho biết lớp sẽ nằm ở đâu; nhấn **Esc** để hủy. Với hình và lớp che, hàng ở trên nằm trước khi xem và khi xuất. Thao tác không đổi thời điểm, thời lượng hay âm lượng, cũng không dịch chuyển hàng đã khóa.
 
 Bấm **ảnh hoặc video chèn** trên khung xem để hiện khung biến đổi. Kéo thân để di chuyển, kéo một góc để đổi kích thước và giữ góc đối diện cố định, hoặc kéo tay nắm tròn phía trên để xoay. Giữ **Alt** khi bắt đầu kéo góc nếu muốn đổi kích thước quanh tâm. Mục **Biến đổi** bên phải vẫn dùng được khi cần nhập số chính xác hoặc chỉnh độ trong suốt.
 
-Để tạo chuyển động cho lớp, tua tới mốc đầu rồi bấm nút hình thoi **Đặt điểm chuyển động**. Khi chỉnh lớp ở mốc khác, app tự thêm điểm và tạo chuyển động giữa các điểm. Bấm hình thoi để tua tới điểm, hoặc kéo sang trái/phải để đổi thời điểm mà không làm dịch clip hay đổi thông số tại điểm. Nhấn **Esc** để hủy khi đang kéo. Để xóa, nhấp phải vào điểm, nhấn **Delete** khi điểm đang được chọn bằng bàn phím, hoặc bấm nút hình thoi có dấu trừ trên thanh công cụ. Có thể **Hoàn tác** sau khi di chuyển hoặc xóa điểm.
+Để tạo chuyển động cho ảnh, video chèn hoặc chữ, tua tới mốc đầu rồi bấm nút hình thoi **Đặt điểm chuyển động**. Khi chỉnh lớp ở mốc khác, app tự thêm điểm và tạo chuyển động giữa các điểm. Bấm hình thoi để tua tới điểm, hoặc kéo sang trái/phải để đổi thời điểm mà không làm dịch clip hay đổi thông số tại điểm. Nhấn **Esc** để hủy khi đang kéo. Để xóa, nhấp phải vào điểm, nhấn **Delete** khi điểm đang được chọn bằng bàn phím, hoặc bấm nút hình thoi có dấu trừ trên thanh công cụ. Có thể **Hoàn tác** sau khi di chuyển hoặc xóa điểm.
 
 ### Chữ trên video
 
@@ -154,8 +154,9 @@ Nếu thiếu tệp ảnh, video chèn hoặc âm thanh, nhấp phải vào đo�
 
 - **Mốc ghi chú:** Nhấn **M** hoặc bấm biểu tượng cờ để đặt tên cho mốc. Bấm cờ để tua tới đó, nhấp phải để sửa/xóa. Cờ không phải điểm chuyển động và không hiện trong video xuất.
 - **Tách tiếng video nguồn:** Với dự án một nguồn, nhấp phải video trên timeline → **Tách âm thanh**. Hàng mới giữ tiếng đang dùng ở đoạn đó và chỉnh được độc lập; đoạn hình không phát lại tiếng nhúng. Dữ liệu nhận dạng, phụ đề và giọng lồng không đổi. Lệnh không dùng được nếu hàng Âm thanh nguồn bị khóa, có fade hoặc không phủ hết đoạn chọn.
-- **Âm thanh thêm:** Trong **Thủ công → Âm thanh**, bấm **+** để thêm từ tệp, Thư viện hoặc liên kết tại đầu phát. Nhấp phải một đoạn để chỉnh âm lượng hoặc tắt tiếng riêng đoạn đó. Loa ở đầu hàng tắt cả hàng trong bản dựng; loa trên thanh công cụ timeline chỉ tắt tiếng xem trước. Mở **… → Âm thanh bản dựng…** ở khung **Kết quả** để chỉnh nhanh tiếng gốc và giọng đọc.
-- **Lớp che:** Chọn **+ → Thêm lớp che → Làm mờ** hoặc **Vá nền**. Lớp mới bắt đầu tại đầu phát và kéo dài đến cuối video; kéo mép trên timeline để đổi phạm vi. Kéo khung trên video đến vị trí cần che, rồi bấm **Áp dụng** trong mục **Che phụ đề**.
+- **Âm thanh thêm:** Trong **Thủ công → Âm thanh**, bấm **+** để thêm từ tệp, Thư viện hoặc liên kết tại đầu phát. Nếu chọn video từ tệp hoặc Thư viện, app chỉ chèn phần tiếng. Rê chuột lên loa đầu hàng để mở thanh âm lượng nếu có; bấm loa để tắt tiếng hàng. Muốn chỉnh riêng một đoạn, nhấp phải đoạn đó. Loa trên thanh công cụ timeline chỉ tắt tiếng xem trước.
+- **Lớp che:** Chọn **+ → Thêm lớp che → Làm mờ** hoặc **Vá nền**. Lớp mới bắt đầu tại đầu phát và kéo dài đến cuối video; kéo mép trên timeline để đổi phạm vi. Chỉ lớp đang chỉnh có khung. **Làm mờ** tự lưu khi thả khung. Nếu đặt lớp mờ dưới lớp vá đã áp dụng, preview sẽ cập nhật cùng lớp vá; các lớp mờ khác vẫn xem trực tiếp. Với **Vá nền**, bấm **Áp dụng** sau khi đặt khung.
+- **Điểm âm lượng và điểm vùng che:** Chọn đoạn âm thanh chèn, bấm hình thoi, tua sang mốc khác trong đoạn rồi chỉnh âm lượng ở bảng **Âm thanh** hoặc thanh chỉnh nhanh của đoạn. Với vùng che, chỉnh kích thước trước (bấm **Áp dụng** nếu là Vá nền), đặt điểm đầu rồi tua sang mốc khác và kéo khung. Vùng động giữ nguyên kích thước; preview cập nhật khi thả. Kéo hình thoi trên đoạn để đổi mốc hoặc nhấp phải để xóa.
 
 Nếu chỉ cần âm thanh, chọn **Bản phối âm thanh · WAV** trong cửa sổ Xuất của dự án Thủ công. Tệp dùng phạm vi xuất, âm lượng và tốc độ đã chọn, không cần dựng video.
 

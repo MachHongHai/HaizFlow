@@ -202,7 +202,7 @@ RowLayout {
         controlSize: 34
         iconName: "more"
         toolTipText: qsTr("Tùy chọn vùng")
-        showToolTip: true
+        showToolTip: !rangeMenu.visible
         onPressed: menuWasOpen = rangeMenu.visible
         onClicked: {
             if (menuWasOpen || rangeMenu.visible)

@@ -117,6 +117,9 @@
 </context>
 <context>
     <name>ManualImageToolPanel</name>
+    <message><source>Kéo hoặc đổi cỡ khung. Tự lưu khi thả.</source><translation>Move or resize the frame. Changes save when you release it.</translation></message>
+    <message><source>Tua tới mốc khác rồi kéo khung để tạo chuyển động. Xem trước cập nhật khi thả.</source><translation>Seek to another time and drag the frame to animate it. The preview updates on release.</translation></message>
+    <message><source>Tự lưu khi thả. Xem trước sẽ cập nhật cùng lớp che phía trên.</source><translation>Changes save on release. The preview updates with the mask above this layer.</translation></message>
     <message><source>Lớp che</source><translation>Mask layer</translation></message>
     <message><source>Thêm lớp che</source><translation>Add mask layer</translation></message>
     <message><source>%1 – %2</source><translation>%1 – %2</translation></message>
@@ -2204,6 +2207,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualEditorToolbar</name>
+    <message><source>Xóa điểm âm lượng</source><translation>Remove volume keyframe</translation></message>
+    <message><source>Đặt điểm âm lượng</source><translation>Add volume keyframe</translation></message>
     <message><source>Thêm chữ</source><translation>Add title</translation></message>
     <message><source>Đặt điểm chuyển động</source><translation>Add motion keyframe</translation></message>
     <message><source>Xóa điểm chuyển động</source><translation>Remove motion keyframe</translation></message>
@@ -4644,6 +4649,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitleTimeline</name>
+    <message><source>Lớp</source><translation>Layers</translation></message>
     <message><source>Vá nền · %1</source><translation>Background patch · %1</translation></message>
     <message><source>Làm mờ · %1</source><translation>Blur · %1</translation></message>
     <message><source>Thuộc tính lớp</source><translation>Layer properties</translation></message>
@@ -6153,6 +6159,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualAudioQuickPopup</name>
+    <message><source>Dừng và đưa đầu phát vào đoạn để chỉnh điểm âm lượng.</source><translation>Pause and move the playhead into the clip to edit its volume keyframe.</translation></message>
+    <message><source>Âm lượng giọng đọc</source><translation>Voiceover volume</translation></message>
     <message><source>Âm thanh bản dựng</source><translation>Edit audio levels</translation></message>
     <message><source>Âm lượng hàng</source><translation>Track volume</translation></message>
     <message><source>Âm lượng đoạn</source><translation>Clip volume</translation></message>
@@ -6165,6 +6173,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualInsertTools</name>
+    <message><source>Chọn âm thanh hoặc video từ Thư viện</source><translation>Choose audio or video from Library</translation></message>
+    <message><source>Chèn âm thanh</source><translation>Insert audio</translation></message>
+    <message><source>Video này không có âm thanh. Hãy chọn tệp khác.</source><translation>This video has no audio. Choose another file.</translation></message>
     <message><source>Thêm chữ…</source><translation>Add title…</translation></message>
     <message><source>Thêm vào timeline</source><translation>Add to timeline</translation></message>
     <message><source>Không thêm được ảnh</source><translation>Could not add image</translation></message>
@@ -6245,10 +6256,11 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>TimelineLayerGrip</name>
-    <message><source>Đổi thứ tự lớp (↑/↓)</source><translation>Reorder layer (↑/↓)</translation></message>
+    <message><source>Kéo để đổi thứ tự lớp (↑/↓)</source><translation>Drag to reorder layers (↑/↓)</translation></message>
 </context>
 <context>
     <name>TimelinePositionMark</name>
+    <message><source>Điểm âm lượng · %1</source><translation>Volume keyframe · %1</translation></message>
     <message><source>%1 · Kéo để đổi mốc, nhấp phải để xóa</source><translation>%1 · Drag to retime, right-click to remove</translation></message>
     <message><source>Điểm chuyển động · %1</source><translation>Motion keyframe · %1</translation></message>
 </context>

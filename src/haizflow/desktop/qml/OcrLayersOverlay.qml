@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "."
+import "PositionKeyframes.js" as Automation
 
 Item {
     id: root
@@ -12,8 +13,10 @@ Item {
     property real positionSeconds: 0
     property bool interactive: false
     property bool editing: false
+    property bool liveBlurEditing: true
     signal layerSelected(string clipId)
     signal regionEdited(string clipId, var region)
+    signal regionPreviewed(string clipId, var region)
 
     Repeater {
         model: root.layers
@@ -28,14 +31,17 @@ Item {
             z: selected && root.editing ? root.layers.length + 1 : root.layers.length - index
             videoRect: root.videoRect
             sourceFramePercent: root.sourceFramePercent
-            region: root.regionDrafts[clipId] || modelData.region || ({})
-            interactive: root.interactive && (Boolean(modelData.enabled) && activeAtPosition
-                || root.editing && selected)
+            readonly property bool animated: Boolean(modelData.motion_points && modelData.motion_points.length)
+            region: root.regionDrafts[clipId] || Automation.maskRegionAt(modelData, root.positionSeconds * 1000)
+            interactive: root.interactive && !modelData.locked && (Boolean(modelData.enabled) && activeAtPosition
+                || root.editing && selected && !animated)
             editing: root.editing && selected
-            showOutline: root.editing
+            resizeEnabled: !animated
+            livePreview: root.liveBlurEditing && Boolean(modelData.live_blur) && !modelData.baked_in_preview
             regionLabel: I18n.progressDetail(String(modelData.name || ""))
             onEditingStarted: root.layerSelected(clipId)
             onRegionEdited: function(region) { root.regionEdited(clipId, region); }
+            onRegionPreviewed: region => root.regionPreviewed(clipId, region)
         }
     }
 }

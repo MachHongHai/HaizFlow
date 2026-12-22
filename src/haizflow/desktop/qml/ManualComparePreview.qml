@@ -68,6 +68,26 @@ Rectangle {
     property var ocrRegion: ({})
     property var ocrLayers: []
     property var ocrRegionDrafts: ({})
+    property size ocrSourcePixelSize: Qt.size(1920, 1080)
+    property rect ocrBaseSourceFrame: Qt.rect(0, 0, 100, 100)
+    property bool resultFallbackBaked: false
+    property bool liveBlurEditing: true
+    property var liveBlurGesture: null
+    onSelectedOcrLayerIdChanged: liveBlurGesture = null
+    onOcrEditingChanged: if (!ocrEditing) liveBlurGesture = null
+    readonly property var liveBlurLayers: ocrLayers.filter(layer =>
+        layer.live_blur && !layer.baked_in_preview && layer.enabled).reverse()
+    readonly property bool editingLiveBlur: liveBlurEditing
+        && ocrLayers.some(layer => layer.clip_id === selectedOcrLayerId && layer.live_blur)
+    readonly property var resultBlurRegions: {
+        if (!root.liveBlurLayers.length)
+            return [];
+        const ms = Math.round(root.positionSeconds * 1000);
+        const gesture = root.liveBlurGesture;
+        return root.liveBlurLayers.filter(layer => ms >= Number(layer.start_ms)
+            && ms < Number(layer.start_ms) + Number(layer.duration_ms))
+            .map(layer => gesture && gesture.id === layer.clip_id ? gesture.region : layer.region);
+    }
     property string selectedOcrLayerId: "ocr-source-region"
     property var ocrSourceFrameInOutput: ({})
     property bool ocrInteractive: false
@@ -80,6 +100,9 @@ Rectangle {
     signal ocrLayerRegionEdited(string clipId, var region)
     signal ocrApplyRequested()
     signal ocrDiscardRequested()
+    function previewBlur(id, region) {
+        root.liveBlurGesture = region ? {id, region} : null;
+    }
     function ocrFramePercent(forResult) {
         const frame = forResult ? ocrSourceFrameInOutput : ({});
         return Qt.rect(Number(frame.x_percent || 0), Number(frame.y_percent || 0),
@@ -868,7 +891,7 @@ Rectangle {
                     property bool menuWasOpen: false
                     iconName: "more"
                     toolTipText: qsTr("Tùy chọn xem trước")
-                    showToolTip: true
+                    showToolTip: !seekMenu.visible
                     enabled: transportButton.enabled
                     onPressed: menuWasOpen = seekMenu.visible
                     onClicked: {
@@ -1051,6 +1074,11 @@ Rectangle {
                 outputFormat: root.fullscreenResult ? root.resultOutputFormat : "keep_ratio"
                 thumbnailSource: root.thumbnailSource
                 thumbnailOutputFormat: root.fullscreenResult ? root.resultThumbnailOutputFormat : "keep_ratio"
+                liveBlurRegions: root.fullscreenResult ? root.resultBlurRegions : []
+                sourcePixelSize: root.ocrSourcePixelSize
+                liveBlurOnVideo: !root.resultFallbackBaked || String(root.resultBaseSource).length > 0
+                videoSourceFramePercent: String(root.resultBaseSource).length > 0
+                    ? root.ocrBaseSourceFrame : Qt.rect(0, 0, 100, 100)
                 showThumbnail: root.fullscreenResult ? !resultPane.framePresented : !inputPane.framePresented
             }
 
@@ -1112,8 +1140,10 @@ Rectangle {
                     && !(root.fullscreenResult ? root.resultPriming || root.resultSourceSwitching
                         : root.inputPriming || root.inputSourceSwitching)
                 editing: interactive && root.ocrEditing
+                liveBlurEditing: root.liveBlurEditing
                 onLayerSelected: function(clipId) { root.pausePlayback(); root.ocrLayerSelected(clipId); }
                 onRegionEdited: function(clipId, region) { root.ocrLayerRegionEdited(clipId, region); }
+                onRegionPreviewed: (id, region) => root.previewBlur(id, region)
             }
 
             WatermarkTransformOverlay {
@@ -1205,13 +1235,13 @@ Rectangle {
                     spacing: Theme.space8
 
                     StudioButton {
-                        visible: root.ocrEditing
+                        visible: root.ocrEditing && !root.editingLiveBlur
                         text: qsTr("Bỏ thay đổi")
                         variant: "secondary"
                         onClicked: root.ocrDiscardRequested()
                     }
                     StudioButton {
-                        visible: root.ocrEditing
+                        visible: root.ocrEditing && !root.editingLiveBlur
                         text: qsTr("Áp dụng")
                         onClicked: root.ocrApplyRequested()
                     }
@@ -1588,6 +1618,11 @@ Rectangle {
             outputFormat: pane === resultPane ? root.resultOutputFormat : "keep_ratio"
             thumbnailSource: root.thumbnailSource
             thumbnailOutputFormat: pane === resultPane ? root.resultThumbnailOutputFormat : "keep_ratio"
+            liveBlurRegions: pane === resultPane ? root.resultBlurRegions : []
+            sourcePixelSize: root.ocrSourcePixelSize
+            liveBlurOnVideo: !root.resultFallbackBaked || String(root.resultBaseSource).length > 0
+            videoSourceFramePercent: String(root.resultBaseSource).length > 0
+                ? root.ocrBaseSourceFrame : Qt.rect(0, 0, 100, 100)
             showThumbnail: !pane.framePresented
         }
 
@@ -1645,8 +1680,10 @@ Rectangle {
             sourceFramePercent: root.ocrFramePercent(pane === resultPane)
             interactive: !fullscreenLayer.visible && root.ocrInteractive && pane.overlaysReady
             editing: interactive && root.ocrEditing
+            liveBlurEditing: root.liveBlurEditing
             onLayerSelected: function(clipId) { root.pausePlayback(); root.ocrLayerSelected(clipId); }
             onRegionEdited: function(clipId, region) { root.ocrLayerRegionEdited(clipId, region); }
+            onRegionPreviewed: (id, region) => root.previewBlur(id, region)
         }
 
         WatermarkTransformOverlay {

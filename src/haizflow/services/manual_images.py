@@ -31,6 +31,10 @@ def is_visual_clip(clip) -> bool:
     return bool(clip and clip.kind in {"image", "video"} and is_visual_track(clip.track_id))
 
 
+def is_transform_clip(clip) -> bool:
+    return is_visual_clip(clip) or bool(clip and clip.kind == "text" and clip.track_id == "titles")
+
+
 def copy_image(video_id: str, source: str) -> EditorAsset:
     path = Path(source)
     if path.suffix.lower() not in IMAGE_EXTENSIONS or not path.is_file():
@@ -72,7 +76,7 @@ def add_visual(document, asset: EditorAsset, start_ms: int, *, audio=False) -> s
     length = min(duration - start, asset.duration_ms if video else 3000)
     document.assets.append(asset)
     document.tracks.append(EditorTrack(track_id=track_id, kind="overlay", name=asset.name,
-                                       order=max((track.order for track in layers), default=29) + 1))
+                                       order=max(29, max((track.order for track in _visual_stack(document)), default=29)) + 1))
     document.clips.append(EditorClip(clip_id=track_id, track_id=track_id, kind=asset.kind, asset_id=asset.asset_id,
         start_ms=start, duration_ms=length, source_out_ms=length if video else 0, name=asset.name,
         muted=video, metadata={"has_audio": audio, "asset_duration_ms": asset.duration_ms} if video else {},
@@ -81,7 +85,9 @@ def add_visual(document, asset: EditorAsset, start_ms: int, *, audio=False) -> s
 
 
 def _visual_stack(document):
-    return sorted((track for track in document.tracks if is_visual_track(track.track_id)),
+    uses_titles = any(clip.track_id == "titles" for clip in document.clips)
+    return sorted((track for track in document.tracks if is_visual_track(track.track_id)
+                   or (uses_titles and track.track_id == "titles")),
                   key=lambda track: (track.order, track.track_id))
 
 
@@ -97,8 +103,7 @@ def reorder(document, track_id: str, direction: int) -> None:
     index = next((i for i, track in enumerate(layers) if track.track_id == track_id), -1)
     target = index + direction
     if index >= 0 and 0 <= target < len(layers):
-        layers[index], layers[target] = layers[target], layers[index]
-        _set_visual_stack(layers)
+        move_relative(document, track_id, layers[target].track_id, direction > 0)
 
 
 def move_relative(document, track_id: str, anchor_id: str, in_front: bool) -> None:
@@ -110,7 +115,9 @@ def move_relative(document, track_id: str, anchor_id: str, in_front: bool) -> No
         return
     source, anchor = index_by_id[track_id], index_by_id[anchor_id]
     destination = anchor + int(in_front) - int(source < anchor)
-    if source != destination:
+    if source != destination and not any(
+        track.locked for track in layers[min(source, destination):max(source, destination) + 1]
+    ):
         layers.insert(destination, layers.pop(source))
         _set_visual_stack(layers)
 
@@ -119,14 +126,14 @@ def ordered_overlays(document) -> list[EditorClip]:
     if document is None:
         return []
     visible = {track.track_id: track.order for track in document.tracks if track.visible}
-    existing, images = [], []
+    existing, layers = [], []
     for clip in document.clips:
         if clip.track_id not in visible or not clip.enabled or clip.clip_id == "watermark-1":
             continue
-        if is_visual_clip(clip):
-            images.append(clip)
-        elif clip.track_id == "overlays" or (clip.track_id == "titles" and clip.kind == "text"):
+        if is_visual_clip(clip) or (clip.track_id == "titles" and clip.kind == "text"):
+            layers.append(clip)
+        elif clip.track_id == "overlays":
             existing.append(clip)
     existing.sort(key=lambda clip: (clip.start_ms, clip.clip_id))
-    images.sort(key=lambda clip: (visible[clip.track_id], clip.clip_id))
-    return existing + images
+    layers.sort(key=lambda clip: (visible[clip.track_id], clip.track_id, clip.start_ms, clip.clip_id))
+    return existing + layers

@@ -12,7 +12,7 @@ IconButton {
     readonly property string speedLabel: speed.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "×"
     implicitWidth: root.showSpeedLabel ? Math.max(42, speedLabelMetrics.width + 12) : 42
     toolTipText: qsTr("Tốc độ xem")
-    showToolTip: true
+    showToolTip: !root.showSpeedLabel && !speedPopup.visible
     Accessible.name: qsTr("Tốc độ phát %1").arg(root.speedLabel)
     onVisibleChanged: if (!visible) speedPopup.close()
     onEnabledChanged: if (!enabled) speedPopup.close()

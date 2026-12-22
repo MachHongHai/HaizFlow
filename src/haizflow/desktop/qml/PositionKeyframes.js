@@ -6,7 +6,48 @@ function times(clip) {
         if (["position_x", "position_y", "scale", "rotation", "opacity"].indexOf(point.property_name) >= 0)
             unique.add(Number(point.time_ms));
     }
+    for (const point of (clip.metadata || {}).automation_points || [])
+        unique.add(Number(point.time_ms));
     return Array.from(unique).sort((a, b) => a - b);
+}
+
+function automationKind(clip) {
+    const trackId = String(clip.track_id || "");
+    const metadata = clip.metadata || {};
+    if (clip.kind === "audio" && trackId.startsWith("manual-audio-"))
+        return "volume";
+    return clip.kind === "ocr" && trackId !== "ocr-source" && !metadata.primary_ocr
+        && !metadata.pending && clip.enabled ? "mask" : "";
+}
+
+function valueAt(points, field, localMs, fallback) {
+    if (!points || !points.length)
+        return fallback;
+    if (localMs <= points[0].time_ms)
+        return Number(points[0][field]);
+    for (let i = 1; i < points.length; ++i) {
+        const a = points[i - 1], b = points[i];
+        if (b.time_ms >= localMs)
+            return Number(a[field]) + (Number(b[field]) - Number(a[field]))
+                * (localMs - a.time_ms) / Math.max(1, b.time_ms - a.time_ms);
+    }
+    return Number(points[points.length - 1][field]);
+}
+
+function volumeAt(clip, absoluteMs) {
+    return Math.round(valueAt((clip.metadata || {}).automation_points, "volume_percent",
+        absoluteMs - Number(clip.start_ms || 0), Number(clip.volume_percent ?? 100)));
+}
+
+function maskRegionAt(layer, absoluteMs) {
+    const region = layer.region || {};
+    if (!layer.motion_points || !layer.motion_points.length)
+        return region;
+    const local = absoluteMs - Number(layer.start_ms || 0);
+    return Object.assign({}, region, {
+        x_percent: valueAt(layer.motion_points, "x_percent", local, region.x_percent),
+        y_percent: valueAt(layer.motion_points, "y_percent", local, region.y_percent)
+    });
 }
 
 function near(points, localMs) {

@@ -102,7 +102,7 @@ def test_layers_have_independent_geometry_modes_and_timing_and_survive_save(tmp_
 def test_add_mask_at_playhead_preserves_existing_layers_and_rejects_old_source():
     value = document()
     host, history = host_for(value)
-    host.addOcrLayer = lambda mode, start: HaizFlowController.addOcrLayer(host, mode, start)
+    host.addOcrLayer = lambda mode, start, **options: HaizFlowController.addOcrLayer(host, mode, start, **options)
     host._manual_visual_owner = lambda video_id, key: video_id == value.video_id and key == "current"
     assert not HaizFlowController.addManualMaskLayer(host, value.video_id, "old", "patch", 1250)
     assert not HaizFlowController.addManualMaskLayer(host, value.video_id, "current", "invalid", 1250)
@@ -112,10 +112,63 @@ def test_add_mask_at_playhead_preserves_existing_layers_and_rejects_old_source()
     blur_clip = editor_documents.clip_by_id(value, blur_id)
     assert patch_clip.metadata["removal_mode"] == "patch" and (patch_clip.start_ms, patch_clip.duration_ms) == (1250, 2750)
     assert blur_clip.metadata["removal_mode"] == "blur" and (blur_clip.start_ms, blur_clip.duration_ms) == (3920, 80)
-    assert all(clip.metadata["pending"] and not clip.enabled for clip in (patch_clip, blur_clip))
+    assert patch_clip.metadata["pending"] and not patch_clip.enabled
+    assert blur_clip.metadata["live_blur"] and not blur_clip.metadata["pending"] and blur_clip.enabled
     assert editor_documents.clip_by_id(value, ocr_layers.PRIMARY_CLIP).duration_ms == 4000
     assert history.undo()
     assert not editor_documents.clip_by_id(host._manual_editor_document.document_object, blur_id)
+
+def test_live_blur_geometry_edits_leave_the_baked_preview_unchanged():
+    value = document()
+    host, _ = host_for(value)
+    live = HaizFlowController.addOcrLayer(host, "blur", 1000, live_blur=True)
+    patch_id = HaizFlowController.addOcrLayer(host, "patch")
+    assert HaizFlowController.updateOcrLayer(host, patch_id, REGION, "patch")
+    video = SimpleNamespace(video_id=value.video_id, project_type="manual", remove_original_subtitles=False)
+    with patch.object(editor_documents, "load", return_value=value):
+        base = ocr_layers.render_region(video, include_live_blur=False)
+        before = ocr_layers.render_region(video)
+        assert [layer["clip_id"] for layer in base["treatment_layers"]] == [patch_id]
+        assert [layer["clip_id"] for layer in before["treatment_layers"]] == [patch_id, live]
+        assert HaizFlowController.updateOcrLayer(host, live, dict(REGION, y_percent=30), "blur")
+        assert HaizFlowController.setOcrLayerRange(host, live, 1500, 2200)
+        assert ocr_layers.render_region(video, include_live_blur=False) == base
+        current = ocr_layers.render_region(video)["treatment_layers"][-1]
+        assert current["region"]["y_percent"] == 30
+        assert (current["start_ms"], current["duration_ms"]) == (1500, 700)
+
+
+def test_move_mask_orders_preview_and_export_without_moving_ranges_or_primary():
+    value = document()
+    host, history = host_for(value)
+    host._manual_visual_owner = lambda _, key: key == "source"
+    blur = HaizFlowController.addOcrLayer(host, "blur", 200, live_blur=True)
+    patch_id = HaizFlowController.addOcrLayer(host, "patch", 300)
+    other_blur = HaizFlowController.addOcrLayer(host, "blur", 400, live_blur=True)
+    assert HaizFlowController.updateOcrLayer(host, patch_id, REGION, "patch")
+    move = lambda key, source, anchor: HaizFlowController.moveManualMaskLayer(
+        host, value.video_id, key, source, anchor, True)
+    assert not move("old", patch_id, blur)
+    assert not move("source", patch_id, ocr_layers.PRIMARY_TRACK)
+    timing = [(clip.clip_id, clip.start_ms, clip.duration_ms) for clip in value.clips]
+    assert move("source", patch_id, blur)
+    video = SimpleNamespace(video_id=value.video_id, project_type="manual", remove_original_subtitles=False)
+    with patch.object(editor_documents, "load", return_value=value):
+        assert [row["clip_id"] for row in ocr_layers.layers(video, value)] == [
+            other_blur, patch_id, blur, ocr_layers.PRIMARY_CLIP]
+        baked = ocr_layers.render_region(video, include_live_blur=False)
+        export = ocr_layers.render_region(video)
+        assert [row["clip_id"] for row in baked["treatment_layers"]] == [blur, patch_id]
+        assert [row["clip_id"] for row in export["treatment_layers"]] == [blur, patch_id, other_blur]
+    assert [(clip.clip_id, clip.start_ms, clip.duration_ms) for clip in value.clips] == timing
+    rendered = _ordered_subtitle_removal_prefix(export, 128, 96, "patch")
+    assert "[live_blur_sample_0]" in rendered and "[live_blur_sample_2]" in rendered
+    subprocess.run([_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=4:duration=1",
+                    "-filter_complex", rendered + "[source_without_original]null[out]", "-map", "[out]",
+                    "-threads", "1", "-f", "null", "-"], check=True, capture_output=True)
+    assert history.undo()
+    assert [row["clip_id"] for row in ocr_layers.layers(video, host._manual_editor_document.document_object)][:3] == [
+        other_blur, blur, patch_id]
 
 
 def test_restore_primary_preserves_added_layers_and_keep_only_disables_primary():
@@ -328,16 +381,17 @@ def test_trim_proxy_uses_sequence_time_for_treatment_windows():
     assert "gblur=" in prefix
 
 
-def test_mixed_timed_treatments_render_real_frames_without_duplicate_filter_labels():
+@pytest.mark.parametrize("live", [False, True])
+def test_mixed_timed_treatments_render_real_frames_without_duplicate_filter_labels(live):
     payload = {"treatment_layers": [
-        {"region": REGION, "start_ms": 500, "duration_ms": 500, "mode": "blur"},
-        {"region": dict(REGION, y_percent=20), "start_ms": 1000, "duration_ms": 500, "mode": "patch"}]}
+        {"region": dict(REGION, y_percent=20), "start_ms": 1000, "duration_ms": 500, "mode": "patch"},
+        {"region": REGION, "start_ms": 500, "duration_ms": 500, "mode": "blur", "live_blur": live}]}
 
     def frames(prefix):
         command = [_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i",
                    "testsrc2=size=128x96:rate=4:duration=2"]
         if prefix:
-            command += ["-filter_complex", prefix + "[source_without_original]null[out]", "-map", "[out]"]
+            command += ["-filter_complex", prefix + "[source_without_original]drawbox=x=46:y=62:w=22:h=4:color=white:t=fill:enable='gte(t,0.5)*lt(t,1)'[out]", "-map", "[out]"]
         command += ["-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
         result = subprocess.run(command, check=True, capture_output=True)
         return np.frombuffer(result.stdout, dtype=np.uint8).reshape((-1, 96, 128, 3)).astype(float)
@@ -349,6 +403,7 @@ def test_mixed_timed_treatments_render_real_frames_without_duplicate_filter_labe
     assert difference[[0, 1, 6, 7]].mean() < 0.5
     assert difference[2:4, 60:70, 30:90].mean() > 5
     assert difference[4:6, 25:35, 30:90].mean() > 5
+    assert result[2:4, 62:66, 46:68].mean() > 245  # New foreground graphics stay sharp.
 
 
 @pytest.mark.parametrize("mode", ["manual", "auto"])

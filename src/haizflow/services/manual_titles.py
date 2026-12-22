@@ -36,8 +36,8 @@ class Title(BaseModel):
     text: str = Field(min_length=1, max_length=160)
     start_ms: int = Field(ge=0)
     end_ms: int = Field(ge=0)
-    x: float = Field(default=50, ge=5, le=95)
-    y: float = Field(default=14, ge=5, le=95)
+    x: float = Field(default=50, ge=0, le=100)
+    y: float = Field(default=14, ge=0, le=100)
     size: int = Field(default=56, ge=16, le=160)
     color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
     bold: bool = True
@@ -59,6 +59,7 @@ def title_payload(document, clip):
 
 def put_title(document, data, clip_id=""):
     from haizflow.core.subtitle_fonts import subtitle_font_for_text
+    from haizflow.services import manual_position
 
     draft = Title.model_validate(data)
     text = draft.text.strip()
@@ -70,12 +71,20 @@ def put_title(document, data, clip_id=""):
     if (clip_id and current is None) or (current is None and len(allowed) >= MAX_TITLES):
         raise ValueError("The title could not be edited or the title track is full.")
     track = next((item for item in document.tracks if item.track_id == TRACK), None)
+    if track and track.locked:
+        raise ValueError("The title track is locked.")
     if track is None:
         document.tracks.append(EditorTrack(track_id=TRACK, kind="overlay", name="Chữ", order=21))
     font = subtitle_font_for_text(text, "", "Be Vietnam Pro")
     clip = current or EditorClip(clip_id=editor_documents.new_id("title"), kind="text", track_id=TRACK)
+    previous = clip.model_copy(deep=True) if current and manual_position.point_times(current) else None
     clip.name, clip.start_ms, clip.duration_ms = text, draft.start_ms, draft.end_ms - draft.start_ms
-    clip.transform = EditorTransform(position_x_percent=draft.x, position_y_percent=draft.y)
+    if previous and (clip.start_ms != previous.start_ms or clip.duration_ms != previous.duration_ms):
+        manual_position.retime_after_trim(clip, previous)
+    # Saving text/style must not reset the scale, rotation or opacity.
+    if previous is None or (draft.x, draft.y) != (previous.transform.position_x_percent, previous.transform.position_y_percent):
+        clip.transform = EditorTransform.model_validate({**clip.transform.model_dump(),
+            "position_x_percent": draft.x, "position_y_percent": draft.y})
     clip.style_override = {
         "font_family": font, "font_size": draft.size, "font_weight": 700 if draft.bold else 400,
         "text_color": draft.color.upper(), "outline_width": 2, "max_width_percent": 82, "max_lines": 8,

@@ -25,7 +25,7 @@ StudioIconButton {
     objectName: "manualInsertButton"
     iconName: mediaImportBusy ? "" : "add"
     toolTipText: mediaImportBusy ? qsTr("Đang nhập tệp…") : qsTr("Thêm vào timeline")
-    showToolTip: true
+    showToolTip: !menu.visible && !mediaImportBusy
     BusyIndicator {
         anchors.centerIn: parent
         width: 22
@@ -75,9 +75,10 @@ StudioIconButton {
             addMedia(kind, controller.chooseManualLayerMedia(kind), owner);
     }
 
-    function importFailed() {
+    function importFailed(reason) {
         controller.appAlertRequested(qsTr("Không thêm được tệp"),
-            qsTr("Kiểm tra định dạng tệp và số lớp trong dự án, rồi thử lại."), "warning");
+            reason === "no_audio" ? qsTr("Video này không có âm thanh. Hãy chọn tệp khác.")
+            : qsTr("Kiểm tra định dạng tệp và số lớp trong dự án, rồi thử lại."), "warning");
     }
 
     Connections {
@@ -89,7 +90,7 @@ StudioIconButton {
             if (id)
                 root.imageAdded(id);
             else
-                root.importFailed();
+                root.importFailed(root.controller.manualMediaImportError);
         }
     }
 
@@ -156,8 +157,9 @@ StudioIconButton {
 
     MediaLibraryPickerLoader {
         id: imagePicker
-        usage: root.libraryKind
-        actionText: qsTr("Chèn vào timeline")
+        usage: root.libraryKind === "audio" ? "source" : root.libraryKind
+        pickerTitle: root.libraryKind === "audio" ? qsTr("Chọn âm thanh hoặc video từ Thư viện") : ""
+        actionText: root.libraryKind === "audio" ? qsTr("Chèn âm thanh") : qsTr("Chèn vào timeline")
         onMediaChosen: path => {
             if (root.libraryKind === "image")
                 root.insertImage(path, root.imageContext);

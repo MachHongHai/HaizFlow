@@ -10,7 +10,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 
 from haizflow.desktop import subtitle_overlay_renderer as caption_renderer
-from haizflow.desktop.manual_preview_audio_controller import ManualPreviewAudioController
+from haizflow.desktop.manual_preview_audio_controller import ManualPreviewAudioController, mix_frames
 from haizflow.desktop.subtitle_overlay_renderer import SubtitleOverlayRenderer, rasterize, sprite_key
 from haizflow.schemas.editor import EditorClip, EditorDocument, EditorTrack
 
@@ -196,6 +196,18 @@ def test_visual_refresh_keeps_published_voice_pcm_without_restart():
             assert audio._tracks is tracks
             assert not audio._muted_ids
             submit.assert_called_once()
+            audio._playing = True
+            audio._position_seconds = 1.25
+            audio._sink = Mock()
+            for muted in (True, False):
+                document.tracks[0].muted = muted
+                audio.request(video, [segment])
+                assert audio._playing and audio.positionSeconds == 1.25
+                assert audio._voice_bus_muted == muted
+                assert not audio.busy and audio._tracks is tracks
+                assert audio._generation == generation
+            assert audio._sink.reset.call_count == 2
+            submit.assert_called_once()
             # An actual audio timeline edit still invalidates the mix.
             document.clips[1].start_ms = 1500
             audio.request(video, [segment])
@@ -203,6 +215,17 @@ def test_visual_refresh_keeps_published_voice_pcm_without_restart():
             assert submit.call_count == 2
     finally:
         audio.close()
+
+
+def test_muting_voice_keeps_source_audio_and_stops_ducking_until_unmuted():
+    source = dict(id="source", kind="source", start=0, samples=np.full((48, 2), 1000, dtype="<i2"),
+                  duck_ranges=[(0, 48)], duck_gain=0.25, duck_attack_frames=1, duck_release_frames=1)
+    voice = dict(id="cue", kind="voice", start=0, samples=np.full((48, 2), 2000, dtype="<i2"))
+    volumes = {"source": 1, "voice": 1}
+    normal = np.frombuffer(mix_frames([source, voice], 0, 48, volumes), dtype="<i2")
+    muted = np.frombuffer(mix_frames([source, voice], 0, 48, volumes, voice_muted=True), dtype="<i2")
+    np.testing.assert_array_equal(normal, np.full(96, 2250))
+    np.testing.assert_array_equal(muted, np.full(96, 1000))
 
 
 def test_replaced_audio_at_same_path_refreshes_pcm_identity(tmp_path):

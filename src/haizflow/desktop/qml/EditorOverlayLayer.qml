@@ -79,10 +79,11 @@ Item {
                 readonly property var modelData: root.overlays[entryIndex] || ({})
                 readonly property string clipId: String(modelData.clip_id || "")
                 readonly property bool manualImage: /^manual-(image|video)-/.test(String(modelData.track_id || ""))
+                readonly property bool transformable: manualImage || modelData.track_id === "titles"
                 objectName: "editorOverlay-" + clipId
                 readonly property var transformData: modelData.transform || ({})
                 readonly property bool selected: root.selectedClipIds.indexOf(clipId) >= 0
-                readonly property bool handlesVisible: root.selectedClipIds[0] === clipId && manualImage && root.interactive
+                readonly property bool handlesVisible: root.selectedClipIds[0] === clipId && transformable && root.interactive
                     && root.imageEditingEnabled && !root.playing && width > 0 && height > 0
                 property var handleDraft: null
                 readonly property var pose: handleDraft || ({})
@@ -125,7 +126,7 @@ Item {
                 Loader {
                     id: contentLoader
                     anchors.centerIn: parent
-                    opacity: Math.max(0, Math.min(1, Number(overlay.transformData.opacity_percent ?? 100) / 100))
+                    opacity: Math.max(0, Math.min(1, Number(overlay.pose.opacity_percent ?? overlay.transformData.opacity_percent ?? 100) / 100))
                     sourceComponent: String(overlay.modelData.kind || "") === "text"
                         ? textComponent : String(overlay.modelData.kind || "") === "image"
                             ? imageComponent : videoComponent
@@ -400,7 +401,7 @@ Item {
                     anchors.margins: -8
                     enabled: root.interactive
                     hoverEnabled: true
-                    cursorShape: overlay.manualImage && root.imageEditingEnabled ? Qt.SizeAllCursor : Qt.PointingHandCursor
+                    cursorShape: overlay.transformable && root.imageEditingEnabled ? Qt.SizeAllCursor : Qt.PointingHandCursor
                     preventStealing: true
                     property point pressPoint
                     property real initialX
@@ -415,7 +416,7 @@ Item {
                         root.clipSelected(overlay.clipId);
                     }
                     onPositionChanged: function(mouse) {
-                        if (!pressed || !overlay.manualImage || !root.imageEditingEnabled
+                        if (!pressed || !overlay.transformable || !root.imageEditingEnabled
                                 || canvas.width <= 0 || canvas.height <= 0)
                             return;
                         const point = mapToItem(canvas, mouse.x, mouse.y);

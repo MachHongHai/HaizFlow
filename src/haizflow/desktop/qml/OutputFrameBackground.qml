@@ -7,6 +7,7 @@ Item {
     required property Item sourceItem
     required property rect sourceRect
     property var videoSink: null
+    property var compositionRevision: null
     readonly property real sourceRatio: sourceRect.width / Math.max(1, sourceRect.height)
     readonly property real smallWidth: Math.min(960, 540 * sourceRatio)
     readonly property real smallHeight: smallWidth / Math.max(0.001, sourceRatio)
@@ -23,6 +24,7 @@ Item {
         if (visible) requestRefresh();
         else refreshTimer.stop();
     }
+    onCompositionRevisionChanged: requestRefresh()
 
     Timer {
         id: refreshTimer

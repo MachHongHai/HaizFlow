@@ -23,6 +23,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QAudioFormat, QAudioOutput, QAudioSink, QMediaDevices, QMediaPlayer
 
 from haizflow.config import TMP_DIR
+from haizflow.core.audio_automation import apply_fades, gain_curve
 from haizflow.core.audio_ducking import envelope as ducking_envelope
 from haizflow.core.interval_index import IntervalIndex
 from haizflow.services.subtitle_identity import voice_source_indices
@@ -71,12 +72,12 @@ class IndexedAudioTracks(list):
         return self._index.intersect(start, end)
 
 
-def mix_frames(tracks, cursor, count, volumes, muted_ids=frozenset()):
+def mix_frames(tracks, cursor, count, volumes, muted_ids=frozenset(), *, voice_muted=False):
     """Mix a bounded interleaved stereo buffer without changing track clocks."""
     result = np.zeros((count, 2), dtype=np.float32)
     active = tracks.intersect(cursor, cursor + count) if isinstance(tracks, IndexedAudioTracks) else tracks
     for track in active:
-        if track["id"] in muted_ids:
+        if track["id"] in muted_ids or (voice_muted and track["kind"] == "voice"):
             continue
         samples = track["samples"]
         if len(samples) == 0:
@@ -98,20 +99,25 @@ def mix_frames(tracks, cursor, count, volumes, muted_ids=frozenset()):
             chunk = samples[indices].astype(np.float32)
         else:
             chunk = samples[offset + begin:offset + end].astype(np.float32)
-        local = np.arange(offset + begin, offset + end, dtype=np.float32)
-        envelope = np.full((end - begin,), gain, dtype=np.float32)
         fade_in = int(track.get("fade_in_frames") or 0)
         fade_out = int(track.get("fade_out_frames") or 0)
-        if fade_in:
-            envelope *= np.clip(local / max(1, fade_in), 0.0, 1.0)
         effective_length = clip_frames or len(samples)
-        if fade_out:
-            envelope *= np.clip((effective_length - local) / max(1, fade_out), 0.0, 1.0)
+        if track.get("volume_points"):
+            envelope = gain_curve(track["volume_points"], offset + begin, end - begin, RATE) * gain
+            apply_fades(envelope, offset + begin, effective_length, fade_in, fade_out)
+        else:
+            envelope = np.full((end - begin,), gain, dtype=np.float32)
+            if fade_in or fade_out:
+                local = np.arange(offset + begin, offset + end, dtype=np.float32)
+                if fade_in:
+                    envelope *= np.clip(local / max(1, fade_in), 0.0, 1.0)
+                if fade_out:
+                    envelope *= np.clip((effective_length - local) / max(1, fade_out), 0.0, 1.0)
         for left, right in track.get("mute_windows", ()):
             low, high = max(begin, left - cursor), min(end, right - cursor)
             if low < high:
                 envelope[low - begin:high - begin] = 0
-        if track.get("duck_ranges"):
+        if not voice_muted and track.get("duck_ranges"):
             reduction = float(track.get("duck_gain", 1.0))
             attack = max(1, int(track.get("duck_attack_frames") or 1))
             release = max(1, int(track.get("duck_release_frames") or 1))
@@ -184,6 +190,7 @@ class ManualPreviewAudioController(QObject):
         self._mix_tracks = None
         self._primary_mute_windows = ()
         self._muted_ids = set()
+        self._voice_bus_muted = False
         self._deferred_ids = set()
         self._generation = 0
         self._video_id = ""
@@ -593,6 +600,16 @@ class ManualPreviewAudioController(QObject):
             self._pcm_cache_directory = None
 
         document = editor_documents.load(video.video_id)
+        voice_track = next((track for track in document.tracks if track.track_id == "voice"), None) if document else None
+        voice_muted = bool(voice_track and (voice_track.muted or not voice_track.visible))
+        if voice_muted != self._voice_bus_muted:
+            self._voice_bus_muted = voice_muted
+            # Drop only pre-mixed samples so switching applies to the next
+            # buffer without pausing the clock or reopening voice decoders.
+            if self._playing and (self._sink or self._tempo_stream is not None):
+                previous_deferred = self._deferred_ids.copy()
+                self.seek(self._position_seconds)
+                self._deferred_ids.update(previous_deferred)
         source_mute_windows = mute_windows(document)
         if source_mute_windows != self._primary_mute_windows:
             self._primary_mute_windows = source_mute_windows
@@ -679,6 +696,7 @@ class ManualPreviewAudioController(QObject):
             for segment in segments
         ]
         from haizflow.services.manual_media_layers import audio_layers, has_audio
+        from haizflow.services.manual_automation import points as automation_points
 
         audio_clips = [
             clip for clip in document.clips
@@ -686,6 +704,8 @@ class ManualPreviewAudioController(QObject):
             or (clip.track_id == "overlays" and clip.kind == "video")
             or has_audio(clip)
         ] if document else []
+        volume_points = {clip.clip_id: values for clip in audio_clips if clip.kind == "audio"
+                         and (values := automation_points(clip))}
         asset_inputs = {}
         if document:
             for clip in audio_clips:
@@ -726,7 +746,7 @@ class ManualPreviewAudioController(QObject):
             {
                 "sequence": document.sequence.model_dump(exclude={"main_source_clips"}) if document else {},
                 "tracks": [track.model_dump(include={"track_id", "visible", "muted"}) for track in document.tracks
-                           if track.kind in {"source_audio", "voice", "music", "overlay"}]
+                           if track.track_id != "voice" and track.kind in {"source_audio", "voice", "music", "overlay"}]
                     if document else [],
                 "clips": [
                     clip.model_dump(include={
@@ -737,6 +757,7 @@ class ManualPreviewAudioController(QObject):
                     for clip in audio_clips
                 ],
                 "assets": {name: file_identity(path) for name, path in asset_inputs.items()},
+                **({"volume_points": volume_points} if volume_points else {}),
                 "ducked_clips": [clip.clip_id for clip in audio_clips if clip.metadata.get("duck_with_voice")],
                 **({"primary_mute_windows": source_mute_windows} if source_mute_windows else {}),
                 "ducking": (
@@ -887,7 +908,8 @@ class ManualPreviewAudioController(QObject):
                         "duration_frames": int(clip.duration_ms * RATE / 1000),
                         "fade_in_frames": int(clip.fade_in_ms * RATE / 1000),
                         "fade_out_frames": int(clip.fade_out_ms * RATE / 1000),
-                        "gain": clip.volume_percent / 100,
+                        "gain": 1.0 if clip.clip_id in volume_points else clip.volume_percent / 100,
+                        "volume_points": volume_points.get(clip.clip_id, ()),
                         "loop": clip.loop and clip.kind == "audio",
                         "loop_offset_frames": clip.source_in_ms * RATE // 1000,
                         "duck_with_voice": bool(clip.metadata.get("duck_with_voice")),
@@ -921,7 +943,7 @@ class ManualPreviewAudioController(QObject):
                         return generation, [], ""
                     voice_clip = voice_by_segment.get(str(segment.get("segment_id") or ""))
                     if document and (
-                        not audible("voice") or not voice_clip or not voice_clip.enabled or voice_clip.muted
+                        not voice_clip or not voice_clip.enabled or voice_clip.muted
                     ):
                         continue
                     source_index = source_indices.get(index)
@@ -1304,7 +1326,7 @@ class ManualPreviewAudioController(QObject):
         if self._playback_rate == 1.0:
             data = mix_frames(self._mix_tracks if self._mix_tracks is not None else self._tracks,
                               round(self._cursor), count, self._volumes,
-                              self._muted_ids | self._deferred_ids)
+                              self._muted_ids | self._deferred_ids, voice_muted=self._voice_bus_muted)
         else:
             if self._tempo_stream is None:
                 from haizflow.desktop.preview_tempo import PreviewTempoStream
@@ -1312,9 +1334,10 @@ class ManualPreviewAudioController(QObject):
                 tracks = self._mix_tracks if self._mix_tracks is not None else IndexedAudioTracks(self._tracks)
                 volumes = dict(self._volumes)
                 muted_ids = frozenset(self._muted_ids | self._deferred_ids)
+                voice_muted = self._voice_bus_muted
                 try:
                     self._tempo_stream = PreviewTempoStream(
-                        lambda cursor, frames: mix_frames(tracks, cursor, frames, volumes, muted_ids),
+                        lambda cursor, frames: mix_frames(tracks, cursor, frames, volumes, muted_ids, voice_muted=voice_muted),
                         self._cursor, self._playback_rate, RATE,
                     )
                 except OSError as exc:
@@ -1364,6 +1387,7 @@ class ManualPreviewAudioController(QObject):
         self._tracks = []
         self._mix_tracks = None
         self._primary_mute_windows = ()
+        self._voice_bus_muted = False
         with self._cache_lock:
             # Keep persistent .pcm files, not open Windows mapping handles.
             # Reopening maps the completed disk cache without decoding again.

@@ -1287,6 +1287,8 @@ def _subtitle_blur_prefix(
     source_width: int,
     source_height: int,
     enable_expression: str = "",
+    *,
+    patch_only: bool = False,
 ) -> str:
     """Build one stable blur that completely suppresses text inside the OCR box."""
     x, y, width, height, feather = _feathered_blur_region(
@@ -1315,13 +1317,17 @@ def _subtitle_blur_prefix(
     blur_weight = f"0.94+0.06*min(1,{edge_distance}/{feather})"
     blend_filter = f"blend=all_expr='A*(1-({blur_weight}))+B*({blur_weight})'"
     overlay_enable = f":enable='{enable_expression}'" if enable_expression else ""
+    split = ("[0:v]split=2[source_region][source_blur];" if patch_only
+             else "[0:v]split=3[source_clean][source_region][source_blur];")
+    suffix = ("[subtitle_blended]null[source_without_original];" if patch_only else
+              f"[source_clean][subtitle_blended]overlay={x}:{y}{overlay_enable}[source_without_original];")
     return (
-        f"[0:v]split=3[source_clean][source_region][source_blur];"
+        split +
         f"[source_region]crop={width}:{height}:{x}:{y}[original_region];"
         f"[source_blur]crop={sample_width}:{sample_height}:{sample_x}:{sample_y},"
         f"{blur_filter},crop={width}:{height}:{inner_x}:{inner_y}[subtitle_blur];"
         f"[original_region][subtitle_blur]{blend_filter}[subtitle_blended];"
-        f"[source_clean][subtitle_blended]overlay={x}:{y}{overlay_enable}[source_without_original];"
+        + suffix
     )
 
 
@@ -1438,6 +1444,70 @@ def _original_subtitle_removal_prefix(
     return _subtitle_blur_prefix(region, source_width, source_height, enable_expression)
 
 
+def _moving_mask_axis(points, field, length, extent, start):
+    def position(point):
+        # Use the same coordinate snap for cropping and overlaying in 4:2:0.
+        return length * float(point[field]) / 100
+
+    expr = f"{position(points[-1]):.8f}"
+    for left, right in reversed(list(zip(points, points[1:]))):
+        t0, t1 = (start + point["time_ms"] / 1000 for point in (left, right))
+        if t1 <= t0:
+            continue
+        a, b = position(left), position(right)
+        expr = f"if(lt(t,{t1:.6f}),{a:.8f}+({b-a:.8f})*max(0,t-({t0:.6f}))/{t1-t0:.6f},{expr})"
+    limit = (length - extent) // 2 * 2
+    return f"2*floor(clip(({expr}),0,{limit})/2+0.5)"
+
+
+def _moving_mask_prefix(layer, width, height, start, enable, mode):
+    region = layer["region"]
+    w = max(2, min(width // 2 * 2, round(width * region["width_percent"] / 200) * 2))
+    h = max(2, min(height // 2 * 2, round(height * region["height_percent"] / 200) * 2))
+    points = layer["motion_points"]
+    x = _moving_mask_axis(points, "x_percent", width, w, start)
+    y = _moving_mask_axis(points, "y_percent", height, h, start)
+    edge = "min(min(X,W-1-X),min(Y,H-1-Y))"
+    size = f"w={w}:h={h}"
+
+    def blur_sample(in_label, out_label):
+        pad = 2 * math.ceil(max(4, min(96, round(.55 * min(w, h)))) / 2)
+        sw, sh = min(width // 2 * 2, w + 2 * pad), min(height // 2 * 2, h + 2 * pad)
+        sx = f"clip(({x})-{pad},0,{(width-sw)//2*2})"
+        sy = f"clip(({y})-{pad},0,{(height-sh)//2*2})"
+        return (f"{in_label}crop=w={sw}:h={sh}:x='{sx}':y='{sy}',{_subtitle_blur_filter(w, h)},"
+                f"crop={size}:x='({x})-({sx})':y='({y})-({sy})'{out_label};")
+
+    if str(mode).strip().lower() in {"patch", "inpaint"}:
+        gap = max(2, min(12, round(h * .08)))
+        gap += gap % 2
+        above, below = y, f"({height-h}-({y}))"
+        has_patch = f"gte(max({above},{below}),{h+gap})"
+        patch_y = f"if(gte({above},{below}),({y})-{h+gap},({y})+{h+gap})"
+        feather = max(2, min(8, round(min(w, h) * .06)))
+        needs_fallback = (height - h) / 2 < h + gap
+        prefix = "[0:v]split=3[base][moving_patch][fallback];" if needs_fallback else "[0:v]split=2[base][moving_patch];"
+        prefix += (f"[moving_patch]crop={size}:x='{x}':y='{patch_y}',format=yuva420p[patch_pixels];"
+                   f"color=c=black:s={w}x{h}:r=25:d=0.04,format=gray,"
+                   f"geq=lum='255*min(1,{edge}/{feather})'[patch_mask];"
+                   f"[patch_pixels][patch_mask]alphamerge[patch];")
+        if needs_fallback:
+            prefix += blur_sample("[fallback]", "[blur]")
+            prefix += (f"[base][patch]overlay=x='{x}':y='{y}':enable='({enable})*({has_patch})'[patched];"
+                       f"[patched][blur]overlay=x='{x}':y='{y}':enable='({enable})*not({has_patch})'[source_without_original];")
+        else:
+            prefix += f"[base][patch]overlay=x='{x}':y='{y}':enable='{enable}'[source_without_original];"
+        return prefix
+
+    feather = max(2, min(16, round(min(w, h) * .08)))
+    weight = f"0.94+0.06*min(1,{edge}/{feather})"
+    return ("[0:v]split=3[base][original][moving_blur];"
+            f"[original]crop={size}:x='{x}':y='{y}'[region];"
+            + blur_sample("[moving_blur]", "[blur]")
+            + f"[region][blur]blend=all_expr='A*(1-({weight}))+B*({weight})'[soft];"
+            f"[base][soft]overlay=x='{x}':y='{y}':enable='{enable}'[source_without_original];")
+
+
 def _ordered_subtitle_removal_prefix(payload, source_width, source_height, mode,
                                      source_start_seconds=0.0, *, static_mask=False):
     """Compose each timed mask onto the result of the layer below it."""
@@ -1446,9 +1516,8 @@ def _ordered_subtitle_removal_prefix(payload, source_width, source_height, mode,
         return (_original_subtitle_removal_prefix(region, source_width, source_height, mode, static_mask=static_mask)
                 if region else "")
     offset = float(payload.get("timeline_offset_seconds", source_start_seconds))
-    prefixes = []
-    input_label = "[0:v]"
-    for index, layer in enumerate(payload["treatment_layers"]):
+    masks = []
+    for layer in payload["treatment_layers"]:
         region = _source_subtitle_removal_region(layer.get("region"), source_width, source_height)
         if not region:
             continue
@@ -1457,16 +1526,48 @@ def _ordered_subtitle_removal_prefix(payload, source_width, source_height, mode,
         if end <= 0:
             continue
         enable = f"gte(t,{max(0.0, start):.6f})*lt(t,{end:.6f})"
-        prefix = _original_subtitle_removal_prefix(
-            region, source_width, source_height, layer.get("mode", mode), enable, static_mask=static_mask,
-        )
+        masks.append((layer, region, enable, start))
+    prefixes = []
+    input_label = "[0:v]"
+    live_end = 0
+    def live_layer(layer):
+        return layer.get("live_blur") and not layer.get("motion_points")
+
+    for index, (layer, region, enable, start) in enumerate(masks):
+        live = live_layer(layer)
+        if live and index >= live_end:
+            # Adjacent live blurs sample the same base. A patch between them
+            # starts a new group whose input includes that patch.
+            live_end = index + 1
+            while live_end < len(masks) and live_layer(masks[live_end][0]):
+                live_end += 1
+            branches = "".join(f"[live_blur_sample_{slot}]" for slot in range(index, live_end))
+            prefixes.append(f"{input_label}split={live_end - index + 1}[live_blur_base_{index}]{branches};")
+            input_label = f"[live_blur_base_{index}]"
+        if live:
+            prefix = _subtitle_blur_prefix(region, source_width, source_height, patch_only=True)
+            sample_label = f"[live_blur_sample_{index}]"
+        elif layer.get("motion_points"):
+            origin = float(layer.get("motion_origin_ms", layer["start_ms"])) / 1000 - offset
+            prefix = _moving_mask_prefix(layer, source_width, source_height, origin, enable, layer.get("mode", mode))
+            sample_label = input_label
+        else:
+            prefix = _original_subtitle_removal_prefix(
+                region, source_width, source_height, layer.get("mode", mode), enable, static_mask=static_mask,
+            )
+            sample_label = input_label
         # Namespace all temporary labels because FFmpeg forbids consuming
         # one source pad twice or defining an output label more than once.
         prefix = re.sub(r"\[([A-Za-z_][A-Za-z_0-9]*)\]",
                         lambda match: f"[ocr_{index}_{match[1]}]", prefix)
-        prefix = prefix.replace("[0:v]", input_label)
-        input_label = f"[ocr_{index}_source_without_original]"
+        prefix = prefix.replace("[0:v]", sample_label)
+        output_label = f"[ocr_{index}_source_without_original]"
         prefixes.append(prefix)
+        if live:
+            x, y, _width, _height, _feather = _feathered_blur_region(region, source_width, source_height)
+            prefixes.append(f"{input_label}{output_label}overlay={x}:{y}:enable='{enable}'[live_blur_{index}];")
+            output_label = f"[live_blur_{index}]"
+        input_label = output_label
     if not prefixes:
         return ""
     return "".join(prefixes) + f"{input_label}null[source_without_original];"

@@ -13,10 +13,12 @@ import subprocess
 import threading
 import time
 import wave
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 
 import srt
 from PySide6.QtCore import QUrl
+from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
 
 from haizflow.pipeline.audio_timeline import build_audio_timeline
 from haizflow.pipeline.process_registry import (
@@ -571,7 +573,12 @@ class EditorPreviewController:
         ocr_region = self._ocr_region(video_dir, str(files.get("ocr_region") or ""), **cache_options)
         from haizflow.services.ocr_layers import render_region
 
-        ocr_region = render_region(video, ocr_region) or {}
+        realtime_masks = (
+            getattr(video, "project_type", "") == "manual"
+            and hasattr(self._host, "manualPreviewAudio")
+            and QQuickWindow.graphicsApi() != QSGRendererInterface.GraphicsApi.Software
+        )
+        ocr_region = render_region(video, ocr_region, include_live_blur=not realtime_masks) or {}
         original_subtitle_intervals = self._source_subtitle_intervals(
             video_dir,
             str(files.get("source_segments") or ""),
@@ -1213,8 +1220,18 @@ class EditorPreviewController:
             left = max(start, layer["start_ms"] / 1000)
             right = min(end, (layer["start_ms"] + layer["duration_ms"]) / 1000)
             if right > left:
-                layers.append({"region": layer["region"], "mode": layer["mode"],
-                               "start_ms": round(left * 1000), "duration_ms": round((right - left) * 1000)})
+                entry = {"region": layer["region"], "mode": layer["mode"],
+                         "start_ms": round(left * 1000), "duration_ms": round((right - left) * 1000)}
+                if points := layer.get("motion_points"):
+                    # Only the visibility interval is clipped. The trajectory
+                    # retains its clock and the points bracketing the interval.
+                    origin = layer["start_ms"]
+                    first = max(0, bisect_right(points, left * 1000 - origin, key=lambda point: point["time_ms"]) - 1)
+                    last = bisect_left(points, right * 1000 - origin, key=lambda point: point["time_ms"]) + 1
+                    entry.update(motion_points=points[first:last], motion_origin_ms=origin)
+                if layer.get("live_blur"):
+                    entry["live_blur"] = True
+                layers.append(entry)
         payload = cls._base_visual_cache_payload(settings)
         payload.update(ocr_region={"treatment_layers": layers}, removal_mode="layered",
                        remove_original_subtitles=bool(layers), start=start, duration=duration,

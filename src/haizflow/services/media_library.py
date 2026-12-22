@@ -106,9 +106,9 @@ def _check_cancel(cancel):
         raise ImportCancelled()
 
 
-def _run_media(command, cancel):
+def _run_media(command, cancel, *, timeout=15):
     _check_cancel(cancel)
-    deadline = monotonic() + 15
+    deadline = monotonic() + timeout
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
         try:

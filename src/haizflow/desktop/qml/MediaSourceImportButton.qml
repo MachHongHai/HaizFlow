@@ -16,7 +16,7 @@ StudioButton {
     iconGlyph: "\uE710"
     variant: "secondary"
     toolTipText: qsTr("Nhập từ tệp, thư viện, liên kết hoặc dự án tải xuống")
-    showToolTip: true
+    showToolTip: !sourceMenu.visible
     onVisibleChanged: if (!visible) sourceMenu.close()
     onEnabledChanged: if (!enabled) sourceMenu.close()
 

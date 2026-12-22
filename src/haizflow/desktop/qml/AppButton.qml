@@ -22,7 +22,9 @@ Button {
     font.weight: Font.DemiBold
     focusPolicy: Qt.TabFocus
     Accessible.name: text.length > 0 ? text : toolTipText
-    Accessible.description: toolTipText
+    readonly property bool hasExtraHint: toolTipText.trim().length > 0
+        && toolTipText.trim().toLocaleLowerCase() !== text.trim().toLocaleLowerCase()
+    Accessible.description: text.length > 0 && hasExtraHint ? toolTipText : ""
     scale: down ? 0.98 : 1
 
     readonly property color foregroundColor: !enabled ? Theme.textDisabled : tone === "primary" ? Theme.textOnAccent : tone === "danger" ? Theme.danger : Theme.text
@@ -73,7 +75,7 @@ Button {
         }
     }
 
-    ToolTip.visible: root.showToolTip && hovered && !down && toolTipText.length > 0
+    ToolTip.visible: root.showToolTip && hovered && !down && root.hasExtraHint
     ToolTip.text: toolTipText
     ToolTip.delay: 500
 }

@@ -4,11 +4,47 @@ import json
 from pathlib import Path
 
 from haizflow.schemas.editor import EditorClip, EditorTrack
+from haizflow.services import manual_automation
 from haizflow.services.ocr_regions import effective_region, normalize_region
 
 PRIMARY_TRACK = "ocr-source"
 PRIMARY_CLIP = "ocr-source-region"
 EXTRA_LAYERS_ENABLED = True
+
+
+def _live_blur(clip):
+    return bool(clip and clip.metadata.get("live_blur") and clip.metadata.get("removal_mode") == "blur")
+
+
+def _extra_stack(document, clips):
+    primary = clips.get(PRIMARY_TRACK)
+    custom = bool(primary and primary.metadata.get("custom_mask_order"))
+    return sorted((track for track in document.tracks if track.kind == "ocr" and track.track_id != PRIMARY_TRACK
+                   and track.track_id in clips),
+                  key=lambda track: (not _live_blur(clips[track.track_id]) if not custom else False,
+                                     track.order, track.track_id))
+
+
+def move_relative(document, track_id, anchor_id, in_front):
+    if not EXTRA_LAYERS_ENABLED or track_id == anchor_id:
+        return
+    clips = {clip.track_id: clip for clip in document.clips if clip.kind == "ocr"}
+    if PRIMARY_TRACK not in clips:
+        return
+    stack = _extra_stack(document, clips)
+    indices = {track.track_id: index for index, track in enumerate(stack)}
+    if track_id not in indices or anchor_id not in indices:
+        return
+    source, anchor = indices[track_id], indices[anchor_id]
+    target = anchor + int(not in_front) - int(source < anchor)
+    if target == source or any(track.locked for track in stack[min(source, target):max(source, target) + 1]):
+        return
+    stack.insert(target, stack.pop(source))
+    # The primary region is fixed. Leave all non-mask track orders untouched.
+    last_order = next(track.order for track in document.tracks if track.track_id == PRIMARY_TRACK)
+    for index, track in enumerate(stack):
+        track.order = last_order - len(stack) + index
+    clips[PRIMARY_TRACK].metadata = {**clips[PRIMARY_TRACK].metadata, "custom_mask_order": True}
 
 
 def _valid_region(value):
@@ -101,12 +137,14 @@ def ensure_primary(document) -> bool:
 def layers(video, document, detected=None) -> list[dict]:
     """Topmost first, matching the panel and timeline track order."""
     tracks = {track.track_id: track for track in document.tracks if track.kind == "ocr"}
+    clips = {clip.track_id: clip for clip in document.clips if clip.kind == "ocr"}
+    ranks = {track.track_id: index for index, track in enumerate(_extra_stack(document, clips))}
     full_region = _valid_region(detected)
     prefix = retained_prefix(video) if not full_region else None
     primary_region = effective_region(video, full_region or (prefix["region"] if prefix else None))
     result = []
     for clip in sorted(document.clips, key=lambda clip: (
-        tracks[clip.track_id].order if clip.track_id in tracks else 0, clip.start_ms, clip.clip_id,
+        ranks.get(clip.track_id, len(ranks)), clip.start_ms, clip.clip_id,
     )):
         if clip.kind != "ocr" or clip.track_id not in tracks:
             continue
@@ -120,11 +158,15 @@ def layers(video, document, detected=None) -> list[dict]:
         if EXTRA_LAYERS_ENABLED and primary and prefix:
             start, duration = intersect_timing(start, duration,
                 (prefix["start_ms"], min(prefix["end_ms"], document.sequence.duration_ms)))
+        motion_points = manual_automation.points(clip)
         result.append({
             "clip_id": clip.clip_id, "track_id": clip.track_id,
             "name": clip.name, "primary": primary, "region": region,
             "visible": tracks[clip.track_id].visible,
+            **({"locked": True} if tracks[clip.track_id].locked else {}),
             "pending": bool(clip.metadata.get("pending", False)),
+            **({"live_blur": True} if not primary and _live_blur(clip) else {}),
+            **({"motion_points": motion_points} if motion_points else {}),
             "mode": str(getattr(video, "original_subtitle_removal_mode", "patch"))
                 if primary else str(clip.metadata.get("removal_mode", "blur")),
             "start_ms": start,
@@ -133,10 +175,20 @@ def layers(video, document, detected=None) -> list[dict]:
                 and (bool(getattr(video, "remove_original_subtitles", True)) if primary else True))
                 if EXTRA_LAYERS_ENABLED else bool(getattr(video, "remove_original_subtitles", True)),
         })
+    # A live blur above the cached material can stay interactive. Below an
+    # active baked mask it must be composited into that same cache, in order.
+    baked_above = False
+    for item in result:
+        if not item["enabled"] or not item["region"] or not item["duration_ms"]:
+            continue
+        if not item.get("live_blur") or item.get("motion_points"):
+            baked_above = True
+        if item.get("live_blur") and baked_above:
+            item["baked_in_preview"] = True
     return result
 
 
-def render_region(video, detected=None) -> dict | None:
+def render_region(video, detected=None, *, include_live_blur=True) -> dict | None:
     """Keep OCR layout geometry separate from the ordered render treatments."""
     from haizflow.services import editor_documents
 
@@ -152,8 +204,10 @@ def render_region(video, detected=None) -> dict | None:
     if document is None:
         return primary if getattr(video, "remove_original_subtitles", True) else None
     ensure_primary(document)
-    treatments = [item for item in reversed(layers(video, document, detected))
-                  if item["enabled"] and item["region"] and item["duration_ms"] > 0]
+    treatments = [{key: value for key, value in item.items() if key not in {"baked_in_preview", "locked"}}
+                  for item in reversed(layers(video, document, detected))
+                  if item["enabled"] and item["region"] and item["duration_ms"] > 0
+                  and (include_live_blur or not item.get("live_blur") or item.get("baked_in_preview"))]
     return {**(primary or {}), "treatment_layers": treatments} if treatments else None
 
 

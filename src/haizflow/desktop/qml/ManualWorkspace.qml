@@ -122,7 +122,7 @@ Item {
     property bool ocrTransformActive: false
     property var ocrRegionDrafts: ({})
     property var ocrModeDrafts: ({})
-    readonly property var ocrLayers: editorModel.ocrLayers || []
+    readonly property var ocrLayers: editorModel.videoId === AppController.selectedVideoId ? (editorModel.ocrLayers || []) : []
     readonly property var unresolvedOcrTrackIds: ocrLayers.filter(function(layer) {
         return layer.primary && Object.keys(layer.region || {}).length === 0;
     }).map(function(layer) { return String(layer.track_id); })
@@ -131,18 +131,32 @@ Item {
     readonly property var timelineEditorClips: (editorModel.clips || []).filter(clip =>
         root.unresolvedOcrTrackIds.indexOf(String(clip.track_id)) < 0).map(clip => clip.track_id === "music"
             ? Object.assign({}, clip, {name: root.legacyAudioName}) : clip)
-    readonly property var timelineEditorTracks: (editorModel.tracks || []).filter(function(track) {
-        return root.unresolvedOcrTrackIds.indexOf(String(track.track_id)) < 0
-            && (track.track_id !== "music" || root.timelineEditorClips.some(clip => clip.track_id === "music"));
-    }).map(track => track.track_id === "music" ? Object.assign({}, track, {name: root.legacyAudioName}) : track)
+    readonly property var timelineEditorTracks: {
+        const tracks = (editorModel.tracks || []).filter(track =>
+            root.unresolvedOcrTrackIds.indexOf(String(track.track_id)) < 0
+            && (track.track_id !== "music" || root.timelineEditorClips.some(clip => clip.track_id === "music")));
+        const masks = new Map(tracks.filter(track => track.kind === "ocr").map(track => [track.track_id, track]));
+        const orderedMasks = root.ocrLayers.map(layer => masks.get(layer.track_id)).filter(track => !!track);
+        let maskIndex = 0;
+        return tracks.map(track => track.kind === "ocr" && orderedMasks.length === masks.size ? orderedMasks[maskIndex++]
+            : track.track_id === "music" ? Object.assign({}, track, {name: root.legacyAudioName}) : track);
+    }
     readonly property var addedAudioClips: timelineEditorClips.filter(clip =>
         clip.track_id === "music" || String(clip.track_id).startsWith("manual-audio-")).map(clip =>
             Object.assign({}, clip, {locked: timelineEditorTracks.some(track => track.track_id === clip.track_id && track.locked)}))
     readonly property var imageTracks: timelineEditorTracks.filter(track => /^manual-(image|video)-/.test(String(track.track_id)))
     readonly property int selectedImageLayer: imageTracks.findIndex(track => track.track_id === selectedEditorClip.track_id)
+    readonly property string selectedAutomationKind: PositionKeyframes.automationKind(selectedEditorClip)
+    readonly property bool selectedMotionLayer: selectedImageLayer >= 0 || selectedEditorClip.track_id === "titles"
+        || selectedAutomationKind !== ""
+    readonly property var visualStack: timelineEditorTracks.filter(track =>
+        /^manual-(image|video)-/.test(String(track.track_id)) || (track.track_id === "titles"
+            && timelineEditorClips.some(clip => clip.track_id === "titles")))
+    readonly property int selectedStackIndex: selectedImageLayer < 0 ? -1
+        : visualStack.findIndex(track => track.track_id === selectedEditorClip.track_id)
     readonly property bool selectedTrackLocked: timelineEditorTracks.some(track =>
         track.track_id === selectedEditorClip.track_id && track.locked)
-    readonly property var selectedPositionPoints: selectedImageLayer >= 0
+    readonly property var selectedPositionPoints: selectedMotionLayer
         ? PositionKeyframes.times(selectedEditorClip) : []
     readonly property int localPositionMs: Math.round(comparePreview.positionSeconds * 1000)
         - Number(selectedEditorClip.start_ms || 0)
@@ -254,8 +268,6 @@ Item {
             watermarkTransformActive = false;
         if (selectedStageIndex !== imageToolIndex)
             ocrTransformActive = false;
-        else
-            ocrTransformActive = true;
     }
 
     function warmTool(index) {
@@ -348,7 +360,11 @@ Item {
     }
 
     function selectOcrRegion(clipId) {
-        manualSubtitleTimeline.revealMaskTracks();
+        const layer = root.ocrLayers.find(item => String(item.clip_id) === clipId);
+        if (layer)
+            manualSubtitleTimeline.revealTrack(String(layer.track_id));
+        else
+            manualSubtitleTimeline.revealMaskTracks();
         dismissSubtitleEditor();
         dismissWatermarkEditor();
         if (clipId && editorModel.selectedClipIds.indexOf(clipId) < 0)
@@ -360,6 +376,23 @@ Item {
 
     function setOcrRegionDraft(clipId, region) {
         ocrRegionDrafts = Object.assign({}, ocrRegionDrafts, {[clipId]: region});
+    }
+
+    function commitMaskRegion(clipId, region) {
+        const layer = root.ocrLayers.find(item => item.clip_id === clipId);
+        if (!layer)
+            return;
+        if (layer.motion_points && layer.motion_points.length) {
+            root.editImageTransform(clipId, {x_percent: region.x_percent, y_percent: region.y_percent}, false);
+            return;
+        }
+        if (layer.live_blur && (root.ocrModeDrafts[clipId] || layer.mode) === "blur") {
+            if (root.canEditQuickTrack(layer.track_id))
+                AppController.updateOcrLayer(clipId, region, "blur");
+            comparePreview.previewBlur(clipId, null);
+        } else {
+            root.setOcrRegionDraft(clipId, region);
+        }
     }
 
     function discardOcrRegionDraft(clipId) {
@@ -444,6 +477,29 @@ Item {
             && root.timelineEditorTracks.some(track => track.track_id === trackId && !track.locked);
     }
 
+    function canSetClipLevel(clip) {
+        if (!root.canEditQuickTrack(String(clip.track_id || "")))
+            return false;
+        if (!((clip.metadata || {}).automation_points || []).length)
+            return true;
+        const local = root.editTimeMs - Number(clip.start_ms || 0);
+        const points = PositionKeyframes.times(clip);
+        return !root.previewPlaying && local >= 0 && local < Number(clip.duration_ms || 0)
+            && (points.length < 32 || PositionKeyframes.near(points, local) >= 0);
+    }
+
+    function editAudioClip(clipId, values) {
+        const clip = root.timelineEditorClips.find(item => item.clip_id === clipId);
+        if (!clip || !root.canEditQuickTrack(String(clip.track_id || "")))
+            return;
+        if (values.volume_percent !== undefined && ((clip.metadata || {}).automation_points || []).length) {
+            if (root.canSetClipLevel(clip))
+                root.editImageTransform(clipId, {volume_percent: values.volume_percent}, false);
+            return;
+        }
+        AppController.updateClipProperties(clipId, values);
+    }
+
     function openQuickAudio(mode, id, anchor) {
         const owner = root.timelineOwner;
         // Wait for the source menu to finish handling the click and release focus.
@@ -453,19 +509,30 @@ Item {
         });
     }
 
-    function openQuickTrackAudio(trackId, anchor) {
+    function openQuickTrackAudio(trackId, anchor, byHover) {
+        const open = (mode, id) => {
+            if (byHover) {
+                if (root.visible && root.canEditQuickTrack(trackId))
+                    quickAudio.openFor(mode, id, anchor, true);
+            } else {
+                root.openQuickAudio(mode, id, anchor);
+            }
+        };
         if (trackId === "source-audio" || trackId === "voice") {
-            root.openQuickAudio(trackId, trackId, anchor);
+            open(trackId, trackId);
         } else {
             const clips = root.addedAudioClips.filter(item => item.track_id === trackId);
             if (clips.length === 1)
-                root.openQuickAudio("clip", String(clips[0].clip_id), anchor);
+                open("clip", String(clips[0].clip_id));
         }
     }
 
     function editQuickClipPoint(id, remove) {
         const clip = root.timelineEditorClips.find(item => item.clip_id === id);
-        if (!clip || !manualSubtitleTimeline.visualLayer(clip.track_id) || !root.canEditQuickTrack(clip.track_id))
+        if (!clip || (!manualSubtitleTimeline.stackedVisualLayer(clip.track_id)
+                && !PositionKeyframes.automationKind(clip)) || !root.canEditQuickTrack(clip.track_id))
+            return;
+        if (!remove && clip.kind === "ocr" && (root.ocrRegionDrafts[id] || root.ocrModeDrafts[id]))
             return;
         const start = Number(clip.start_ms || 0);
         const local = root.editTimeMs - start;
@@ -537,6 +604,8 @@ Item {
 
     onTimelineOwnerChanged: {
         timelineTextDialog.close();
+        if (comparePreview)
+            comparePreview.liveBlurGesture = null;
         if (previewVideoId) {
             titleRequest = null;
             rangeTools.clearRange();
@@ -905,10 +974,13 @@ Item {
             onPreviewQualityRequested: previewQualityLoader.invoke("open", [])
             onTitleRequested: rangeTools.requestTitle()
             atPositionPoint: root.atPositionPoint
-            positionPointEnabled: root.canEditTimelineLayers && !root.selectedTrackLocked && root.selectedImageLayer >= 0
+            volumePoint: root.selectedAutomationKind === "volume"
+            positionPointEnabled: root.canEditTimelineLayers && !root.selectedTrackLocked && root.selectedMotionLayer
                 && !root.previewPlaying && root.insideVisualClip
+                && (root.selectedAutomationKind !== "mask" || (!root.ocrRegionDraft
+                    && !root.ocrModeDrafts[root.selectedOcrLayerId]))
                 && root.selectedPositionPoints.length < 32 && !root.atPositionPoint
-            positionPointRemoveEnabled: root.canEditTimelineLayers && !root.selectedTrackLocked && root.selectedImageLayer >= 0
+            positionPointRemoveEnabled: root.canEditTimelineLayers && !root.selectedTrackLocked && root.selectedMotionLayer
                 && !root.previewPlaying && root.insideVisualClip && root.atPositionPoint
             onPositionPointRequested: root.editImageTransform(String(root.selectedEditorClip.clip_id), ({}), true)
             onPositionPointRemoveRequested: root.removeImagePositionPoint(String(root.selectedEditorClip.clip_id),
@@ -1040,15 +1112,24 @@ Item {
                     ocrRegionDrafts: root.ocrRegionDrafts
                     selectedOcrLayerId: root.selectedOcrLayerId
                     ocrSourceFrameInOutput: AppController.reviewPreviewMedia.ocrSourceFrameInOutput || ({})
+                    ocrSourcePixelSize: Qt.size(root.previewMedia.videoWidth || 1920, root.previewMedia.videoHeight || 1080)
+                    ocrBaseSourceFrame: {
+                        const frame = root.previewMedia.ocrSourceFrameInBasePreview || ({});
+                        return Qt.rect(frame.x_percent || 0, frame.y_percent || 0,
+                            frame.width_percent || 100, frame.height_percent || 100);
+                    }
+                    resultFallbackBaked: root.hasTimelineOutput
+                        && String(AppController.editorPreviewSource || "").length === 0
+                    liveBlurEditing: (root.ocrModeDrafts[root.selectedOcrLayerId] || "blur") === "blur"
                     ocrInteractive: AppController.canEditSelectedVideo && !AppController.isSelectedVideoQueued
-                        && !AppController.mediaImportBusy
+                        && !AppController.mediaImportBusy && !root.previewPlaying
                     ocrEditing: root.ocrTransformActive
                     previewZoomPercent: root.previewZoomPercent
                     onPreviewZoomRequested: function(percent) { root.previewZoomPercent = percent; }
                     onOcrEditingRequested: root.selectOcrRegion()
                     onOcrRegionEdited: function(region) { root.setOcrRegionDraft(root.selectedOcrLayerId, region); }
                     onOcrLayerSelected: function(clipId) { root.selectOcrRegion(clipId); }
-                    onOcrLayerRegionEdited: function(clipId, region) { root.setOcrRegionDraft(clipId, region); }
+                    onOcrLayerRegionEdited: (clipId, region) => root.commitMaskRegion(clipId, region)
                     onOcrApplyRequested: stageInspector.applyImageTreatment()
                     onOcrDiscardRequested: root.discardOcrRegionDraft()
                     onRequestUrlImport: root.requestUrlImport()
@@ -1207,11 +1288,14 @@ Item {
                 notes: AppController.hasSelectedVideo && root.editorModel.videoId === AppController.selectedVideoId
                     ? root.editorModel.markers || [] : []
                 mediaCommandsEnabled: root.timelineCommandsEnabled
+                voiceControlsEnabled: root.canEditQuickTrack("voice")
                 quickActions: true
+                onDraggedLayerIdChanged: if (draggedLayerId && quickAudio.hoverOpened) quickAudio.close()
                 quickVoiceAvailable: root.timelineEditorClips.some(clip => clip.track_id === "voice" && clip.enabled)
                 quickVoicePublished: stageInspector.hasPublishedVoice
                 quickVoiceAllowed: Boolean(stageInspector.stateForTool("voice").canRun)
                 onTrackVolumeRequested: (id, anchor) => root.openQuickTrackAudio(id, anchor)
+                onTrackVolumeHovered: (id, anchor) => root.openQuickTrackAudio(id, anchor, true)
                 onClipVolumeRequested: (id, anchor) => root.openQuickAudio("clip", id, anchor)
                 onClipMuteRequested: (id, muted) => {
                     const clip = root.timelineEditorClips.find(item => item.clip_id === id);
@@ -1317,8 +1401,18 @@ Item {
                     AppController.removeClips(ids, false);
                     root.forceActiveFocus();
                 }
-                onLayerOrderRequested: (trackId, anchorId, inFront) => AppController.moveManualVisualTrack(
-                    AppController.selectedVideoId, AppController.selectedVideoSourceKey, trackId, anchorId, inFront)
+                onLayerOrderRequested: (trackId, anchorId, inFront) => {
+                    const track = root.timelineEditorTracks.find(item => item.track_id === trackId);
+                    if (track && track.kind === "ocr")
+                        AppController.moveManualMaskLayer(AppController.selectedVideoId,
+                            AppController.selectedVideoSourceKey, trackId, anchorId, inFront);
+                    else if (trackId.startsWith("manual-audio-"))
+                        AppController.moveManualAudioTrack(AppController.selectedVideoId,
+                            AppController.selectedVideoSourceKey, trackId, anchorId, inFront);
+                    else
+                        AppController.moveManualVisualTrack(AppController.selectedVideoId,
+                            AppController.selectedVideoSourceKey, trackId, anchorId, inFront);
+                }
                 onResultSplitRequested: function(clipId, timeMs) {
                     AppController.splitResultClip(clipId, timeMs);
                 }
@@ -1450,8 +1544,9 @@ Item {
         clipData: root.selectedEditorClip
         titleRequest: root.titleRequest
         canEditTitle: root.canEditTimelineLayers && !root.selectedTrackLocked
-        canMoveImageBack: root.selectedImageLayer > 0
-        canMoveImageFront: root.selectedImageLayer >= 0 && root.selectedImageLayer < root.imageTracks.length - 1
+        canMoveImageBack: root.selectedStackIndex > 0 && !root.visualStack[root.selectedStackIndex - 1].locked
+        canMoveImageFront: root.selectedStackIndex >= 0 && root.selectedStackIndex + 1 < root.visualStack.length
+            && !root.visualStack[root.selectedStackIndex + 1].locked
         playheadMs: Math.round(comparePreview.positionSeconds * 1000)
         positionEditable: !root.previewPlaying && (root.insideVisualClip || root.selectedPositionPoints.length === 0)
         previewPosition: root.selectedImagePreviewPosition
@@ -1495,7 +1590,16 @@ Item {
         maskLayerEnabled: root.timelineCommandsEnabled
         onMaskLayerRequested: mode => root.addMaskLayer(mode)
         ocrModeDrafts: root.ocrModeDrafts
-        onOcrModeDraftRequested: function(clipId, mode) { root.ocrModeDrafts = Object.assign({}, root.ocrModeDrafts, {[clipId]: mode}); }
+        onOcrModeDraftRequested: function(clipId, mode) {
+            const modes = Object.assign({}, root.ocrModeDrafts, {[clipId]: mode});
+            if (mode === "blur" && root.selectedOcrLayer.live_blur) {
+                const regions = Object.assign({}, root.ocrRegionDrafts);
+                delete regions[clipId];
+                delete modes[clipId];
+                root.ocrRegionDrafts = regions;
+            }
+            root.ocrModeDrafts = modes;
+        }
         onOcrLayerSelected: function(clipId) { root.selectOcrRegion(clipId); }
         onOcrRegionApplied: function(clipId) { root.discardOcrRegionDraft(clipId); }
         onOcrRegionDraftRequested: function(region) { root.setOcrRegionDraft(root.selectedOcrLayerId, region); root.ocrTransformActive = true; }
@@ -1517,6 +1621,8 @@ Item {
         }
         onAudioClipRequested: id => root.selectEditorClip(id)
         onAudioClipRemoveRequested: id => AppController.removeClips([id], false)
+        onAudioClipSettingsEdited: (id, values) => root.editAudioClip(id, values)
+        clipVolumeEditable: clip => root.canSetClipLevel(clip)
         onSubtitleSelected: function(index) { root.selectSubtitle(index, true); }
         onSubtitleDialogSelectionRequested: function(index) {
             root.selectSubtitleInDialog(index);
@@ -1547,6 +1653,8 @@ Item {
         sourceEditable: root.canEditQuickTrack("source-audio")
         voiceEditable: root.canEditQuickTrack("voice")
         clipTrackSilent: Boolean(clipTrack.muted) || clipTrack.visible === false
+        clipVolume: clipMode ? PositionKeyframes.volumeAt(targetClip, root.editTimeMs) : 100
+        clipVolumeEditable: !clipMode || root.canSetClipLevel(targetClip)
         sourceReady: root.timelineEditorClips.some(item => item.track_id === "source-audio" && item.enabled)
         sourceLabel: AppController.enableAudioSeparation && stageInspector.hasCurrentCache("source")
             ? qsTr("Âm nền") : qsTr("Âm thanh gốc")
@@ -1559,7 +1667,7 @@ Item {
             if (target === "clip") {
                 const current = quickAudio.targetClip;
                 if (root.canEditQuickTrack(String(current.track_id || "")))
-                    AppController.updateClipProperties(String(current.clip_id), {volume_percent: volume});
+                    root.editAudioClip(String(current.clip_id), {volume_percent: volume});
             } else if (root.canEditQuickTrack(target)) {
                 stageInspector.setAudioLevel(target, volume);
             }

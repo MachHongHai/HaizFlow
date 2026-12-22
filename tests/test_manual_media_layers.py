@@ -1,7 +1,10 @@
 import json
 import subprocess
+import threading
+from pathlib import Path
 
 import numpy as np
+import pytest
 
 from haizflow.pipeline.audio_timeline import build_audio_timeline
 from haizflow.pipeline.process_registry import clean_video, start_video
@@ -14,6 +17,55 @@ from haizflow.utils.ffmpeg import _binary, get_media_stream_types
 
 def _run(*args):
     return subprocess.check_output([_binary("ffmpeg"), "-nostdin", "-y", "-v", "error", *map(str, args)])
+
+
+def test_video_audio_import_from_disk_or_library_keeps_only_the_audio(tmp_path, monkeypatch):
+    from haizflow.services import media_library
+
+    source, silent = tmp_path / "Music cue.mp4", tmp_path / "Silent.mp4"
+    monkeypatch.setattr(video_store, "get_video_dir", lambda _: str(tmp_path / "project"))
+    _run("-f", "lavfi", "-i", "color=black:s=64x64:r=25:d=2", "-an", "-c:v", "libx264", silent)
+    _run("-i", silent, "-f", "lavfi", "-i", "sine=frequency=400:sample_rate=48000:duration=0.8",
+         "-c:v", "copy", "-c:a", "aac", source)
+    before = source.read_bytes()
+    monkeypatch.setattr(media_library, "LIBRARY_ROOT", tmp_path / "library")
+    cue, _ = media_library.add_file(source, threading.Event())
+    picked_path = media_library.find_path(cue, "source")
+    assert Path(picked_path).read_bytes() == before
+    assert not media_library.find_path(cue, "audio")  # Other audio-only pickers remain unchanged.
+
+    doc = EditorDocument(video_id="music", sequence=EditorSequence(duration_ms=2000))
+    for path in (source, picked_path):
+        asset, has_audio = manual_media_layers.import_media(doc.video_id, path, "audio")
+        assert has_audio and asset.kind == "audio" and asset.name == "Music cue"
+        assert 790 <= asset.duration_ms <= 840  # The audio stops before the picture.
+        assert get_media_stream_types(asset.path) == {"audio"}
+        assert Path(asset.path).suffix == ".flac"
+        clip_id = manual_media_layers.add_audio(doc, asset, 500)
+        assert doc.clips[-1].clip_id == clip_id and doc.clips[-1].start_ms == 500
+        assert doc.clips[-1].track_id.startswith("manual-audio-")
+
+    with pytest.raises(manual_media_layers.NoAudioStream):
+        manual_media_layers.import_media(doc.video_id, silent, "audio")
+    assert source.read_bytes() == before
+    assert len(list((tmp_path / "project" / "input" / "editor_assets").iterdir())) == 2
+
+
+def test_added_audio_headers_reorder_without_editing_the_mix():
+    from haizflow.schemas.editor import EditorAsset
+
+    doc = EditorDocument(video_id="audio-order", sequence=EditorSequence(duration_ms=2000))
+    a, b = (manual_media_layers.add_audio(doc, EditorAsset(asset_id=name, kind="audio", name=name,
+                                                          duration_ms=700), 400) for name in ("one", "two"))
+    original = [clip.model_dump() for clip in doc.clips]
+    ordered = lambda: [track.track_id for track in sorted(doc.tracks, key=lambda track: track.order)]
+    doc.tracks[0].locked = True
+    manual_media_layers.move_audio_track(doc, b, a, True)
+    assert ordered() == [a, b]
+    doc.tracks[0].locked = False
+    manual_media_layers.move_audio_track(doc, b, a, True)
+    assert ordered() == [b, a]
+    assert [clip.model_dump() for clip in doc.clips] == original
 
 
 def test_imported_audio_loops_and_ducks_with_the_same_timing_in_a_range(tmp_path, monkeypatch):
@@ -67,8 +119,6 @@ def test_imported_audio_loops_and_ducks_with_the_same_timing_in_a_range(tmp_path
 
 
 def test_imported_audio_has_an_editable_timeline_row_after_reopening(tmp_path, monkeypatch):
-    from pathlib import Path
-
     monkeypatch.setattr(video_store, "_project_video_dir", lambda *_: str(tmp_path))
     monkeypatch.setattr(video_store, "get_video_dir", lambda *_: str(tmp_path))
     video = video_store.create_video("audio-row", "Example.mp4", VideoConfig(project_type="manual"))

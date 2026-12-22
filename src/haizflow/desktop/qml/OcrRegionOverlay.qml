@@ -17,6 +17,10 @@ Item {
     readonly property var currentRegion: draft || region
     signal editingStarted()
     signal regionEdited(var region)
+    signal regionPreviewed(var region)
+    property bool livePreview: false
+    property bool resizeEnabled: true
+    onDraftChanged: if (livePreview) regionPreviewed(draft)
     visible: interactive && Number(region.width_percent || 0) > 0 && videoRect.width > 0
 
     function preview(rectangle) {
@@ -48,6 +52,7 @@ Item {
 
         Rectangle {
             id: box
+            objectName: "ocrRegionBox"
             x: Number(root.currentRegion.x_percent || 0) * canvas.width / 100
             y: Number(root.currentRegion.y_percent || 0) * canvas.height / 100
             width: Number(root.currentRegion.width_percent || 0) * canvas.width / 100
@@ -95,7 +100,7 @@ Item {
                 model: [{h: -1, v: -1}, {h: 1, v: -1}, {h: -1, v: 1}, {h: 1, v: 1}]
                 delegate: SubtitleBoxHandle {
                     required property var modelData
-                    visible: root.editing
+                    visible: root.editing && root.resizeEnabled
                     selectionItem: box
                     canvasItem: canvas
                     horizontalDirection: modelData.h

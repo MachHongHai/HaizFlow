@@ -9,6 +9,8 @@ ColumnLayout {
     required property var clipData
     property string heading: qsTr("Âm thanh")
     property int maximumVolume: 200
+    property int volume: Number(clipData.volume_percent ?? 100)
+    property bool volumeEditable: true
     readonly property bool muted: Boolean(clipData.muted)
     signal settingsEdited(var patch)
     spacing: Theme.space4
@@ -53,7 +55,8 @@ ColumnLayout {
             label: qsTr("Âm lượng (%)")
             from: 0; to: root.maximumVolume
             stepSize: 5
-            value: Number(root.clipData.volume_percent ?? 100)
+            enabled: root.volumeEditable
+            value: root.volume
             onValueModified: value => root.settingsEdited({volume_percent: value})
         }
         InspectorValueField {

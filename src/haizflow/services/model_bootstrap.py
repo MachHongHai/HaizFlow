@@ -81,6 +81,13 @@ DOWNLOAD_RETRIES = 3
 DOWNLOAD_TIMEOUT_SECONDS = 10
 USER_AGENT = "HaizFlow resource manager/1"
 
+# PyTorch redirects its Torchaudio model downloads to this CDN. Only allow
+# the alignment files already pinned in the manifest, not the whole host.
+_ALIGNMENT_DOWNLOAD_PATHS = frozenset(
+    urllib.parse.urlparse(ALIGNMENT_MODEL_BASE_URL + filename).path
+    for _bundle, filename, _size, _digest in ALIGNMENT_MODELS.values()
+)
+
 
 class ModelBootstrapError(RuntimeError):
     """The required local model set could not be installed safely."""
@@ -341,6 +348,8 @@ def _approved_download_url(url: str) -> bool:
         or host.endswith(".hf.co")
         or host == "raw.githubusercontent.com"
         or host == "download.pytorch.org"
+        or (parsed.netloc.lower() in {"download-r2.pytorch.org", "download-r2.pytorch.org:443"}
+            and parsed.path in _ALIGNMENT_DOWNLOAD_PATHS)
         or host == "dl.fbaipublicfiles.com"
         or host == "modelscope.cn"
         or host.endswith(".modelscope.cn")

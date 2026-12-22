@@ -107,6 +107,68 @@ def test_visual_track_move_is_scoped_and_does_not_change_clip_timing():
     assert [clip.model_dump() for clip in document.clips] == original_clips
 
 
+def test_title_and_media_share_the_export_stack_and_cannot_shift_a_locked_layer():
+    title, image, video = "titles", "manual-image-a", "manual-video-b"
+    document = EditorDocument(video_id="layer-stack",
+        tracks=[EditorTrack(track_id=track, kind="overlay", name=track, order=order)
+                for track, order in ((title, 21), (image, 30), (video, 31))],
+        clips=[EditorClip(clip_id=track, track_id=track, kind=kind, duration_ms=2000)
+               for track, kind in ((title, "text"), (image, "image"), (video, "video"))])
+    stack = lambda: [clip.track_id for clip in manual_images.ordered_overlays(document)]
+    assert stack() == [title, image, video]
+    document.tracks[1].locked = True
+    manual_images.move_relative(document, title, video, True)
+    assert stack() == [title, image, video]
+    document.tracks[1].locked = False
+    manual_images.move_relative(document, title, video, True)
+    assert stack() == [image, video, title]
+    assert [clip.start_ms for clip in document.clips] == [0, 0, 0]
+
+
+def test_title_motion_and_opacity_survive_text_edit_and_render(tmp_path, monkeypatch):
+    import numpy as np
+    from haizflow.services import manual_titles
+
+    source = tmp_path / "base.mp4"
+    output = tmp_path / "animated.mp4"
+    text_image = tmp_path / "text.png"
+    Image.new("RGBA", (38, 16), (255, 255, 255, 255)).save(text_image)
+    monkeypatch.setattr("haizflow.pipeline.sequence_compiler.render_text_overlay_sprite", lambda *_: {"path": str(text_image)})
+    subprocess.run([_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=25:d=2",
+                    "-c:v", "libx264", str(source)], check=True, capture_output=True)
+    doc = EditorDocument(video_id="title-animation", sequence=EditorSequence(duration_ms=2000))
+    draft = dict(text="Title", start_ms=0, end_ms=1800, x=20, y=50)
+    identifier = manual_titles.put_title(doc, draft)
+    clip = editor_documents.clip_by_id(doc, identifier)
+
+    def mutate(_label, callback, **_kwargs):
+        before = clip.model_dump()
+        callback(doc)
+        return before != clip.model_dump()
+
+    host = SimpleNamespace(_manual_visual_owner=lambda *_: True, _apply_editor_mutation=mutate)
+    edit = lambda at, change: HaizFlowController.editManualPosition(host, "title-animation", "source", identifier, at, change, True)
+    assert edit(0, {"position_x_percent": 20})
+    assert edit(1000, {"position_x_percent": 80, "opacity_percent": 40, "rotation_degrees": 20, "scale_x_percent": 120})
+    saved = [point.model_dump() for point in clip.keyframes]
+    manual_titles.put_title(doc, {**draft, "text": "Updated"}, identifier)
+    assert [point.model_dump() for point in clip.keyframes] == saved
+    start_video("title-animation")
+    try:
+        apply_overlays(str(source), str(output), doc, "title-animation", overlay_canvas=(320, 180))
+    finally:
+        clean_video("title-animation")
+
+    def pixel(second, x):
+        frame = subprocess.check_output([_binary("ffmpeg"), "-v", "error", "-ss", str(second), "-i", str(output),
+            "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        return np.frombuffer(frame, dtype=np.uint8).reshape(180, 320, 3)[90, x].mean()
+
+    assert pixel(.04, 64) > 180
+    assert pixel(1.2, 64) < 20
+    assert 70 < pixel(1.2, 256) < 135
+
+
 def test_export_image_visibility_order_and_reference_canvas(tmp_path, monkeypatch):
     monkeypatch.setattr(video_store, "get_video_dir", lambda _id: tmp_path / "project")
     source = tmp_path / "base.mp4"
