@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 from typing import Any, Callable
@@ -83,7 +84,8 @@ def detect_original_subtitle_region(*args, **kwargs):
     result = run_external_task(
         "ocr",
         "subtitle_ocr",
-        {"video_path": video_path, "temp_dir": temp_dir, "video_id": video_id},
+        {"video_path": video_path, "temp_dir": temp_dir, "video_id": video_id,
+         **({"source_observation": kwargs["source_observation"]} if kwargs.get("source_observation") else {})},
         str(video_id),
         progress_callback=(
             (lambda status: callback(int(status.get("current", 0)), int(status.get("total", 0))))
@@ -2444,30 +2446,40 @@ def _compose_manual_audio(video, output_path: Path, work_dir: Path, reporter=Non
     return [value for value in input_ids if value]
 
 
-def _run_audio(video, reporter) -> None:
-    _audible_manual_voice_sources(video, editor_documents.ensure(video))
-    expected = audio_signature(video)
+def _ensure_audio_mix(video, expected: str, reporter=None, *, document=None) -> dict:
+    from haizflow.pipeline.process_registry import check_cancellation
+
     cached = manual_artifacts.resolve(video.video_id, "audio_mix", expected)
-    if not cached:
-        staging = manual_artifacts.create_staging_directory(video.video_id, "audio_mix")
-        try:
-            inputs = _compose_manual_audio(video, staging / "mix.wav", staging, reporter)
-            cached = manual_artifacts.publish(
-                video.video_id,
-                "audio_mix",
-                expected,
-                staging,
-                {"audio": "mix.wav"},
-                inputs=inputs,
-                config_fingerprint=manual_artifacts.signature(
-                    video.original_video_volume, video.background_music_volume, video.tts_volume,
-                    manual_artifacts.file_state((video.files or {}).get("background_music")),
-                ),
-            )
-        finally:
-            manual_artifacts.discard_staging_directory(staging)
-    else:
+    if cached:
         manual_artifacts.activate(video.video_id, "audio_mix", expected)
+        return cached
+    staging = manual_artifacts.create_staging_directory(video.video_id, "audio_mix")
+    try:
+        # Keep work files out of the reusable artifact and its disk budget.
+        with tempfile.TemporaryDirectory(prefix="mix-work-", dir=staging) as working:
+            inputs = _compose_manual_audio(video, staging / "mix.wav", Path(working), reporter, document=document)
+        check_cancellation(video.video_id)
+        return manual_artifacts.publish(
+            video.video_id,
+            "audio_mix",
+            expected,
+            staging,
+            {"audio": "mix.wav"},
+            inputs=inputs,
+            config_fingerprint=manual_artifacts.signature(
+                video.original_video_volume, video.background_music_volume, video.tts_volume,
+                manual_artifacts.file_state((video.files or {}).get("background_music")),
+            ),
+            check_cancelled=lambda: check_cancellation(video.video_id),
+        )
+    finally:
+        manual_artifacts.discard_staging_directory(staging)
+
+
+def _run_audio(video, reporter) -> None:
+    document = editor_documents.ensure(video)
+    _audible_manual_voice_sources(video, document)
+    cached = _ensure_audio_mix(video, audio_signature(video), reporter, document=document)
     _update_files(video.video_id, voice_output=cached["resolved_outputs"]["audio"])
 
 
@@ -2503,7 +2515,6 @@ def _run_export(video, reporter) -> None:
     subtitle = _current_subtitle_record(video)
     export_preset = str(getattr(video, "export_preset", "source") or "source")
     encoding_quality = int(preset_settings(export_preset)["crf"])
-    audio = manual_artifacts.resolve(video.video_id, "audio_mix", audio_signature(video))
     expected = export_signature(video)
     cached = manual_artifacts.resolve(video.video_id, "export", expected)
     if not cached:
@@ -2530,14 +2541,10 @@ def _run_export(video, reporter) -> None:
                     "1\n00:00:00,000 --> 00:00:00,080\n\u200b\n",
                     encoding="utf-8",
                 )
-            audio_path = str((audio or {}).get("resolved_outputs", {}).get("audio") or "")
-            export_inputs: list[str] = []
-            if audio:
-                export_inputs.append(str(audio.get("artifact_id") or ""))
-            else:
-                audio_path = str(staging / "current-audio.wav")
-                reporter.update(3, "manual_export_preparing", "Đang chuẩn bị âm thanh")
-                export_inputs.extend(_compose_manual_audio(video, Path(audio_path), staging))
+            reporter.update(3, "manual_export_preparing", "Đang chuẩn bị âm thanh")
+            audio = _ensure_audio_mix(video, audio_signature(video), document=editor_document)
+            audio_path = audio["resolved_outputs"]["audio"]
+            export_inputs = [audio["artifact_id"]]
             reporter.update(5, "manual_export_preparing", "Đang chuẩn bị video nguồn")
             render_input = _video_input(video)
             render_audio = audio_path

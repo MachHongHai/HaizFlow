@@ -117,6 +117,11 @@
 </context>
 <context>
     <name>ManualImageToolPanel</name>
+    <message><source>Vùng phụ đề</source><translation>Subtitle regions</translation></message>
+    <message><source>Thêm vùng phụ đề</source><translation>Add subtitle region</translation></message>
+    <message><source>Cách xử lý</source><translation>Treatment</translation></message>
+    <message><source>Độ mờ</source><translation>Blur strength</translation></message>
+    <message><source>%1%</source><translation>%1%</translation></message>
     <message><source>Kéo hoặc đổi cỡ khung. Tự lưu khi thả.</source><translation>Move or resize the frame. Changes save when you release it.</translation></message>
     <message><source>Tua tới mốc khác rồi kéo khung để tạo chuyển động. Xem trước cập nhật khi thả.</source><translation>Seek to another time and drag the frame to animate it. The preview updates on release.</translation></message>
     <message><source>Tự lưu khi thả. Xem trước sẽ cập nhật cùng lớp che phía trên.</source><translation>Changes save on release. The preview updates with the mask above this layer.</translation></message>
@@ -145,6 +150,7 @@
 </context>
 <context>
     <name>ManualStageInspector</name>
+    <message><source>Vùng phụ đề</source><translation>Subtitle regions</translation></message>
     <message>
         <source>Chạy lại</source>
         <translation>Run again</translation>
@@ -2092,6 +2098,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualMaskMenu</name>
+    <message><source>Thêm vùng phụ đề</source><translation>Add subtitle region</translation></message>
     <message><source>Thêm lớp che</source><translation>Add mask layer</translation></message>
     <message><source>Làm mờ</source><translation>Blur</translation></message>
     <message><source>Vá nền</source><translation>Background patch</translation></message>
@@ -2279,6 +2286,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualSelectionPanel</name>
+    <message><source>Thêm vào timeline</source><translation>Add to timeline</translation></message>
     <message><source>Chọn một đoạn trên timeline để chỉnh.</source><translation>Select a clip on the timeline to edit it.</translation></message>
     <message><source>Chữ trên video</source><translation>Video title</translation></message>
     <message><source>Chỉnh chữ…</source><translation>Edit title…</translation></message>
@@ -2825,6 +2833,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualWorkspace</name>
+    <message><source>Nhập video để bắt đầu chỉnh sửa</source><translation>Import a video to start editing</translation></message>
+    <message><source>Vùng phụ đề</source><translation>Subtitle regions</translation></message>
     <message><source>Âm nền</source><translation>Background audio</translation></message>
     <message><source>Âm thanh gốc</source><translation>Source audio</translation></message>
     <message><source>Chưa thể tách âm thanh</source><translation>Could not detach audio</translation></message>
@@ -4649,6 +4659,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitleTimeline</name>
+    <message><source>Vùng phụ đề</source><translation>Subtitle regions</translation></message>
     <message><source>Lớp</source><translation>Layers</translation></message>
     <message><source>Vá nền · %1</source><translation>Background patch · %1</translation></message>
     <message><source>Làm mờ · %1</source><translation>Blur · %1</translation></message>
@@ -5073,6 +5084,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>VideoExportDialog</name>
+    <message><source>Cách xử lý</source><translation>Processing mode</translation></message>
+    <message><source>Chạy lại từ đầu</source><translation>Start over</translation></message>
+    <message><source>Chỉ xử lý phần thay đổi</source><translation>Process only changes</translation></message>
     <message><source>Định dạng</source><translation>Format</translation></message>
     <message><source>Video · MP4</source><translation>Video · MP4</translation></message>
     <message><source>Bản phối âm thanh · WAV</source><translation>Audio mix · WAV</translation></message>
@@ -5694,6 +5708,14 @@ Author and owner of HaizFlow.</translation>
     <message><source>Mục đang mở</source><translation>Current section</translation></message>
 </context>
 <context>
+    <name>OcrLayerLabels</name>
+    <message><source>Vá nền</source><translation>Patch</translation></message>
+    <message><source>Giữ nguyên</source><translation>Keep original</translation></message>
+    <message><source>Làm mờ</source><translation>Blur</translation></message>
+    <message><source>Tự động</source><translation>Auto</translation></message>
+    <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
+</context>
+<context>
     <name>OcrLayerList</name>
     <message><source>Vá nền</source><translation>Background patch</translation></message>
     <message><source>Làm mờ</source><translation>Blur</translation></message>
@@ -6280,6 +6302,21 @@ Author and owner of HaizFlow.</translation>
     <message><source>Giảm dần (ms)</source><translation>Fade out (ms)</translation></message>
 </context>
 <context>
+    <name>ManualTitleGallery</name>
+    <message><source>Mẫu mở đầu</source><translation>Opening titles</translation></message>
+    <message><source>Mẫu cơ bản</source><translation>Basic titles</translation></message>
+    <message><source>Thẻ chương</source><translation>Chapter card</translation></message>
+    <message><source>Điện ảnh</source><translation>Cinematic</translation></message>
+    <message><source>Vé phim</source><translation>Movie ticket</translation></message>
+    <message><source>Tương phản</source><translation>High contrast</translation></message>
+    <message><source>Viền neon</source><translation>Neon frame</translation></message>
+    <message><source>Tạp chí</source><translation>Editorial</translation></message>
+</context>
+<context>
+    <name>ManualTitleSwatch</name>
+    <message><source>Phần 1</source><translation>Part 1</translation></message>
+</context>
+<context>
     <name>ManualTitleInspector</name>
     <message><source>Phần …</source><translation>Part …</translation></message>
     <message><source>Giới thiệu</source><translation>Intro</translation></message>
@@ -6402,5 +6439,15 @@ Author and owner of HaizFlow.</translation>
     <message><source>Chất lượng xem trước</source><translation>Preview quality</translation></message>
     <message><source>Tự động</source><translation>Automatic</translation></message>
     <message><source>Proxy nhẹ hơn cho khung Kết quả. Nhận dạng và xuất vẫn dùng nguồn gốc.</source><translation>Use a lighter proxy in the Result monitor. Recognition and export still use the original media.</translation></message>
+</context>
+<context>
+    <name>TikTokShopDialog</name>
+    <message><source>Ủng hộ HaizFlow</source><translation>Support HaizFlow</translation></message>
+    <message><source>Mình có vài món hay trên TikTok Shop muốn chia sẻ với bạn.</source><translation>Here are a few TikTok Shop finds I wanted to share with you.</translation></message>
+    <message><source>Xem sản phẩm</source><translation>View product</translation></message>
+    <message><source>Xem %1 trên TikTok Shop</source><translation>View %1 on TikTok Shop</translation></message>
+    <message><source>Không mở được trình duyệt. Hãy thử lại.</source><translation>Couldn't open your browser. Try again.</translation></message>
+    <message><source>Nếu bạn mua qua các link này, HaizFlow có thể nhận hoa hồng. Cảm ơn bạn đã ủng hộ!</source><translation>HaizFlow may earn a commission if you shop through these links. Thanks for your support!</translation></message>
+    <message><source>Đóng</source><translation>Close</translation></message>
 </context>
 </TS>

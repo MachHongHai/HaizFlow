@@ -5,7 +5,7 @@ from pathlib import Path
 
 from haizflow.schemas.editor import EditorClip, EditorTrack
 from haizflow.services import manual_automation
-from haizflow.services.ocr_regions import effective_region, normalize_region
+from haizflow.services.ocr_regions import effective_region, normalize_region, normalized_blur_strength
 
 PRIMARY_TRACK = "ocr-source"
 PRIMARY_CLIP = "ocr-source-region"
@@ -159,6 +159,12 @@ def layers(video, document, detected=None) -> list[dict]:
             start, duration = intersect_timing(start, duration,
                 (prefix["start_ms"], min(prefix["end_ms"], document.sequence.duration_ms)))
         motion_points = manual_automation.points(clip)
+        if primary:
+            mode = (str(getattr(video, "original_subtitle_removal_mode", "patch"))
+                    if getattr(video, "remove_original_subtitles", True) else "keep")
+        else:
+            mode = str(clip.metadata.get("removal_mode", "blur"))
+        strength = normalized_blur_strength(clip.metadata.get("blur_strength"))
         result.append({
             "clip_id": clip.clip_id, "track_id": clip.track_id,
             "name": clip.name, "primary": primary, "region": region,
@@ -167,20 +173,26 @@ def layers(video, document, detected=None) -> list[dict]:
             "pending": bool(clip.metadata.get("pending", False)),
             **({"live_blur": True} if not primary and _live_blur(clip) else {}),
             **({"motion_points": motion_points} if motion_points else {}),
-            "mode": str(getattr(video, "original_subtitle_removal_mode", "patch"))
-                if primary else str(clip.metadata.get("removal_mode", "blur")),
+            "mode": mode,
+            **({"blur_strength": strength} if mode == "blur" and strength != 100 else {}),
             "start_ms": start,
             "duration_ms": duration,
             "enabled": (clip.enabled and tracks[clip.track_id].visible
                 and (bool(getattr(video, "remove_original_subtitles", True)) if primary else True))
                 if EXTRA_LAYERS_ENABLED else bool(getattr(video, "remove_original_subtitles", True)),
         })
-    # A live blur above the cached material can stay interactive. Below an
-    # active baked mask it must be composited into that same cache, in order.
+    # The first applied static blur, including the automatic region, can be
+    # composed over the preview base. Keep the layers below a promoted blur
+    # in that base: a legacy blur samples the already-composited pixels below.
     baked_above = False
+    found_applied = False
     for item in result:
         if not item["enabled"] or not item["region"] or not item["duration_ms"]:
             continue
+        if (not found_applied and item["mode"] == "blur"
+                and not item.get("live_blur") and not item.get("motion_points")):
+            item["preview_live_blur"] = True
+        found_applied = True
         if not item.get("live_blur") or item.get("motion_points"):
             baked_above = True
         if item.get("live_blur") and baked_above:
@@ -204,10 +216,12 @@ def render_region(video, detected=None, *, include_live_blur=True) -> dict | Non
     if document is None:
         return primary if getattr(video, "remove_original_subtitles", True) else None
     ensure_primary(document)
-    treatments = [{key: value for key, value in item.items() if key not in {"baked_in_preview", "locked"}}
+    treatments = [{key: value for key, value in item.items()
+                   if key not in {"baked_in_preview", "preview_live_blur", "locked"}}
                   for item in reversed(layers(video, document, detected))
                   if item["enabled"] and item["region"] and item["duration_ms"] > 0
-                  and (include_live_blur or not item.get("live_blur") or item.get("baked_in_preview"))]
+                  and (include_live_blur or (not item.get("preview_live_blur")
+                       and (not item.get("live_blur") or item.get("baked_in_preview"))))]
     return {**(primary or {}), "treatment_layers": treatments} if treatments else None
 
 

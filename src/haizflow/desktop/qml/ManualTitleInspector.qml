@@ -19,10 +19,15 @@ ColumnLayout {
     property string preset: "badge"
     property bool advanced: false
     property bool ready: false
+    property bool portrait: false
+    property bool externalSave: false
+    property string draftArtwork: ""
     readonly property int inMs: EditorTimecode.parse(fromTime.text, owner.durationMs || 0)
     readonly property int outMs: EditorTimecode.parse(toTime.text, owner.durationMs || 0)
     readonly property bool validText: message.text.trim().length > 0 && message.length <= 160
-    readonly property var presets: [
+    readonly property bool canSave: editable && !!owner.videoId && validText && inMs >= 0 && outMs - inMs >= 80
+    readonly property var openingTemplates: owner.introTemplates || []
+    readonly property var basicPresets: [
         {key: "badge", label: qsTr("Phần …"), background: "#EBC084", foreground: "#20150A", radius: 6, x: 50, y: 14, opacity: 100},
         {key: "cinema", label: qsTr("Giới thiệu"), background: "#131B28", foreground: "#FFFFFF", radius: 2, x: 50, y: 42, opacity: 94},
         {key: "lower_third", label: qsTr("Tên nhân vật"), background: "#18202C", foreground: "#FFFFFF", radius: 2, x: 28, y: 78, opacity: 94},
@@ -30,7 +35,12 @@ ColumnLayout {
         {key: "ribbon", label: qsTr("Dải màu"), background: "#2A5364", foreground: "#FFFFFF", radius: 1, x: 50, y: 14, opacity: 100},
         {key: "plain", label: qsTr("Chữ trần"), background: "transparent", foreground: "#FFFFFF", radius: 0, x: 50, y: 14, opacity: 0}
     ]
-    readonly property var currentPreset: presets.find(option => option.key === preset) || presets[5]
+    readonly property var currentPreset: openingTemplates.concat(basicPresets).find(option => option.key === preset)
+        || basicPresets[basicPresets.length - 1]
+    readonly property var draftStyle: ({
+        text: message.text, size: size.value, color: titleColor, bold: bold.checked, preset,
+        alignment, background_color: backgroundColor, background_opacity: backgroundOpacity.value
+    })
 
     signal saved(string id, int startMs)
     signal dismissed()
@@ -44,17 +54,18 @@ ColumnLayout {
             return;
         const data = controller.manualTitleSettings(request.clipId);
         owner = ({});
+        draftArtwork = "";
         if (!data.videoId || data.sourceKey !== request.sourceKey)
             return;
         owner = data;
         clipId = request.clipId;
-        message.text = clipId ? (data.text || "") : qsTr("Phần 1");
+        preset = clipId ? (data.preset || "plain") : (openingTemplates[0] || {}).key || "badge";
+        message.text = clipId ? (data.text || "") : (currentPreset.example || qsTr("Phần 1"));
         fromTime.text = EditorTimecode.label(clipId ? data.start_ms : request.startMs);
         toTime.text = EditorTimecode.label(clipId ? data.end_ms : Math.min(request.endMs, data.durationMs));
-        size.value = data.size || 56;
-        xPercent.value = data.x === undefined ? 50 : Math.round(data.x);
-        yPercent.value = data.y === undefined ? 14 : Math.round(data.y);
-        preset = clipId ? (data.preset || "plain") : "badge";
+        size.value = data.size || currentPreset.size || 56;
+        xPercent.value = Math.round(data.x ?? currentPreset.x);
+        yPercent.value = Math.round(data.y ?? currentPreset.y);
         titleColor = clipId ? (data.color || "#FFFFFF") : currentPreset.foreground;
         backgroundColor = data.background_color || (currentPreset.opacity ? currentPreset.background : "#000000");
         backgroundOpacity.value = data.background_opacity ?? currentPreset.opacity;
@@ -62,6 +73,8 @@ ColumnLayout {
         bold.checked = data.bold === undefined || data.bold;
         errorMessage = "";
         advanced = false;
+        gallery.showBasic = !!clipId && !openingTemplates.some(option => option.key === preset);
+        draftTimer.restart();
         if (!clipId) {
             message.forceActiveFocus();
             message.selectAll();
@@ -70,12 +83,31 @@ ColumnLayout {
 
     Component.onCompleted: { ready = true; loadRequest(); }
     onRequestChanged: { if (ready) loadRequest(); }
+    onDraftStyleChanged: if (ready && owner.videoId) draftTimer.restart()
+    onPortraitChanged: if (ready && owner.videoId) draftTimer.restart()
+
+    Timer {
+        id: draftTimer
+        interval: 90
+        onTriggered: {
+            root.draftArtwork = root.owner.videoId && root.validText && typeof root.controller.manualTitlePreview === "function"
+                ? root.controller.manualTitlePreview(Object.assign({portrait: root.portrait}, root.draftStyle)) : "";
+        }
+    }
 
     function choosePreset(option) {
+        const priorExample = currentPreset.example || qsTr("Phần 1");
+        if (!root.clipId && (!message.text.trim() || message.text === priorExample))
+            message.text = option.example || qsTr("Phần 1");
         root.preset = option.key;
         root.titleColor = option.foreground;
         root.backgroundColor = option.opacity ? option.background : "#000000";
         backgroundOpacity.value = option.opacity;
+        if (option.size !== undefined) {
+            root.alignment = option.alignment || "center";
+            size.value = option.size;
+            bold.checked = option.bold ?? true;
+        }
         if (!root.clipId) {
             xPercent.value = option.x;
             yPercent.value = option.y;
@@ -83,12 +115,10 @@ ColumnLayout {
     }
 
     function save() {
-        if (!saveButton.enabled)
+        if (!canSave)
             return;
         const id = controller.saveManualTitle(owner.videoId, owner.sourceKey, clipId,
-            {text: message.text, start_ms: inMs, end_ms: outMs, x: xPercent.value, y: yPercent.value,
-             size: size.value, color: titleColor, bold: bold.checked, preset: preset,
-             alignment, background_color: backgroundColor, background_opacity: backgroundOpacity.value});
+            Object.assign({start_ms: inMs, end_ms: outMs, x: xPercent.value, y: yPercent.value}, draftStyle));
         if (id)
             root.saved(id, inMs);
         else
@@ -130,32 +160,36 @@ ColumnLayout {
 
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 68
+        Layout.preferredHeight: 94
         radius: Theme.radiusSmall
-        color: Theme.window
+        gradient: Gradient {
+            GradientStop { position: 0; color: Theme.titlePreviewTop }
+            GradientStop { position: 1; color: Theme.titlePreviewBottom }
+        }
         border.width: 1
         border.color: Theme.divider
         clip: true
-        Rectangle {
+        Image {
+            objectName: "manualTitleDraftArtwork"
+            anchors.fill: parent
+            anchors.margins: Theme.space12
+            source: root.draftArtwork
+            sourceSize: Qt.size(640, 320)
+            fillMode: Image.PreserveAspectFit
+            Accessible.ignored: true
+        }
+        Text {
             anchors.centerIn: parent
-            width: Math.min(parent.width - Theme.space16, preview.implicitWidth + Theme.space24)
-            height: preview.height + Theme.space12
-            color: root.currentPreset.background
-            radius: root.currentPreset.radius
-            Text {
-                id: preview
-                anchors.centerIn: parent
-                width: parent.width - Theme.space12
-                horizontalAlignment: Text.AlignHCenter
-                text: message.text.trim() || qsTr("Phần 1")
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                maximumLineCount: 1
-                font.family: Theme.fontFamily
-                font.pixelSize: Math.round(Math.min(26, Math.max(12, size.value * 0.32)))
-                font.bold: bold.checked
-                color: root.titleColor
-            }
+            width: parent.width - Theme.space24
+            visible: !root.draftArtwork
+            text: message.text.trim() || qsTr("Phần 1")
+            textFormat: Text.PlainText
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            font.family: Theme.fontFamily
+            font.pixelSize: TypeScale.title
+            font.bold: true
+            color: Theme.text
         }
     }
     AppTextArea {
@@ -167,32 +201,14 @@ ColumnLayout {
         placeholderText: qsTr("Ví dụ: Phần 2")
         accessibleName: qsTr("Nội dung chữ")
     }
-    ColumnLayout {
+    ManualTitleGallery {
+        id: gallery
         Layout.fillWidth: true
-        spacing: Theme.space4
-        Text {
-            text: qsTr("Mẫu chữ")
-            color: Theme.textMuted
-            font.family: Theme.fontFamily
-            font.pixelSize: TypeScale.label
-        }
-        GridLayout {
-            Layout.fillWidth: true
-            columns: 2
-            columnSpacing: Theme.space4
-            rowSpacing: Theme.space4
-            Repeater {
-                model: root.presets
-                delegate: ManualTitleSwatch {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    preset: modelData
-                    selected: root.preset === preset.key
-                    enabled: root.editable
-                    onClicked: root.choosePreset(preset)
-                }
-            }
-        }
+        enabled: root.editable
+        opening: root.openingTemplates
+        basic: root.basicPresets
+        currentPreset: root.preset
+        onChosen: preset => root.choosePreset(preset)
     }
     StudioButton {
         Layout.fillWidth: true
@@ -291,13 +307,14 @@ ColumnLayout {
     }
     StudioButton {
         id: saveButton
+        visible: !root.externalSave
         Layout.alignment: Qt.AlignRight
         objectName: "saveManualTitleButton"
         iconName: root.clipId ? "success" : "add"
         leadingIconWithText: true
         text: root.clipId ? qsTr("Lưu") : qsTr("Thêm vào timeline")
         variant: "primary"
-        enabled: root.editable && !!root.owner.videoId && root.validText && root.inMs >= 0 && root.outMs - root.inMs >= 80
+        enabled: root.canSave
         onClicked: root.save()
     }
 }

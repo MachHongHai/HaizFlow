@@ -94,6 +94,10 @@ _STAGING_LEASES_GUARD = threading.Lock()
 _RUNTIME_PINS: dict[tuple[str, str], str] = {}
 _RUNTIME_PIN_ROOTS: dict[tuple[str, str], str] = {}
 _RUNTIME_PINS_GUARD = threading.Lock()
+_MAINTENANCE_GUARD = threading.Lock()
+_GLOBAL_PRUNE_TIMER: threading.Timer | None = None
+_LAST_GLOBAL_PRUNE = -float("inf")
+_GLOBAL_PRUNE_INTERVAL = 30.0
 _LOG = logging.getLogger(__name__)
 
 
@@ -284,10 +288,12 @@ def _remove_abandoned_staging(root: Path, *, include_recent: bool = False) -> in
     return removed
 
 
-def _sha256(path: Path) -> str:
+def _sha256(path: Path, check_cancelled: Callable[[], None] | None = None) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         while block := stream.read(1024 * 1024):
+            if check_cancelled is not None:
+                check_cancelled()
             digest.update(block)
     return digest.hexdigest()
 
@@ -322,7 +328,9 @@ def _has_expected_digest(path: Path, expected_size: int, expected_digest: str) -
     return True
 
 
-def _output_records(directory: Path, relative_outputs: dict[str, str]) -> tuple[dict[str, str], dict[str, Any], int]:
+def _output_records(
+    directory: Path, relative_outputs: dict[str, str], check_cancelled: Callable[[], None] | None = None,
+) -> tuple[dict[str, str], dict[str, Any], int]:
     outputs: dict[str, str] = {}
     checksums: dict[str, Any] = {}
     total_size = 0
@@ -334,7 +342,7 @@ def _output_records(directory: Path, relative_outputs: dict[str, str]) -> tuple[
             raise FileNotFoundError(f"Manual artifact output is missing or empty: {candidate}")
         before = candidate.stat()
         size = before.st_size
-        digest = _sha256(candidate)
+        digest = _sha256(candidate, check_cancelled) if check_cancelled is not None else _sha256(candidate)
         if _file_identity(candidate.stat()) != _file_identity(before):
             raise RuntimeError("Artifact output changed while being verified.")
         _remember_digest(candidate, before, digest)
@@ -368,6 +376,7 @@ def publish(
     inputs: Iterable[str] = (),
     config_fingerprint: str = "",
     activate_artifact: bool = True,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Atomically publish a complete cache directory and optionally activate it."""
     staging = Path(staging_directory).resolve()
@@ -375,7 +384,9 @@ def publish(
     expected_parent = final.parent.resolve()
     if staging.parent != expected_parent or not staging.name.startswith(".partial-"):
         raise ValueError("Manual artifact staging directory is not owned by the target cache.")
-    outputs, checksums, total_size = _output_records(staging, relative_outputs)
+    outputs, checksums, total_size = _output_records(staging, relative_outputs, check_cancelled)
+    if check_cancelled is not None:
+        check_cancelled()
     marker = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "kind": kind,
@@ -411,6 +422,8 @@ def publish(
         # Same order as cache maintenance: readers/GC cannot observe a new
         # directory with an old manifest, or delete it before it is activated.
         with _manifest_lock(video_id), managed_storage_guard:
+            if check_cancelled is not None:
+                check_cancelled()
             existing_outputs = _validated_outputs(video_id, record) if final.exists() else None
             existing_valid = existing_outputs is not None and all(
                 _has_expected_digest(final / outputs[name], int(checksums[name]["size"]),
@@ -876,8 +889,11 @@ def record_error(
         _save_manifest(video_id, manifest)
 
 
-def _active_ids(video_id: str, *, include_runtime_pins: bool = True) -> set[str]:
-    video = video_store.get_video(video_id)
+def _active_ids(
+    video_id: str, *, include_runtime_pins: bool = True, video=None, manifest=None,
+) -> set[str]:
+    if video is None:
+        video = video_store.get_video(video_id)
     if not video:
         return set()
     active_ids = {
@@ -899,7 +915,8 @@ def _active_ids(video_id: str, *, include_runtime_pins: bool = True) -> set[str]
     # manifest references each cached sentence).  Cache maintenance must pin
     # that complete dependency closure, not only the top-level references kept
     # in video.json, otherwise "Dọn cache" silently breaks a valid active tool.
-    manifest = load_manifest(video_id)
+    if manifest is None:
+        manifest = load_manifest(video_id)
     pending = list(active_ids)
     while pending:
         current = pending.pop()
@@ -987,7 +1004,7 @@ def _prune_unlocked(video_id: str, *, limit_bytes: int | None = None) -> int:
     root = cache_root(video_id)
     root.mkdir(parents=True, exist_ok=True)
     manifest = load_manifest(video_id)
-    active_ids = _active_ids(video_id)
+    active_ids = _active_ids(video_id, manifest=manifest)
     removed = 0
     changed = False
 
@@ -1046,7 +1063,7 @@ def prune(video_id: str, *, limit_bytes: int | None = None) -> int:
 
 def _clear_unlocked(video_id: str, *, include_active: bool = False) -> int:
     manifest = load_manifest(video_id)
-    active_ids = _active_ids(video_id)
+    active_ids = _active_ids(video_id, manifest=manifest)
     if include_active:
         with _RUNTIME_PINS_GUARD:
             active_ids = {value for (identifier, _), value in _RUNTIME_PINS.items() if identifier == str(video_id)}
@@ -1088,7 +1105,7 @@ def prune_global(*, limit_bytes: int | None = None) -> int:
     total = 0
     for video in videos:
         manifest = load_manifest(video.video_id)
-        active_ids = _active_ids(video.video_id)
+        active_ids = _active_ids(video.video_id, video=video, manifest=manifest)
         for record in manifest["artifacts"].values():
             size = max(0, int(record.get("size_bytes") or 0))
             total += size
@@ -1125,7 +1142,7 @@ def prune_global(*, limit_bytes: int | None = None) -> int:
             current = load_manifest(video_id)
             removed_id = str(record.get("artifact_id") or "")
             latest = current["artifacts"].get(removed_id)
-            if not isinstance(latest, dict) or removed_id in _active_ids(video_id):
+            if not isinstance(latest, dict) or removed_id in _active_ids(video_id, manifest=current):
                 continue
             size = max(0, int(latest.get("size_bytes") or 0))
             directory = artifact_directory(
@@ -1142,10 +1159,38 @@ def prune_global(*, limit_bytes: int | None = None) -> int:
     return removed
 
 
-def maintain(video_id: str) -> int:
-    """Run coalesced cache maintenance after a Manual operation is idle."""
+def _run_scheduled_global_prune() -> None:
+    global _GLOBAL_PRUNE_TIMER, _LAST_GLOBAL_PRUNE
     try:
-        return prune(video_id) + prune_global()
+        prune_global()
+    except (OSError, RuntimeError, ValueError):
+        pass
+    finally:
+        with _MAINTENANCE_GUARD:
+            _LAST_GLOBAL_PRUNE = time.monotonic()
+            _GLOBAL_PRUNE_TIMER = None
+
+
+def _schedule_global_prune() -> None:
+    global _GLOBAL_PRUNE_TIMER
+    with _MAINTENANCE_GUARD:
+        if _GLOBAL_PRUNE_TIMER is not None:
+            return
+        delay = max(1.0, _GLOBAL_PRUNE_INTERVAL - (time.monotonic() - _LAST_GLOBAL_PRUNE))
+        timer = threading.Timer(delay, _run_scheduled_global_prune)
+        timer.daemon = True
+        _GLOBAL_PRUNE_TIMER = timer
+        timer.start()
+
+
+def maintain(video_id: str) -> int:
+    """Enforce project limits now; coalesce the global scan off the task path."""
+    try:
+        removed = prune(video_id)
+        if shutil.disk_usage(cache_root(video_id)).free < MINIMUM_FREE_BYTES:
+            return removed + prune_global()
+        _schedule_global_prune()
+        return removed
     except (OSError, RuntimeError, ValueError):
         # Maintenance can retry later. A locked/corrupt inactive cache must not
         # turn an already published render or successful AI task into failure.

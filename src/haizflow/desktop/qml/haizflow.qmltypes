@@ -188,6 +188,7 @@ Module {
         Method { name: "addOcrLayer"; type: "string" }
         Method { name: "addManualMaskLayer"; type: "string"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "mode"; type: "string" } Parameter { name: "startMs"; type: "int" } }
         Method { name: "updateOcrLayer"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "region"; type: "QVariantMap" } Parameter { name: "mode"; type: "string" } }
+        Method { name: "setOcrBlurStrength"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "strength"; type: "int" } }
         Method { name: "setOcrLayerRange"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "startMs"; type: "int" } Parameter { name: "endMs"; type: "int" } }
         Signal { name: "sourceReplacementRequested"; Parameter { name: "videoId"; type: "string" } }
         Method { name: "repairResourcePack"; Parameter { name: "packId"; type: "string" } }
@@ -2033,10 +2034,10 @@ Module {
         Method { name: "chooseBatchBackgroundMusic"; type: "QString" }
         Method {
             name: "importBackgroundMusicFromLink"
-        Method { name: "importManualAudioFromLink"; type: "bool"; Parameter { name: "url"; type: "string" } Parameter { name: "startMs"; type: "int" } }
             type: "bool"
             Parameter { name: "a1"; type: "QString" }
         }
+        Method { name: "importManualAudioFromLink"; type: "bool"; Parameter { name: "url"; type: "string" } Parameter { name: "startMs"; type: "int" } }
         Method {
             name: "importBatchBackgroundMusicFromLink"
             type: "bool"
@@ -2527,11 +2528,13 @@ Module {
         Method { name: "requestVideoExportProgress" }
         Method { name: "requestAutoProcessing" }
         Method { name: "processVideoTo"; type: "bool"; Parameter { name: "a1"; type: "QString" } Parameter { name: "a2"; type: "QString" } Parameter { name: "a3"; type: "QString" } Parameter { name: "a4"; type: "bool" } }
+        Method { name: "processVideoTo"; type: "bool"; Parameter { name: "a1"; type: "QString" } Parameter { name: "a2"; type: "QString" } Parameter { name: "a3"; type: "QString" } Parameter { name: "a4"; type: "bool" } Parameter { name: "reuseUnchanged"; type: "bool" } }
         Method { name: "manualExportSettings"; type: "QVariantMap" }
         Property { name: "mediaLibrary"; type: "QObject"; isPointer: true; isReadonly: true }
         Method { name: "importLibrarySource"; type: "bool"; Parameter { name: "path"; type: "string" } }
         Method { name: "setLibraryBackgroundMusic"; type: "bool"; Parameter { name: "path"; type: "string" } }
         Method { name: "manualTitleSettings"; type: "QVariantMap"; Parameter { name: "clipId"; type: "string" } }
+        Method { name: "manualTitlePreview"; type: "string"; Parameter { name: "data"; type: "QVariantMap" } }
         Method { name: "chooseManualImage"; type: "string" }
         Property { name: "manualMediaImportBusy"; type: "bool"; isReadonly: true; notify: "manualMediaImportChanged" }
         Property { name: "manualMediaImportError"; type: "string"; isReadonly: true; notify: "manualMediaImportChanged" }
@@ -2599,6 +2602,16 @@ Module {
             Parameter { name: "overwrite"; type: "bool" }
             Parameter { name: "process"; type: "bool" }
             Parameter { name: "confirmedConflicts"; type: "QVariantMap" }
+        }
+        Method { name: "processBatchTo"; type: "bool"
+            Parameter { name: "projectKey"; type: "QString" }
+            Parameter { name: "videoIds"; type: "QVariantList" }
+            Parameter { name: "preset"; type: "QString" }
+            Parameter { name: "directory"; type: "QString" }
+            Parameter { name: "overwrite"; type: "bool" }
+            Parameter { name: "process"; type: "bool" }
+            Parameter { name: "confirmedConflicts"; type: "QVariantMap" }
+            Parameter { name: "reuseUnchanged"; type: "bool" }
         }
         Method { name: "applyBatchSettingsValues"; type: "bool"
             Parameter { name: "projectKey"; type: "QString" }

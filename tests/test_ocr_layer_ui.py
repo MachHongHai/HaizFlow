@@ -84,6 +84,19 @@ ApplicationWindow {{
             region: {{x_percent: 10, y_percent: 40, width_percent: 60, height_percent: 15}}}})
         property var ocrLayers: [selectedOcrLayer]
         property var ocrModeDrafts: ({{}})
+        property string ocrOwner: "source-a"
+        property int committedStrength: 0
+        property int strengthEdits: 0
+        property int previewStrength: 0
+        signal ocrBlurCommitted(string clipId, int strength)
+        signal ocrBlurPreviewed(string clipId, int strength)
+        onOcrBlurCommitted: function(clipId, strength) {{
+            if (clipId !== selectedOcrLayer.clip_id) return;
+            committedStrength = strength;
+            strengthEdits += 1;
+            selectedOcrLayer = Object.assign({{}}, selectedOcrLayer, {{blur_strength: strength}});
+        }}
+        onOcrBlurPreviewed: (clipId, strength) => {{ previewStrength = strength; }}
         property var ocrRegionDraft: ({{x_percent: 15, y_percent: 55, width_percent: 60, height_percent: 15}})
         property bool editable: true
         property bool taskQueued: false
@@ -123,6 +136,8 @@ ApplicationWindow {{
         QTest.qWait(50)
         selector = window.findChild(QQuickItem, "ocrTreatmentSelector")
         assert selector is not None
+        slider = window.findChild(QQuickItem, "ocrBlurStrengthSlider")
+        assert not slider.isVisible()  # Patch never exposes blur strength.
         assert window.findChild(QObject, "addOcrLayerButton") is not None
         assert window.findChild(QObject, "ocrLayerSelector") is not None
         assert QMetaObject.invokeMethod(selector, "activated", Qt.DirectConnection, Q_ARG(str, "keep"))
@@ -133,6 +148,7 @@ ApplicationWindow {{
             "enabled": selector.property("enabled"), "width": selector.property("width"),
             "selected": panel.property("clipId"),
         }
+        assert window.findChild(QQuickItem, "ocrLayerSelector").property("currentText") == "Giữ nguyên · Tự động"
         # Exercise the same panel command used by the inspector's Apply button;
         # offscreen popup animations can swallow a synthetic second click.
         assert QMetaObject.invokeMethod(panel, "applyTreatment", Qt.DirectConnection)
@@ -157,6 +173,26 @@ ApplicationWindow {{
         assert backend.calls[-1][0:2] == ("layer", "extra")
         assert backend.calls[-1][-1] == "blur"
         assert not backend.removes  # Independent of the primary keep setting.
+
+        inspector = window.findChild(QObject, "testInspector")
+        set_blur = QQmlExpression(engine.rootContext(), inspector, '''
+            ocrModeDrafts = ({});
+            selectedOcrLayer = Object.assign({}, selectedOcrLayer, {mode: "blur", pending: false, blur_strength: 100});
+        ''')
+        set_blur.evaluate()
+        QTest.qWait(40)
+        assert slider.isVisible()
+        assert not window.findChild(QQuickItem, "ocrTreatmentHint").isVisible()
+        start = slider.mapToScene(slider.property("handle").position()).toPoint() + QPoint(8, 8)
+        end = start + QPoint(45, 0)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, end)
+        assert inspector.property("previewStrength") > 100
+        assert inspector.property("strengthEdits") == 0
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        assert inspector.property("committedStrength") > 100
+        assert inspector.property("strengthEdits") == 1
+        assert inspector.property("previewStrength") == 0
         if directory := os.getenv("HAIZFLOW_UI_CAPTURE_DIR"):
             QTest.qWait(100)
             Path(directory).mkdir(parents=True, exist_ok=True)

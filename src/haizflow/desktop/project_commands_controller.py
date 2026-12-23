@@ -1611,8 +1611,8 @@ class ProjectCommandsController:
         host.refreshVideos()
         host._enqueue_video(video.video_id)
 
-    def process_for_export(self, video_id: str) -> bool:
-        """Start a fresh Auto attempt. Only the separate Resume action reuses work."""
+    def process_for_export(self, video_id: str, *, reuse_unchanged: bool = False) -> bool:
+        """Start a fresh run or explicitly re-evaluate signed stage checkpoints."""
         host = self._host
         video = video_store.get_video(video_id)
         if (not video or video.project_type not in {"single", "batch"}
@@ -1627,7 +1627,12 @@ class ProjectCommandsController:
         from haizflow.pipeline.process_registry import prepare_video_resume
 
         try:
-            if video_store.prepare_video_restart(video_id) is None:
+            if reuse_unchanged:
+                video_store.validate_video_restart(video_id)
+                if video_store.update_video(video_id, status="pending", step="queued",
+                                            resume_step="reuse_unchanged", error=None) is None:
+                    return False
+            elif video_store.prepare_video_restart(video_id) is None:
                 return False
         except (OSError, RuntimeError, ValueError) as exc:
             host.appAlertRequested.emit("Không thể xử lý lại", str(exc), "error")
@@ -1639,6 +1644,12 @@ class ProjectCommandsController:
         if queued:
             host.selectedVideoChanged.emit()
             host.refreshVideos()
+        elif reuse_unchanged:
+            current = video_store.get_video(video_id)
+            if (current and current.status == "pending" and current.resume_step == "reuse_unchanged"
+                    and not host._processing_queue.contains(video_id)):
+                video_store.update_video(video_id, status=video.status, step=video.step, step_detail=video.step_detail,
+                                         resume_step=video.resume_step, error=video.error)
         return queued
 
     def start_project_video(self) -> bool:

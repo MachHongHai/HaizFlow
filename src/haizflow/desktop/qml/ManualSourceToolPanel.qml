@@ -19,27 +19,29 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.space4
+        enabled: AppController.hasOpenProject && AppController.canEditSelectedVideo
+            && !root.inspector.taskQueued && !AppController.mediaImportBusy
         StudioButton {
+            objectName: "manualImportSourceFile"
             Layout.fillWidth: true
             text: qsTr("Từ tệp")
             iconName: "folder"
             variant: "secondary"
-            enabled: root.inspector.editable && !root.inspector.taskQueued
             onClicked: AppController.browseVideo()
         }
-        MediaLibraryButton {
-            Layout.fillWidth: true
-            usage: "source"
-            enabled: root.inspector.editable && !root.inspector.taskQueued
-            onMediaChosen: path => AppController.importLibrarySource(path)
-        }
         StudioButton {
+            objectName: "manualImportSourceLink"
             Layout.fillWidth: true
             text: qsTr("Từ liên kết")
             iconName: "link"
             variant: "secondary"
-            enabled: root.inspector.editable && !root.inspector.taskQueued
             onClicked: root.inspector.sourceLinkRequested()
+        }
+        MediaLibraryButton {
+            objectName: "manualImportSourceLibrary"
+            Layout.fillWidth: true
+            usage: "source"
+            onMediaChosen: path => AppController.importLibrarySource(path)
         }
     }
     SettingLabel {

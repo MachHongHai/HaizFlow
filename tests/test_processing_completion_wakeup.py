@@ -263,10 +263,15 @@ Item {
     property bool subtitleOwnerMatches: true
     property bool initialMediaLoad: false
     property string previewVideoId: "a"
+    property string timelineOwner: "a:source"
+    property int previewProxy: 0
+    property var ocrLayers: []
     property QtObject editorModel: QtObject { property string videoId: "a" }
     property var segments: [{segment_id: "current", text: "Current project"}]
     QtObject { id: comparePreview; property real positionSeconds: 4.2 }
     $schedule
+    $request
+    $opened
     $refresh
     $timer
     Connections {
@@ -275,7 +280,8 @@ Item {
         $handler
     }
 }
-""").substitute(schedule=function("schedulePreview"), refresh=function("refreshCompletedPreview"),
+""").substitute(schedule=function("schedulePreview"), request=function("requestCurrentPreview"),
+                  opened=function("prepareOpenedPreview"), refresh=function("refreshCompletedPreview"),
                   timer=timer, handler=handler)
     engine = QQmlEngine()
     engine.rootContext().setContextProperty("AppController", host)
@@ -301,6 +307,26 @@ def test_qml_completion_bypasses_debounce_once_after_bindings_settle(preview_qml
     assert host.preview_requests[0][1] == 4.2
     QTest.qWait(140)
     assert len(host.preview_requests) == 1  # Original timer was cancelled, not duplicated.
+
+
+def test_opening_a_saved_blur_requests_preview_before_regular_debounce(preview_qml):
+    host, root = preview_qml
+    root.setProperty("ocrLayers", [{"mode": "blur", "enabled": True}])
+    root.prepareOpenedPreview()
+    assert not host.preview_requests
+    QTest.qWait(25)
+    assert len(host.preview_requests) == 1
+    QTest.qWait(120)
+    assert len(host.preview_requests) == 1
+
+
+def test_opening_a_saved_blur_does_not_run_the_early_request_after_switching_project(preview_qml):
+    host, root = preview_qml
+    root.setProperty("ocrLayers", [{"mode": "blur", "enabled": True}])
+    root.prepareOpenedPreview()
+    root.setProperty("timelineOwner", "other:source")
+    QTest.qWait(25)
+    assert not host.preview_requests
 
 
 def test_worker_completion_reaches_qml_without_poll_timer(preview_qml):

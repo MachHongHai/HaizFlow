@@ -1,5 +1,6 @@
 """Long timeline, Unicode subprocess and voice batch regressions (no models)."""
 import json
+import os
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -76,7 +77,7 @@ def test_edited_or_mixed_audio_cannot_use_plain_source_fast_path(tmp_path):
     video.files["background_music"] = str(source)
     assert not check(video, None, None)
     del video.files["background_music"]
-    document = SimpleNamespace(sequence=SimpleNamespace(edit_decisions=[]))
+    document = SimpleNamespace(sequence=SimpleNamespace(edit_decisions=[]), clips=[])
     assert not check(video, document, None)
 
 
@@ -91,10 +92,13 @@ def test_streamed_source_replacement_at_same_path_reloads_native_decoder(tmp_pat
     try:
         audio._use_streaming_source(str(source), video, None)
         before = audio._native_player.setSource.call_count
-        source.write_bytes(b"new longer media")
+        previous_identity = audio._native_identity
+        timestamp = source.stat()
+        source.write_bytes(b"new")
+        os.utime(source, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
         audio._use_streaming_source(str(source), video, None)
         assert audio._native_player.setSource.call_count == before + 2  # detach, reload
-        assert audio._native_identity[1] == source.stat().st_size
+        assert audio._native_identity != previous_identity
     finally:
         audio.close()
 

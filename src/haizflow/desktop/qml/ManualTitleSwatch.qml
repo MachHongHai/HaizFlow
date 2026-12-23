@@ -9,12 +9,13 @@ Button {
     id: root
     required property var preset
     required property bool selected
+    readonly property bool hasArtwork: !!preset.art
 
     objectName: "manualTitlePreset-" + preset.key
     focusPolicy: Qt.TabFocus
     hoverEnabled: true
     implicitWidth: 104
-    implicitHeight: 56
+    implicitHeight: hasArtwork ? 76 : 54
     padding: Theme.space4
     Accessible.name: preset.label
     Accessible.checkable: true
@@ -25,20 +26,33 @@ Button {
         radius: Theme.radiusSmall
         border.width: 1
         border.color: root.visualFocus ? Theme.controlFocus
-            : root.selected ? Theme.interactiveOutline : Theme.divider
+            : root.selected ? Theme.interactive : Theme.divider
     }
     contentItem: ColumnLayout {
-        spacing: 2
+        spacing: Theme.space4
         Rectangle {
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: 34
-            Layout.preferredHeight: 22
-            color: root.preset.background
-            radius: root.preset.radius
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            radius: Theme.radiusTiny
+            gradient: Gradient {
+                GradientStop { position: 0; color: Theme.titlePreviewTop }
+                GradientStop { position: 1; color: Theme.titlePreviewBottom }
+            }
+            Image {
+                anchors.fill: parent
+                anchors.margins: Theme.space4
+                source: root.preset.art || ""
+                sourceSize: Qt.size(360, 160)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                visible: root.hasArtwork
+                Accessible.ignored: true
+            }
             Text {
                 anchors.centerIn: parent
-                text: "Aa"
-                color: root.preset.foreground
+                visible: !root.hasArtwork
+                text: qsTr("Phần 1")
+                color: Theme.text
                 font.family: Theme.fontFamily
                 font.pixelSize: TypeScale.control
                 font.bold: true

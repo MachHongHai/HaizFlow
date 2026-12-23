@@ -5,7 +5,7 @@ import "."
 
 TopBarPopupMenu {
     id: root
-    title: qsTr("Thêm lớp che")
+    title: qsTr("Thêm vùng phụ đề")
     menuContentWidth: 170
     signal maskRequested(string mode)
 

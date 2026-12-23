@@ -740,7 +740,8 @@ def apply_overlays(
                     title_canvas = get_video_dimensions(input_path)
                 dimensions = title_canvas
                 style = canvas_style(style, *dimensions)
-            sprite = render_text_overlay_sprite(clip.name, style, *dimensions)
+            design = str(clip.metadata.get("title_preset") or "") if clip.track_id == "titles" else ""
+            sprite = render_text_overlay_sprite(clip.name, style, *dimensions, design)
             media_indices[clip.clip_id] = index
             inputs.extend(["-loop", "1", "-i", os.path.abspath(sprite["path"])])
             continue

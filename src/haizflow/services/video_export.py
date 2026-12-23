@@ -110,8 +110,15 @@ def completed_render(video, *, verify: bool = True) -> dict | None:
 
 def current_render(video, *, verify: bool = True) -> dict | None:
     """Current, intact pipeline result; never reuse outdated render settings."""
-    record = completed_render(video, verify=verify)
     try:
+        if verify and video and video.project_type in {"single", "batch"}:
+            observation = str(video.checkpoints.get("source_observation") or "")
+            if observation:
+                from haizflow.utils.file_observation import source_observation
+
+                if source_observation((video.files or {}).get("video_input") or "") != observation:
+                    return None
+        record = completed_render(video, verify=verify)
         return record if record and record.get("config_fingerprint") == render_revision(video) else None
     except (KeyError, OSError, RuntimeError, TypeError, ValueError):
         return None

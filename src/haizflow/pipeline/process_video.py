@@ -37,6 +37,7 @@ from haizflow.services.translation import (
     warm_hymt2_worker,
 )
 from haizflow.utils.ffmpeg import validate_video_integrity
+from haizflow.utils.file_observation import source_observation
 
 
 
@@ -83,6 +84,24 @@ def _file_state(path):
     return (os.path.abspath(path), stat.st_size, stat.st_mtime_ns)
 
 
+def _require_unchanged_source(path, expected: str) -> None:
+    if expected and source_observation(path) != expected:
+        raise RuntimeError("The source video changed during processing. Try processing it again.")
+
+
+def _prepare_source_checkpoints(video, observation: str) -> None:
+    previous = str(video.checkpoints.get("source_observation") or "")
+    explicit_reuse = video.resume_step == "reuse_unchanged"
+    reset = bool(video.checkpoints and (previous or explicit_reuse) and (not observation or previous != observation))
+    if reset:
+        log_to_video(video.video_id, "No matching verified source checkpoint; computing the required stages again.")
+        video.checkpoints = {}
+    if observation:
+        video.checkpoints["source_observation"] = observation
+    if observation != previous or reset:
+        update_video(video.video_id, checkpoints=video.checkpoints)
+
+
 def _voice_checkpoint_signature(video, transcript_state, *, segments=None):
     """Sign only inputs used by synthesis, not a dormant narrator preset."""
     from haizflow.pipeline.speaker_identity import IDENTITY_VERSION
@@ -96,6 +115,8 @@ def _voice_checkpoint_signature(video, transcript_state, *, segments=None):
     files = dict(video.files or {})
     return _signature(
         transcript_state, provider, resolve_tts_provider(provider, language), language,
+        *(("voice-source:" + video.checkpoints["source_observation"],)
+          if speaker_mode == "multiple" and video.checkpoints.get("source_observation") else ()),
         voice_selection_identity(video.tts_voice, speaker_mode), speaker_mode,
         _file_state(str(files.get("voice_reference") or "")) if speaker_mode != "multiple" else None,
         str(files.get("voice_reference_transcript") or "") if speaker_mode != "multiple" else "",
@@ -161,7 +182,7 @@ def _source_subtitle_intervals(path: str) -> list[tuple[float, float]]:
 
 
 def _checkpoint_valid(video, name, signature, outputs):
-    # Auto projects reuse checkpoints only for pause/resume. Manual projects
+    # Auto projects reuse checkpoints on resume or an explicit incremental run. Manual projects
     # deliberately execute downstream modules in separate runs, so their
     # completed artifacts must remain reusable without pretending to resume.
     manual_reuse = (
@@ -179,7 +200,8 @@ def _recognize_for_translation(video, reporter, audio_path, output_path):
     signature = _signature(
         _file_state(video.files["video_input"]), video.source_language,
         getattr(video, "speech_recognition_model", "small"), video.enable_audio_separation,
-        TIMING_SOURCE, "recognition-progress-v1",
+        _file_state(audio_path), video.checkpoints.get("source_observation"),
+        TIMING_SOURCE, "recognition-progress-v2",
     )
     if (_checkpoint_valid(video, "recognition", signature, [output_path])
             or _recovery_checkpoint_valid(video, "recognition", signature, [output_path])):
@@ -191,6 +213,7 @@ def _recognize_for_translation(video, reporter, audio_path, output_path):
         if isinstance(segments, list) and segments and all(isinstance(row, dict) and row.get("text") for row in segments):
             reporter.update(48, "transcribing", "Reusing completed speech recognition")
             return segments, str(video.checkpoints.get("recognition_language") or segments[0].get("language") or "en")
+    _ensure_gpu_available("speech recognition")
     reporter.update(24, "transcribing", "Preparing Whisper speech recognition")
     result = transcribe(
         audio_path, output_path, video.source_language, video.video_id,
@@ -347,6 +370,12 @@ def _prepare_audio_mix(video, reporter, video_dir: str, fallback_audio_path: str
             video.files.pop("speech_audio", None)
     background_audio_path, background_volume = _resolve_audio_mix(video, fallback_audio_path)
     if background_audio_path:
+        if not video.enable_audio_separation and (
+            not os.path.isfile(background_audio_path) or os.path.getsize(background_audio_path) <= 44
+        ):
+            check_cancellation(video.video_id)
+            reporter.update(12, "extracting_audio", "Restoring source audio")
+            extract_audio(_required_video_path(video, "video_input", must_exist=True), background_audio_path, video.video_id)
         return background_audio_path, background_volume
 
     check_cancellation(video.video_id)
@@ -480,6 +509,7 @@ def _translation_signature(video, video_input: str) -> str:
     using_gemini = is_cloud_model(str(getattr(video, "translation_model", "")))
     return _signature(
         _file_state(video_input), TIMING_SOURCE,
+        getattr(video, "source_language", "auto"), video.checkpoints.get("source_observation"),
         "gemini-batched-segments-v1" if using_gemini else "hymt2-semantic-source-context-retry-v21",
         video.target_language, video.enable_audio_separation,
         getattr(video, "speech_recognition_model", "small"),
@@ -569,7 +599,11 @@ def process_video_sync(
 
         video_input = _required_video_path(video, "video_input", must_exist=True)
         reporter.update(4, "validating_source", "Checking source video integrity")
-        validate_video_integrity(video_input)
+        observation = source_observation(video_input)
+        validate_video_integrity(video_input, reuse_source=True)
+        _require_unchanged_source(video_input, observation)
+        if getattr(video, "project_type", "single") in {"single", "batch"}:
+            _prepare_source_checkpoints(video, observation)
         transcript_json = _required_video_path(video, "transcript_json")
 
         video_dir = os.path.dirname(os.path.dirname(video_input))
@@ -696,7 +730,6 @@ def process_video_sync(
             log_to_video(video_id, "Audio separation disabled. Transcribing from original audio.")
 
         check_cancellation(video_id)
-        _ensure_gpu_available("speech recognition")
         _segments, detected_language = _recognize_for_translation(
             video, reporter, transcribe_audio_target, source_segments_json,
         )
@@ -827,6 +860,8 @@ def _original_subtitle_region_for_render(video, reporter, video_dir, *, pipeline
         os.path.join(video_dir, "temp"),
         video_id,
         progress_callback=report_ocr_progress,
+        **({"source_observation": video.checkpoints["source_observation"]}
+           if video.checkpoints.get("source_observation") else {}),
     )
     if region:
         log_to_video(
@@ -1082,35 +1117,20 @@ def _finish_after_translation(video, reporter, video_dir, original_audio_target,
         manual_subtitle_layout,
         getattr(video, "export_preset", "source"),
     )
-    from haizflow.services.video_export import current_render, preset_settings
+    from haizflow.services import manual_artifacts
+    from haizflow.services.video_export import current_render, preset_settings, render_revision
 
-    reusable_render = current_render(get_video(video_id) or video)
-    if reusable_render and video.checkpoints.get("render") == render_signature:
-        final_video = reusable_render["resolved_outputs"]["video"]
-    if _checkpoint_valid(video, "render", render_signature, [final_video]) or _recovery_checkpoint_valid(
-        video, "render", render_signature, [final_video]
-    ):
-        reporter.update(99, "rendering", "Reusing rendered video checkpoint")
-    else:
-        _ensure_gpu_available("final video render")
-        reporter.update(88, "rendering", "Rendering final video")
+    def report_render_progress(fraction: float) -> None:
+        percent = max(0, min(100, round(fraction * 100)))
+        pipeline_progress = min(98, 88 + round(fraction * 10))
+        reporter.update(pipeline_progress, "rendering", f"Rendering final video ({percent}%)", percent, 100)
 
-        def report_render_progress(fraction: float) -> None:
-            percent = max(0, min(100, round(fraction * 100)))
-            pipeline_progress = min(98, 88 + round(fraction * 10))
-            reporter.update(
-                pipeline_progress,
-                "rendering",
-                f"Rendering final video ({percent}%)",
-                percent,
-                100,
-            )
-
+    def produce(destination: str) -> None:
         render_video(
             video_input,
             voice_output,
             srt_output,
-            final_video,
+            destination,
             video.output_format,
             subtitle_style,
             video.crop,
@@ -1139,25 +1159,53 @@ def _finish_after_translation(video, reporter, video_dir, original_audio_target,
             export_preset=getattr(video, "export_preset", "source"),
             output_speed=getattr(video, "output_speed", 1.0),
         )
-        _mark_checkpoint(video, "render", render_signature)
-
-    # Both Auto and Manual use the same immutable artifact infrastructure.
-    # Publication precedes success; external copies are never checkpoint inputs.
-    from haizflow.services import manual_artifacts
-    from haizflow.services.video_export import render_revision
-
     completed_video = get_video(video_id) or video
-    revision = render_revision(completed_video)
-    check_cancellation(video_id)
-    managed = manual_artifacts.register_existing(
-        video_id, "export", revision, {"video": final_video}, config_fingerprint=revision,
-        check_cancelled=lambda: check_cancellation(video_id),
+    observation = str(video.checkpoints.get("source_observation") or "")
+    _require_unchanged_source(video_input, observation)
+    reusable_render = (current_render(completed_video)
+                       if video.checkpoints.get("render") == render_signature else None)
+    if reusable_render:
+        final_video = reusable_render["resolved_outputs"]["video"]
+    reuse = _checkpoint_valid(video, "render", render_signature, [final_video]) or _recovery_checkpoint_valid(
+        video, "render", render_signature, [final_video]
     )
+    check_cancellation(video_id)
+    if reuse:
+        reporter.update(99, "rendering", "Reusing rendered video checkpoint")
+        check_cancellation(video_id)
+        if reusable_render:
+            managed = reusable_render
+        else:
+            revision = render_revision(completed_video)
+            managed = manual_artifacts.register_existing(
+                video_id, "export", revision, {"video": final_video}, config_fingerprint=revision,
+                check_cancelled=lambda: check_cancellation(video_id),
+            )
+    else:
+        _ensure_gpu_available("final video render")
+        reporter.update(88, "rendering", "Rendering final video")
+        staging = manual_artifacts.create_staging_directory(video_id, "export")
+        try:
+            # Render directly into the producer-owned cache staging folder.
+            # No extra copy, and never publish a partial file or user export.
+            produce(str(staging / "video.mp4"))
+            _require_unchanged_source(video_input, observation)
+            completed_video = get_video(video_id) or video
+            checkpoints = {**completed_video.checkpoints, "render": render_signature}
+            revision = render_revision(completed_video.model_copy(update={"checkpoints": checkpoints}))
+            check_cancellation(video_id)
+            managed = manual_artifacts.publish(
+                video_id, "export", revision, staging, {"video": "video.mp4"},
+                config_fingerprint=revision, check_cancelled=lambda: check_cancellation(video_id),
+            )
+            video.checkpoints = checkpoints
+        finally:
+            manual_artifacts.discard_staging_directory(staging)
     if not managed:
         raise RuntimeError("Rendered video could not be published as a managed artifact.")
     files = dict(completed_video.files or {})
     files["final_video"] = managed["resolved_outputs"]["video"]
-    update_video(video_id, files=files)
+    update_video(video_id, files=files, checkpoints=video.checkpoints)
     working = export_destination(completed_video)
     if str(working) != files["final_video"]:
         working.unlink(missing_ok=True)

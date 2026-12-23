@@ -340,7 +340,7 @@ class VideoExportController(QObject):
                          "Cannot save here. Choose a folder outside managed project data and retry. ") + str(error)
 
     def start(self, video_id, preset, destination, *, overwrite=False, process=False, segment_id="",
-              editor_range=None, source_generation=None, audio_only=False) -> bool:
+              editor_range=None, source_generation=None, audio_only=False, reuse_unchanged=False) -> bool:
         assembly_busy = getattr(self.host, "_assembly_busy", None)
         if callable(assembly_busy) and assembly_busy(str(video_id or "")):
             return False
@@ -429,7 +429,9 @@ class VideoExportController(QObject):
 
             job["runScopeId"] = processing_runs.arm_export(video.video_id)
             job["renderRequired"] = True
-            if not ProjectCommandsController(self.host).process_for_export(video.video_id):
+            if not ProjectCommandsController(self.host).process_for_export(
+                video.video_id, **({"reuse_unchanged": True} if reuse_unchanged else {})
+            ):
                 processing_runs.disarm_export(video.video_id)
                 video_store.update_video(video.video_id, export_preset=previous_preset)
                 self.jobs = previous_jobs
@@ -452,7 +454,7 @@ class VideoExportController(QObject):
         return True
 
     def start_batch_to(self, project_key, video_ids, preset, directory, *, overwrite=False, process=True,
-                       background=False, confirmed_conflicts=None) -> bool:
+                       background=False, confirmed_conflicts=None, reuse_unchanged=False) -> bool:
         """Capture destinations and validate the whole batch before enqueueing."""
         if (self.busy or not video_ids or project_key != str(self.host._selected_project_key or "")
                 or len(set(video_ids)) != len(video_ids)
@@ -481,6 +483,7 @@ class VideoExportController(QObject):
                 jobs.append({"videoId": video.video_id, "name": target.name, "path": str(target),
                              "status": "rendering" if process else "pending", "progress": 0, "error": "",
                              "overwrite": replace, "process": bool(process), "queued": bool(process),
+                             "reuseUnchanged": bool(process and reuse_unchanged),
                              "targetIdentity": identity if confirmed_conflicts is not None
                              else self._chosen_targets.get(str(target), identity)})
         except (OSError, ValueError) as exc:
@@ -550,7 +553,8 @@ class VideoExportController(QObject):
                 job.update(status="cancelled", error="")
                 continue
             try:
-                video_store.prepare_video_restart(video.video_id)
+                if not job.get("reuseUnchanged"):
+                    video_store.prepare_video_restart(video.video_id)
                 ready.append(video)
             except (OSError, RuntimeError, ValueError) as exc:
                 job.update(status="failed", error=str(exc))
@@ -561,6 +565,7 @@ class VideoExportController(QObject):
         from haizflow.services import processing_runs
 
         ready = []
+        incremental_previous = {}
         for video in videos:
             job = next(item for item in jobs if item["videoId"] == video.video_id)
             if self.cancel.is_set() or job.get("cancelRequested"):
@@ -568,16 +573,35 @@ class VideoExportController(QObject):
                 continue
             job.update(status="rendering", renderRequired=True)
             job["runScopeId"] = processing_runs.arm_export(video.video_id)
+            if job.get("reuseUnchanged"):
+                previous = video_store.get_video(video.video_id)
+                if previous is None or video_store.update_video(
+                    video.video_id, status="pending", step="queued", resume_step="reuse_unchanged", error=None,
+                ) is None:
+                    processing_runs.disarm_export(video.video_id)
+                    job.update(status="failed", error=self.text("Không tìm thấy video.", "Video not found."))
+                    continue
+                incremental_previous[video.video_id] = previous
             prepare_video_resume(video.video_id)
             ready.append(video.video_id)
         self.host._batch_running = bool(ready)
         self.host._batch_stop_requested = False
-        if ready and not self.host._enqueue_videos(ready):
-            self.host._batch_running = False
+        count = self.host._enqueue_videos(ready) if ready else 0
+        if count < len(ready):
+            self.host._batch_running = bool(count)
             for job in jobs:
                 if job["status"] == "rendering":
-                    processing_runs.disarm_export(job["videoId"])
-                    video = video_store.get_video(job["videoId"])
+                    identifier = job["videoId"]
+                    video = video_store.get_video(identifier)
+                    previous = incremental_previous.get(identifier)
+                    if count and (not previous or self.host._processing_queue.contains(identifier)
+                                  or (video and (video.status != "pending" or video.resume_step != "reuse_unchanged"))):
+                        continue
+                    processing_runs.disarm_export(identifier)
+                    if previous and video and video.status == "pending" and video.resume_step == "reuse_unchanged":
+                        video_store.update_video(identifier, status=previous.status, step=previous.step,
+                                                 step_detail=previous.step_detail, resume_step=previous.resume_step,
+                                                 error=previous.error)
                     job.update(status="failed", error=str(getattr(video, "error", "") or "") or self.text(
                         "Không thể đưa video vào hàng đợi.", "Cannot enqueue video."))
         self.host.batchChanged.emit()

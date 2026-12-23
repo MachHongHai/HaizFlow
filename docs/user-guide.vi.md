@@ -99,6 +99,8 @@ Checkpoint OmniVoice hiện tại **giới hạn phi thương mại**. Không m�
 
 Bạn có thể đưa dự án khác được hỗ trợ vào hàng đợi khi một dự án đang xử lý. Vào hàng đợi không có nghĩa các bước nặng chạy đồng thời.
 
+Trong Tự động và Hàng loạt, chọn **Chỉ xử lý phần thay đổi** để dùng lại kết quả còn khớp với nguồn và cài đặt. Ví dụ, nếu chỉ sửa watermark, app có thể giữ bản dịch và giọng đọc. Chọn **Chạy lại từ đầu** nếu muốn làm lại mọi bước.
+
 ## Âm thanh và nhạc nền
 
 ### Thư viện dùng chung
@@ -140,7 +142,7 @@ Bấm **ảnh hoặc video chèn** trên khung xem để hiện khung biến đ�
 
 ### Chữ trên video
 
-Trong **Thủ công**, bấm **+ → Thêm chữ** trên thanh công cụ. Nhập nội dung và chọn mẫu ở panel bên phải, rồi bấm **Thêm vào timeline**. Nếu đã đánh dấu vùng bằng **I** và **O**, chữ sẽ hiện trong vùng đó; nếu chưa, chữ hiện tối đa 3 giây từ vị trí đang xem. Bấm đoạn trên hàng **Chữ** để chỉnh lại. Chữ được xuất cùng hình, độc lập với phụ đề và watermark.
+Trong **Thủ công**, bấm **+ → Thêm chữ**. Ở **Mẫu mở đầu**, chọn kiểu như **Thẻ chương**, **Điện ảnh** hoặc **Vé phim**. Sửa nội dung (ví dụ **Phần 2**), xem thử rồi bấm **Thêm vào timeline**. Các nhãn đơn giản vẫn nằm trong **Mẫu cơ bản**. Nếu đã đánh dấu bằng **I** và **O**, chữ hiện trong vùng đó; nếu chưa, chữ hiện tối đa 3 giây từ đầu phát. Bấm đoạn trên hàng **Chữ** để chỉnh lại. Chữ xuất cùng hình, độc lập với phụ đề và watermark.
 
 ### Một video nguồn mỗi dự án
 
@@ -148,14 +150,14 @@ Trong **Thủ công**, vào **Nguồn** để nhập hoặc thay video. Dự án
 
 Mở **… → Chất lượng xem trước…** nếu cần phát nhẹ hơn. Nhận dạng và xuất vẫn dùng video nguồn đầy đủ chất lượng.
 
-Timeline hiển thị video nguồn, phụ đề, giọng đọc và các lớp bổ sung. Bấm **Che phụ đề** để đến hàng tương ứng. Dùng **Vào / Ra** hoặc phím **I / O** để đánh dấu vùng. Bấm nút phát lặp hoặc mở menu **…** cạnh đó để xóa dấu, xuất vùng hay bỏ vùng khi xuất. Bấm thời gian bên phải để đi tới mốc cụ thể, hoặc bấm phần trăm zoom để thu vừa timeline.
+Timeline hiển thị video nguồn, phụ đề, giọng đọc và các lớp bổ sung. Bấm **Vùng phụ đề** để đến hàng tương ứng. Dùng **Vào / Ra** hoặc phím **I / O** để đánh dấu vùng. Bấm nút phát lặp hoặc mở menu **…** cạnh đó để xóa dấu, xuất vùng hay bỏ vùng khi xuất. Bấm thời gian bên phải để đi tới mốc cụ thể, hoặc bấm phần trăm zoom để thu vừa timeline.
 
 Nếu thiếu tệp ảnh, video chèn hoặc âm thanh, nhấp phải vào đoạn đó trên timeline rồi chọn **Tìm lại tệp…**.
 
 - **Mốc ghi chú:** Nhấn **M** hoặc bấm biểu tượng cờ để đặt tên cho mốc. Bấm cờ để tua tới đó, nhấp phải để sửa/xóa. Cờ không phải điểm chuyển động và không hiện trong video xuất.
 - **Tách tiếng video nguồn:** Với dự án một nguồn, nhấp phải video trên timeline → **Tách âm thanh**. Hàng mới giữ tiếng đang dùng ở đoạn đó và chỉnh được độc lập; đoạn hình không phát lại tiếng nhúng. Dữ liệu nhận dạng, phụ đề và giọng lồng không đổi. Lệnh không dùng được nếu hàng Âm thanh nguồn bị khóa, có fade hoặc không phủ hết đoạn chọn.
 - **Âm thanh thêm:** Trong **Thủ công → Âm thanh**, bấm **+** để thêm từ tệp, Thư viện hoặc liên kết tại đầu phát. Nếu chọn video từ tệp hoặc Thư viện, app chỉ chèn phần tiếng. Rê chuột lên loa đầu hàng để mở thanh âm lượng nếu có; bấm loa để tắt tiếng hàng. Muốn chỉnh riêng một đoạn, nhấp phải đoạn đó. Loa trên thanh công cụ timeline chỉ tắt tiếng xem trước.
-- **Lớp che:** Chọn **+ → Thêm lớp che → Làm mờ** hoặc **Vá nền**. Lớp mới bắt đầu tại đầu phát và kéo dài đến cuối video; kéo mép trên timeline để đổi phạm vi. Chỉ lớp đang chỉnh có khung. **Làm mờ** tự lưu khi thả khung. Nếu đặt lớp mờ dưới lớp vá đã áp dụng, preview sẽ cập nhật cùng lớp vá; các lớp mờ khác vẫn xem trực tiếp. Với **Vá nền**, bấm **Áp dụng** sau khi đặt khung.
+- **Vùng phụ đề** gom vùng nhận diện tự động và các vùng bạn thêm. Chọn **Giữ nguyên** cho vùng tự động nếu không muốn che hình. Để thêm vùng, chọn **+ → Thêm vùng phụ đề → Làm mờ** hoặc **Vá nền**; kéo mép trên timeline để chỉnh thời gian áp dụng. Với **Làm mờ**, kéo thanh **Độ mờ**; 100% là mức cũ. Thanh kéo đưa khung xem tới hiệu ứng ở **Kết quả** và tự lưu khi thả. Hiệu ứng xem trực tiếp cập nhật trong lúc kéo; nếu cần dựng lại preview, app cập nhật sau khi thả. Với **Vá nền**, đặt khung rồi bấm **Áp dụng**.
 - **Điểm âm lượng và điểm vùng che:** Chọn đoạn âm thanh chèn, bấm hình thoi, tua sang mốc khác trong đoạn rồi chỉnh âm lượng ở bảng **Âm thanh** hoặc thanh chỉnh nhanh của đoạn. Với vùng che, chỉnh kích thước trước (bấm **Áp dụng** nếu là Vá nền), đặt điểm đầu rồi tua sang mốc khác và kéo khung. Vùng động giữ nguyên kích thước; preview cập nhật khi thả. Kéo hình thoi trên đoạn để đổi mốc hoặc nhấp phải để xóa.
 
 Nếu chỉ cần âm thanh, chọn **Bản phối âm thanh · WAV** trong cửa sổ Xuất của dự án Thủ công. Tệp dùng phạm vi xuất, âm lượng và tốc độ đã chọn, không cần dựng video.

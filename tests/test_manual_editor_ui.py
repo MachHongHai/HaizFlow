@@ -22,7 +22,7 @@ def test_fresh_import_hides_unresolved_ocr_timeline_without_deleting_layers():
     bindings = "    readonly property var unresolvedOcrTrackIds:" + bindings.split(
         "    readonly property string selectedOcrLayerId:", 1,
     )[0]
-    assert "? root.timelineEditorTracks : root.emptyEditorTracks" in source
+    assert "? root.timelineEditorTracks : []" in source
     assert "? root.timelineEditorClips : []" in source
     component = QQmlComponent(engine)
     component.setData(('''import QtQuick
@@ -162,7 +162,7 @@ def test_manual_layout_has_one_toolbar_and_on_demand_comparison():
 
     assert "ManualEditorToolbar {" in workspace
     assert "SourceMediaPanel {" not in workspace
-    assert "emptySource: !AppController.hasSelectedVideo" in workspace
+    assert "emptySource: !root.hasSource" in workspace
     assert "visible: AppController.hasSelectedVideo" not in workspace
     assert "visible: root.emptySource" in preview
     assert "ManualWorkflowBar {" not in workspace

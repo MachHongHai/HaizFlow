@@ -71,12 +71,17 @@ Rectangle {
     property size ocrSourcePixelSize: Qt.size(1920, 1080)
     property rect ocrBaseSourceFrame: Qt.rect(0, 0, 100, 100)
     property bool resultFallbackBaked: false
+    property bool allowBakedResultFallback: false
     property bool liveBlurEditing: true
     property var liveBlurGesture: null
-    onSelectedOcrLayerIdChanged: liveBlurGesture = null
+    property var blurStrengthGesture: null
+    onSelectedOcrLayerIdChanged: {
+        liveBlurGesture = null;
+        blurStrengthGesture = null;
+    }
     onOcrEditingChanged: if (!ocrEditing) liveBlurGesture = null
     readonly property var liveBlurLayers: ocrLayers.filter(layer =>
-        layer.live_blur && !layer.baked_in_preview && layer.enabled).reverse()
+        (layer.preview_live_blur || (layer.live_blur && !layer.baked_in_preview)) && layer.enabled).reverse()
     readonly property bool editingLiveBlur: liveBlurEditing
         && ocrLayers.some(layer => layer.clip_id === selectedOcrLayerId && layer.live_blur)
     readonly property var resultBlurRegions: {
@@ -84,10 +89,18 @@ Rectangle {
             return [];
         const ms = Math.round(root.positionSeconds * 1000);
         const gesture = root.liveBlurGesture;
+        const strengthGesture = root.blurStrengthGesture;
         return root.liveBlurLayers.filter(layer => ms >= Number(layer.start_ms)
             && ms < Number(layer.start_ms) + Number(layer.duration_ms))
-            .map(layer => gesture && gesture.id === layer.clip_id ? gesture.region : layer.region);
+            .map(layer => {
+                const region = gesture && gesture.id === layer.clip_id ? gesture.region : layer.region;
+                const strength = strengthGesture && strengthGesture.id === layer.clip_id
+                    ? strengthGesture.strength : layer.blur_strength;
+                return strength === undefined ? region : Object.assign({}, region, {blur_strength: strength});
+            });
     }
+    readonly property bool waitingForLiveBlurBase: resultFallbackBaked && !allowBakedResultFallback
+        && resultBlurRegions.length > 0
     property string selectedOcrLayerId: "ocr-source-region"
     property var ocrSourceFrameInOutput: ({})
     property bool ocrInteractive: false
@@ -102,6 +115,13 @@ Rectangle {
     signal ocrDiscardRequested()
     function previewBlur(id, region) {
         root.liveBlurGesture = region ? {id, region} : null;
+    }
+    function revealBlurAt(startMs, durationMs) {
+        if (!comparing && activeMonitor === "source")
+            monitorSelected("result");
+        const positionMs = Math.round(positionSeconds * 1000);
+        if (durationMs > 0 && (positionMs < startMs || positionMs >= startMs + durationMs))
+            seekTo((startMs + Math.min(100, durationMs / 2)) / 1000);
     }
     function ocrFramePercent(forResult) {
         const frame = forResult ? ocrSourceFrameInOutput : ({});
@@ -1075,6 +1095,8 @@ Rectangle {
                 thumbnailSource: root.thumbnailSource
                 thumbnailOutputFormat: root.fullscreenResult ? root.resultThumbnailOutputFormat : "keep_ratio"
                 liveBlurRegions: root.fullscreenResult ? root.resultBlurRegions : []
+                prepareLiveBlur: root.fullscreenResult && root.liveBlurLayers.length > 0
+                waitForLiveBlurBase: root.fullscreenResult && root.waitingForLiveBlurBase
                 sourcePixelSize: root.ocrSourcePixelSize
                 liveBlurOnVideo: !root.resultFallbackBaked || String(root.resultBaseSource).length > 0
                 videoSourceFramePercent: String(root.resultBaseSource).length > 0
@@ -1619,6 +1641,8 @@ Rectangle {
             thumbnailSource: root.thumbnailSource
             thumbnailOutputFormat: pane === resultPane ? root.resultThumbnailOutputFormat : "keep_ratio"
             liveBlurRegions: pane === resultPane ? root.resultBlurRegions : []
+            prepareLiveBlur: pane === resultPane && root.liveBlurLayers.length > 0
+            waitForLiveBlurBase: pane === resultPane && root.waitingForLiveBlurBase
             sourcePixelSize: root.ocrSourcePixelSize
             liveBlurOnVideo: !root.resultFallbackBaked || String(root.resultBaseSource).length > 0
             videoSourceFramePercent: String(root.resultBaseSource).length > 0

@@ -436,6 +436,8 @@ class EditorPreviewController:
                 or not isinstance(layers[0], dict) or not layers[0].get("primary")):
             return ""
         layer = layers[0]
+        if layer.get("blur_strength", 100) != 100:
+            return ""
         sequence = settings.get("editor_sequence") or {}
         try:
             window = cls._contiguous_source_window(sequence)
@@ -684,6 +686,9 @@ class EditorPreviewController:
             # Canvas framing is a live QML layer. Keep the treated source
             # proxy/cache independent of output aspect, like captions/audio.
             settings["output_format"] = "keep_ratio"
+            if not ocr_region:
+                # A live-only region uses the same untreated base as Keep.
+                settings["remove_original_subtitles"] = False
             fingerprint_settings = self._base_visual_cache_payload(settings)
         if not settings["remove_original_subtitles"]:
             fingerprint_settings.update(
@@ -1231,6 +1236,8 @@ class EditorPreviewController:
                     entry.update(motion_points=points[first:last], motion_origin_ms=origin)
                 if layer.get("live_blur"):
                     entry["live_blur"] = True
+                if "blur_strength" in layer:
+                    entry["blur_strength"] = layer["blur_strength"]
                 layers.append(entry)
         payload = cls._base_visual_cache_payload(settings)
         payload.update(ocr_region={"treatment_layers": layers}, removal_mode="layered",
@@ -1240,13 +1247,14 @@ class EditorPreviewController:
 
     def _render_mask_chunks(self, generation, process_id, video, settings, directory,
                             output, marker, source_start):
-        specs = []
+        specs, missing = [], []
         for start, duration in self._visual_chunk_windows(settings["duration"]):
             payload = self._mask_chunk_payload(settings, start, duration)
             signature = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"))
                                        .encode("utf-8")).hexdigest()[:20]
             folder = directory / f"mask-chunk-{signature}"
-            if not self._preview_cache_is_complete(folder / "preview.mp4", folder / "preview.complete.json", duration):
+            ready = self._preview_cache_is_complete(folder / "preview.mp4", folder / "preview.complete.json", duration)
+            if not ready:
                 # A stopped first preview may have completed only some chunks
                 # before the crop's defaults were reloaded as floats. Keep
                 # those exact pictures too; never generate them a second time.
@@ -1260,10 +1268,13 @@ class EditorPreviewController:
                         old_folder / "preview.mp4", old_folder / "preview.complete.json", duration,
                     ):
                         folder = old_folder
+                        ready = True
                         break
-            folder.mkdir(parents=True, exist_ok=True)
-            specs.append((start, duration, folder / "preview.mp4", folder / "preview.complete.json", payload))
-        missing = [spec for spec in specs if not self._preview_cache_is_complete(spec[2], spec[3], spec[1])]
+            spec = (start, duration, folder / "preview.mp4", folder / "preview.complete.json", payload)
+            specs.append(spec)
+            if not ready:
+                folder.mkdir(parents=True, exist_ok=True)
+                missing.append(spec)
         logging.getLogger(__name__).info("preview mask_chunks total=%d render=%d reused=%d",
                                          len(specs), len(missing), len(specs) - len(missing))
         span = .86 / max(1, len(missing))
@@ -1464,8 +1475,8 @@ class EditorPreviewController:
                         str(concat_path),
                         "-c",
                         "copy",
-                        "-movflags",
-                        "+faststart",
+                        # A local proxy is opened only after atomic publication.
+                        # It does not need a second full-file pass to move the MP4 index.
                         str(staged_output),
                     ],
                     stdout=subprocess.PIPE,

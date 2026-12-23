@@ -597,6 +597,8 @@ def detect_original_subtitle_region(
     temp_dir: str,
     video_id: str,
     progress_callback: Callable[[int, int], None] | None = None,
+    *,
+    source_observation: str = "",
 ) -> dict | None:
     """Sample the full frame and return a region suitable for final rendering.
 
@@ -607,7 +609,8 @@ def detect_original_subtitle_region(
     source_state = _source_state(video_path)
     try:
         cached = json.loads(cache_path.read_text(encoding="utf-8"))
-        if cached.get("version") == DETECTOR_CACHE_VERSION and cached.get("source") == source_state:
+        if (cached.get("version") == DETECTOR_CACHE_VERSION and cached.get("source") == source_state
+                and (not source_observation or cached.get("source_observation") == source_observation)):
             return cached.get("region")
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass
@@ -668,6 +671,8 @@ def detect_original_subtitle_region(
     if _source_state(video_path) != source_state:
         raise RuntimeError("Source video changed during original subtitle detection.")
     payload = {"version": DETECTOR_CACHE_VERSION, "source": source_state, "region": region}
+    if source_observation:
+        payload["source_observation"] = source_observation
     atomic_json(cache_path, payload)
     elapsed = time.monotonic() - scan_started
     if region:

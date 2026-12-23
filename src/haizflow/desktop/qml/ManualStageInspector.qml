@@ -27,6 +27,9 @@ InspectorPanel {
     property var subtitleDrafts: ({})
     property var ocrRegionDraft: null
     property var ocrLayers: []
+    property string ocrOwner: ""
+    signal ocrBlurPreviewed(string clipId, int strength)
+    signal ocrBlurCommitted(string clipId, int strength)
     property bool maskLayerEnabled: false
     signal maskLayerRequested(string mode)
     property var selectedOcrLayer: ({})
@@ -44,7 +47,7 @@ InspectorPanel {
     readonly property var toolState: currentStage === 7
         ? ({label: qsTr("Watermark"), state: "ready", canRun: false})
         : currentStage >= 0 && currentStage < toolModel.length
-        ? Object.assign({}, toolModel[currentStage], currentStage === 3 ? {label: qsTr("Che phụ đề")} : {}) : ({
+        ? Object.assign({}, toolModel[currentStage], currentStage === 3 ? {label: qsTr("Vùng phụ đề")} : {}) : ({
             "label": "", "state": "blocked", "canRun": false,
             "blockedReason": "", "cacheHit": false, "progress": 0
         })

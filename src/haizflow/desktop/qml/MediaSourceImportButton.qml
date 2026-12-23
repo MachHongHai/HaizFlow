@@ -62,15 +62,15 @@ StudioButton {
         }
 
         AppMenuItem {
-            text: qsTr("Thư viện")
-            iconGlyph: "\uE8B7"
-            onTriggered: libraryPicker.pick()
-        }
-
-        AppMenuItem {
             text: qsTr("Liên kết")
             iconGlyph: "\uE71B"
             onTriggered: root.linkRequested()
+        }
+
+        AppMenuItem {
+            text: qsTr("Thư viện")
+            iconGlyph: "\uE8B7"
+            onTriggered: libraryPicker.pick()
         }
 
         AppMenuItem {

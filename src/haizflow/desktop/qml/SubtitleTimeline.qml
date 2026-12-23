@@ -8,6 +8,7 @@ import "TimelineViewport.js" as TimelineViewport
 import "TimelineTrackLayout.js" as TrackLayout
 import "PositionKeyframes.js" as PositionKeyframes
 import "EditorTimecode.js" as EditorTimecode
+import "OcrLayerLabels.js" as OcrLabels
 
 Rectangle {
     id: root
@@ -429,17 +430,21 @@ Rectangle {
             || (clip.kind === "video" && Boolean(metadata.has_audio) && !metadata.audio_detached);
     }
 
+    function maskMode(track) {
+        const clip = (root.clipsByTrack[track.track_id] || [])[0];
+        return track.ocrMode || (clip && (clip.metadata || {}).removal_mode)
+            || (track.track_id === "ocr-source" ? "keep" : "blur");
+    }
+
     function layerTitle(track) {
         if (track.track_id === "overlays")
             return qsTr("Watermark");
         if (track.track_id === "titles")
             return qsTr("Chữ");
         const name = I18n.progressDetail(String(track.name || ""));
-        if (!root.quickActions || track.kind !== "ocr" || track.track_id === "ocr-source")
+        if (!root.quickActions || track.kind !== "ocr")
             return name;
-        const clip = (root.clipsByTrack[track.track_id] || [])[0];
-        return clip && (clip.metadata || {}).removal_mode === "patch"
-            ? qsTr("Vá nền · %1").arg(name) : qsTr("Làm mờ · %1").arg(name);
+        return OcrLabels.title(maskMode(track), name, track.track_id === "ocr-source");
     }
 
     function groupLabel(id) {
@@ -448,7 +453,7 @@ Rectangle {
         case "visual": return qsTr("Hình & chữ");
         case "dialogue": return qsTr("Lời thoại");
         case "audio": return qsTr("Âm thanh");
-        case "mask": return qsTr("Vùng che phụ đề");
+        case "mask": return qsTr("Vùng phụ đề");
         default: return "";
         }
     }
@@ -1149,7 +1154,6 @@ Rectangle {
                                 : layerTrack.trackId === "overlays" ? "image"
                                 : layerTrack.trackId === "result" ? "play"
                                 : kind === "music" || kind === "source_audio" ? "audio"
-                                : layerTrack.trackId === "ocr-source" ? "filter"
                                 : kind === "ocr" ? "hide" : "image"
                             removableLayer: kind === "ocr" && layerTrack.trackId !== "ocr-source"
                             showLayerGrip: layerTrack.stackOrder >= 0
@@ -1273,6 +1277,8 @@ Rectangle {
                                     anchors.rightMargin: Theme.space8
                                     text: layerTrack.trackId === "result"
                                         ? qsTr("Đoạn %1").arg(root.editorClips.filter(clip => String(clip.kind) === "result").findIndex(clip => String(clip.clip_id) === editorClip.clipId) + 1)
+                                        : root.quickActions && layerTrack.clipRole === "mask"
+                                        ? OcrLabels.treatment(root.maskMode(layerTrack.modelData))
                                         : I18n.progressDetail(String(editorClip.modelData.name || ""))
                                     color: Theme.text
                                     font.family: Theme.fontFamily

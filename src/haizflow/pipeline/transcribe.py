@@ -7,6 +7,7 @@ import tempfile
 import threading
 import math
 import unicodedata
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 
 from haizflow.config import HF_HOME, MODELS_DIR
@@ -979,13 +980,42 @@ def _resolve_context_alignments(groups: list[tuple[list[dict], list[dict] | None
     accepted = [candidate for _source, candidate in groups]
     while True:
         check_cancellation(video_id)
+        # A sentence outside the candidate window cannot introduce an overlap.
+        # Snapshot once per rejection round, then use the original iteration
+        # order for the exact boundary checks and diagnostics.
+        ordered = [
+            (float(segment.get("start", 0.0)), float(segment.get("end", segment.get("start", 0.0))),
+             index, segment)
+            for index, (original, _candidate) in enumerate(groups)
+            for segment in (accepted[index] or original)
+        ]
+        indexed = all(math.isfinite(start) and math.isfinite(end) for start, end, _, _ in ordered)
+        if indexed:
+            by_start = sorted(enumerate(ordered), key=lambda item: item[1][0])
+            starts = [row[0] for _, row in by_start]
+            max_ends = []
+            latest = -math.inf
+            for _, row in by_start:
+                latest = max(latest, row[1])
+                max_ends.append(latest)
         rejected = []
         for index, (source, _candidate) in enumerate(groups):
             candidate = accepted[index]
             if candidate is None:
                 continue
-            neighbours = [segment for other, (original, _aligned) in enumerate(groups)
-                          if other != index for segment in (accepted[other] or original)]
+            bounds = [(float(aligned.get("start", item.get("start", 0.0))),
+                       float(aligned.get("end", item.get("end", item.get("start", 0.0)))))
+                      for item, aligned in zip(source, candidate)]
+            if indexed and bounds and all(math.isfinite(a) and math.isfinite(b) for a, b in bounds):
+                start = min(a for a, _ in bounds)
+                end = max(b for _, b in bounds)
+                left = bisect_right(max_ends, start)
+                right = bisect_left(starts, end)
+                neighbours = [ordered[pos][3] for pos in sorted(
+                    pos for pos, row in by_start[left:right] if row[1] > start and row[2] != index
+                )]
+            else:
+                neighbours = [segment for _, _, owner, segment in ordered if owner != index]
             detail = _alignment_intrusion_detail(source, candidate, neighbours)
             if detail:
                 rejected.append(index)

@@ -3,6 +3,7 @@ import math
 import shutil
 import subprocess
 import tempfile
+from collections import OrderedDict
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +14,8 @@ from haizflow.config import BIN_DIR
 
 
 _PROBE_BATCH = local()
+_SOURCE_VALIDATION: OrderedDict[tuple, bool] = OrderedDict()
+_SOURCE_VALIDATION_LOCK = Lock()
 
 
 @contextmanager
@@ -252,6 +255,39 @@ def inspect_preview_media(media_path: str, *, timeout_seconds: float = 15.0) -> 
     return duration, streams
 
 
+def prime_video_probe(media_path: str, *, timeout_seconds: float = 15.0) -> None:
+    """Fill the existing per-render probe cache with one ffprobe invocation."""
+    observations, key = _probe_key("dimensions", media_path, timeout_seconds)
+    if observations is None or (key is not None and key in observations
+                                and ("duration", *key[1:]) in observations
+                                and ("streams", *key[1:]) in observations):
+        return
+    try:
+        raw = subprocess.run(
+            [_binary("ffprobe"), "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type,width,height", "-of", "json", media_path],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=max(1.0, float(timeout_seconds)), check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        payload = json.loads(raw.stdout)
+        streams = payload.get("streams", [])
+        video = next((row for row in streams if row.get("codec_type") == "video"), {})
+        dimensions = int(video.get("width", 0)), int(video.get("height", 0))
+        duration = float(payload.get("format", {}).get("duration", 0))
+        types = {str(row.get("codec_type", "")) for row in streams if row.get("codec_type")}
+    except (OSError, subprocess.SubprocessError, AttributeError, TypeError, ValueError):
+        return  # The normal consumer reports its existing diagnostic.
+    if key is None or key != _probe_key("dimensions", media_path, timeout_seconds)[1]:
+        return
+    if min(dimensions) > 0:
+        observations[key] = dimensions
+    if math.isfinite(duration) and duration > 0:
+        observations[("duration", *key[1:])] = duration
+    if types:
+        observations[("streams", *key[1:])] = frozenset(types)
+
+
 def get_video_dimensions(video_path: str, *, timeout_seconds: float = 15.0) -> tuple[int, int]:
     """Return the first video stream dimensions for subtitle positioning and crop math."""
     observations, key = _probe_key("dimensions", video_path, timeout_seconds)
@@ -284,6 +320,9 @@ def get_video_dimensions(video_path: str, *, timeout_seconds: float = 15.0) -> t
 
 def get_media_stream_types(media_path: str, *, timeout_seconds: float = 15.0) -> set[str]:
     """Return codec stream types from a bounded ffprobe call."""
+    observations, key = _probe_key("streams", media_path, timeout_seconds)
+    if observations is not None and key in observations:
+        return set(observations[key])
     try:
         result = subprocess.run(
             [
@@ -314,7 +353,7 @@ def get_media_stream_types(media_path: str, *, timeout_seconds: float = 15.0) ->
         return set()
 
 
-def validate_video_integrity(video_path: str, *, timeout_seconds: float = 900.0) -> None:
+def validate_video_integrity(video_path: str, *, timeout_seconds: float = 900.0, reuse_source: bool = False) -> None:
     """Scan every input packet so truncated videos cannot produce frozen-tail exports.
 
     Container metadata can advertise the original duration even when a file was
@@ -326,6 +365,16 @@ def validate_video_integrity(video_path: str, *, timeout_seconds: float = 900.0)
     path = str(Path(video_path).resolve())
     if not Path(path).is_file() or Path(path).stat().st_size <= 0:
         raise RuntimeError(f"The source video is missing or empty: {path}")
+    if reuse_source:
+        from haizflow.utils.file_observation import change_identity
+
+        identity = change_identity(path)
+        cache_key = (path, identity, _binary("ffmpeg")) if identity is not None else None
+        if cache_key is not None:
+            with _SOURCE_VALIDATION_LOCK:
+                if cache_key in _SOURCE_VALIDATION:
+                    _SOURCE_VALIDATION.move_to_end(cache_key)
+                    return
     try:
         result = subprocess.run(
             [
@@ -367,3 +416,11 @@ def validate_video_integrity(video_path: str, *, timeout_seconds: float = 900.0)
             "The source video is incomplete or corrupted. Import or download it again before processing."
             + (f" FFmpeg: {detail}" if detail else "")
         )
+    if reuse_source and cache_key is not None:
+        if change_identity(path) != identity:
+            raise RuntimeError("The source video changed during validation. Try processing it again.")
+        with _SOURCE_VALIDATION_LOCK:
+            _SOURCE_VALIDATION[cache_key] = True
+            _SOURCE_VALIDATION.move_to_end(cache_key)
+            while len(_SOURCE_VALIDATION) > 64:
+                _SOURCE_VALIDATION.popitem(last=False)

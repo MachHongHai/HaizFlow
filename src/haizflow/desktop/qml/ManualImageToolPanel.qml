@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import "."
 import "EditorTimecode.js" as Timecode
+import "OcrLayerLabels.js" as OcrLabels
 
 ColumnLayout {
     property var inspector
@@ -19,6 +20,10 @@ ColumnLayout {
     readonly property string draftTreatment: String(inspector.ocrModeDrafts[clipId] || appliedTreatment)
     readonly property bool editable: inspector.editable && !inspector.taskQueued
     readonly property bool hasDraft: inspector.ocrRegionDraft !== null || draftTreatment !== appliedTreatment
+    readonly property int blurStrength: Number(selectedLayer.blur_strength ?? 100)
+    readonly property string owner: inspector.ocrOwner
+    readonly property bool canAdjustBlur: editable && !selectedLayer.locked
+        && selectedLayer.visible !== false && !selectedLayer.pending && !!selectedLayer.clip_id
 
     function applyTreatment() {
         if (selectedLayer.locked)
@@ -34,7 +39,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.space8
 
-        SettingLabel { text: qsTr("Lớp che") }
+        SettingLabel { text: qsTr("Vùng phụ đề") }
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.space8
@@ -50,7 +55,7 @@ ColumnLayout {
                 id: addLayer
                 objectName: "addOcrLayerButton"
                 iconName: "add"
-                toolTipText: qsTr("Thêm lớp che")
+                toolTipText: qsTr("Thêm vùng phụ đề")
                 showToolTip: true
                 enabled: imagePane.editable && imagePane.inspector.maskLayerEnabled
                 property bool menuWasOpen: false
@@ -81,21 +86,70 @@ ColumnLayout {
     ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.space8
-        SettingLabel { text: qsTr("Cách che") }
+        SettingLabel { text: qsTr("Cách xử lý") }
         SegmentedControl {
             objectName: "ocrTreatmentSelector"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             enabled: imagePane.editable && !imagePane.selectedLayer.locked
-            options: (imagePane.primary ? [{label: qsTr("Giữ nguyên"), value: "keep"}] : []).concat([
-                {label: qsTr("Làm mờ"), value: "blur"},
-                {label: qsTr("Vá nền"), value: "patch"}
+            options: (imagePane.primary ? [{label: OcrLabels.treatment("keep"), value: "keep"}] : []).concat([
+                {label: OcrLabels.treatment("blur"), value: "blur"},
+                {label: OcrLabels.treatment("patch"), value: "patch"}
             ])
             currentValue: imagePane.draftTreatment
             onActivated: mode => imagePane.inspector.ocrModeDraftRequested(imagePane.clipId, mode)
         }
-        Text {
+        RowLayout {
+            visible: blurStrengthSlider.visible
             Layout.fillWidth: true
+            SettingLabel { text: qsTr("Độ mờ"); Layout.fillWidth: true }
+            Text {
+                text: qsTr("%1%").arg(blurStrengthSlider.pressed ? blurStrengthSlider.adjustedStrength : imagePane.blurStrength)
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: TypeScale.metadata
+            }
+        }
+        AppSlider {
+            id: blurStrengthSlider
+            objectName: "ocrBlurStrengthSlider"
+            Layout.fillWidth: true
+            visible: imagePane.draftTreatment === "blur" && imagePane.appliedTreatment === "blur"
+                && !imagePane.selectedLayer.pending && Number((imagePane.selectedLayer.region || {}).width_percent || 0) > 0
+            enabled: imagePane.canAdjustBlur
+            from: 10
+            to: 200
+            stepSize: 1
+            live: false
+            value: imagePane.blurStrength
+            Accessible.name: qsTr("Độ mờ")
+            readonly property int adjustedStrength: Math.round(valueAt(position))
+            property string gestureOwner: ""
+            property string gestureClip: ""
+
+            onMoved: {
+                if (!visible || !enabled)
+                    return;
+                if (!pressed)
+                    imagePane.inspector.ocrBlurCommitted(imagePane.clipId, adjustedStrength);
+                else if (gestureOwner === imagePane.owner && gestureClip === imagePane.clipId)
+                    imagePane.inspector.ocrBlurPreviewed(gestureClip, adjustedStrength);
+            }
+            onPressedChanged: {
+                if (pressed) {
+                    gestureOwner = imagePane.owner;
+                    gestureClip = imagePane.clipId;
+                } else if (gestureOwner === imagePane.owner && gestureClip === imagePane.clipId) {
+                    if (visible && enabled && adjustedStrength !== imagePane.blurStrength)
+                        imagePane.inspector.ocrBlurCommitted(gestureClip, adjustedStrength);
+                    imagePane.inspector.ocrBlurPreviewed(gestureClip, 0);
+                }
+            }
+        }
+        Text {
+            objectName: "ocrTreatmentHint"
+            Layout.fillWidth: true
+            visible: !blurStrengthSlider.visible
             text: (imagePane.selectedLayer.motion_points || []).length && imagePane.draftTreatment === imagePane.appliedTreatment
                 ? qsTr("Tua tới mốc khác rồi kéo khung để tạo chuyển động. Xem trước cập nhật khi thả.")
                 : imagePane.selectedLayer.live_blur && imagePane.draftTreatment === "blur"

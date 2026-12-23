@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "."
+import "OcrLayerLabels.js" as OcrLabels
 
 RowLayout {
     id: root
@@ -25,8 +26,7 @@ RowLayout {
             const name = I18n.progressDetail(String(layer.name || ""));
             const mode = String(layer.clip_id) === root.selectedId && root.selectedTreatment
                 ? root.selectedTreatment : layer.mode;
-            const treatment = mode === "patch" ? qsTr("Vá nền") : qsTr("Làm mờ");
-            return {label: layer.primary ? qsTr("Vùng nhận diện") : qsTr("%1 · %2").arg(treatment).arg(name),
+            return {label: OcrLabels.title(mode, name, layer.primary),
                 value: String(layer.clip_id)};
         })
         currentIndex: root.layers.findIndex(function(layer) { return String(layer.clip_id) === root.selectedId; })

@@ -1014,7 +1014,7 @@ class ManualPreviewAudioController(QObject):
 
         files = dict(video.files or {})
         if (active_voice or files.get("background_music") or files.get("background_audio")
-                or (video.enable_audio_separation and (files.get("assembly_audio_bed")
+                or (getattr(video, "enable_audio_separation", True) and (files.get("assembly_audio_bed")
                     or (getattr(video, "active_artifacts", {}) or {}).get("separation")))):
             return ""
         if document:
@@ -1041,8 +1041,13 @@ class ManualPreviewAudioController(QObject):
         return path if path and Path(path).is_file() else ""
 
     def _use_streaming_source(self, path, video, document):
-        stat = Path(path).stat()
-        identity = (path, stat.st_size, stat.st_mtime_ns)
+        from haizflow.utils.file_observation import change_identity
+
+        observed = change_identity(path)
+        if observed is None:
+            stat = Path(path).stat()
+            observed = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        identity = (path, *observed)
         if self._native_identity != identity:
             self._generation += 1
             self._cancel_decode()

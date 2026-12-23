@@ -108,7 +108,8 @@ class ManualPreviewCompositionController(QObject):
 
                     clip_width, clip_height = title_dimensions
                     style = canvas_style(style, clip_width, clip_height)
-                key = sprite_key(clip.name, style, clip_width, clip_height) if style else ""
+                design = str(clip.metadata.get("title_preset") or "") if clip.track_id == "titles" else ""
+                key = sprite_key(clip.name, style, clip_width, clip_height, design) if style else ""
                 payload = {
                     **clip.model_dump(exclude={"transform", "keyframes"}),
                     "asset": asset_payload,
@@ -158,7 +159,8 @@ class ManualPreviewCompositionController(QObject):
                         )
                     else:
                         self._request_sprite(key, clip.name, style,
-                                             payload["referenceWidth"], payload["referenceHeight"])
+                                             payload["referenceWidth"], payload["referenceHeight"],
+                                             str(clip.metadata.get("title_preset") or "") if clip.track_id == "titles" else "")
                 overlays.append(
                     {
                         **payload,
@@ -186,13 +188,13 @@ class ManualPreviewCompositionController(QObject):
             self.overlaysChanged.emit()
         self.frameChanged.emit()
 
-    def _request_sprite(self, key, text, style, width, height) -> None:
+    def _request_sprite(self, key, text, style, width, height, design="") -> None:
         if self._closed or key in self._sprite_pending:
             return
         self._sprite_pending.add(key)
 
         def render():
-            return render_text_overlay_sprite(text, style, width, height)
+            return render_text_overlay_sprite(text, style, width, height, design)
 
         future = self._sprite_executor.submit(render)
 

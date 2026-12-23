@@ -40,6 +40,7 @@ ApplicationWindow {
     readonly property string routePublishWorkspace: "publish-workspace"
     readonly property string routeLibrary: "media-library"
     property string currentRoute: routeHome
+    property var startupShopCatalog: null
     property string workspaceReturnRoute: routeHome
     property var routeHistory: [routeHome]
     property int routeHistoryIndex: 0
@@ -67,7 +68,8 @@ ApplicationWindow {
     readonly property bool routeCanGoBack: routeHistoryIndex > 0
     readonly property bool routeCanGoForward: routeHistoryIndex < routeHistory.length - 1
     readonly property bool projectWorkspaceVisible: currentRoute === routeSingleWorkspace || currentRoute === routeManualWorkspace || currentRoute === routeBatchWorkspace || currentRoute === routeBatchVideo || currentRoute === routeDownloadWorkspace || currentRoute === routePublishWorkspace
-    readonly property bool globalNavigationBlocked: settingsLeaveDialog.visible || lazyDialogVisible(projectSetupDialogLoader) || lazyDialogVisible(urlImportDialogLoader) || lazyDialogVisible(downloadProjectSourceDialogLoader) || lazyDialogVisible(batchSettingsDialogLoader) || lazyDialogVisible(translationReviewDialogLoader) || lazyDialogVisible(aboutDialogLoader) || lazyDialogVisible(copyrightDialogLoader) || appAlertDialog.visible || modelSetupOverlayLoader.active
+    readonly property bool otherDialogVisible: settingsLeaveDialog.visible || lazyDialogVisible(projectSetupDialogLoader) || lazyDialogVisible(urlImportDialogLoader) || lazyDialogVisible(downloadProjectSourceDialogLoader) || lazyDialogVisible(batchSettingsDialogLoader) || lazyDialogVisible(translationReviewDialogLoader) || lazyDialogVisible(aboutDialogLoader) || lazyDialogVisible(copyrightDialogLoader) || appAlertDialog.visible || modelSetupOverlayLoader.active
+    readonly property bool globalNavigationBlocked: otherDialogVisible || startupShopOffer.dialogVisible
     readonly property bool downloadCanGoBack: routeHost.downloadCanGoBack
     readonly property bool downloadCanGoForward: routeHost.downloadCanGoForward
     readonly property bool canNavigateBack: !globalNavigationBlocked && (downloadCanGoBack || routeCanGoBack)
@@ -293,6 +295,13 @@ ApplicationWindow {
         id: settingsLeaveDialog
         generalPage: routeHost.settingsWorkspace ? routeHost.settingsWorkspace.generalPage : null
         canApply: !AppController.isProcessing
+    }
+
+    StartupShopOffer {
+        id: startupShopOffer
+        catalog: root.startupShopCatalog
+        startupPage: root.currentRoute === root.routeHome
+        canOpen: root.active && !root.otherDialogVisible && !appConfirmationDialog.visible
     }
 
     LazyDialogLoader {

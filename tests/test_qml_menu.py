@@ -543,6 +543,12 @@ ApplicationWindow {{
             self.app.processEvents()
 
     def test_auto_export_requires_confirmation_and_keeps_selected_preset(self):
+        self._check_auto_processing_mode(reuse=False)
+
+    def test_auto_export_passes_reuse_only_when_chosen(self):
+        self._check_auto_processing_mode(reuse=True)
+
+    def _check_auto_processing_mode(self, *, reuse):
         if os.name == "nt":
             for filename in ("SegUIVar.ttf", "segoeui.ttf", "segmdl2.ttf"):
                 QFontDatabase.addApplicationFont("C:/Windows/Fonts/" + filename)
@@ -558,12 +564,13 @@ ApplicationWindow {{
         readonly property bool videoExportBusy: false
         property string operation: ""
         property string chosenPreset: ""
+        property bool reusesPrevious: false
         function manualExportSettings() {{
             return {{videoId: "auto-video", preset: "720p", ready: false,
                 presets: [{{value: "source", label: "Theo nguồn"}}, {{value: "720p", label: "HD 720p"}}]}};
         }}
-        function processVideoTo(id, preset, destination, overwrite) {{
-            operation = "process"; chosenPreset = preset; return true;
+        function processVideoTo(id, preset, destination, overwrite, reuse) {{
+            operation = "process"; chosenPreset = preset; reusesPrevious = reuse === true; return true;
         }}
         function exportVideoTo(id, preset, destination, overwrite) {{
             operation = "export"; chosenPreset = preset; return true;
@@ -582,6 +589,11 @@ ApplicationWindow {{
             dialog = window.findChild(QObject, "exportDialog")
             fake = window.findChild(QObject, "exportController")
             confirm = window.findChild(QQuickItem, "confirmVideoExport")
+            mode = window.findChild(QQuickItem, "exportProcessingMode")
+            self.assertEqual(mode.property("currentIndex"), 0)
+            if reuse:
+                mode.setProperty("currentIndex", 1)
+            self.assertEqual(dialog.property("reuseUnchanged"), reuse)
             self.assertEqual(fake.property("operation"), "")
             self.assertEqual(dialog.property("title"), "Xử lý và xuất video")
             self.assertTrue(confirm.property("enabled"))
@@ -594,6 +606,7 @@ ApplicationWindow {{
             QTest.qWait(90)  # Acknowledge first, then dispatch the captured export action.
             self.assertEqual(fake.property("operation"), "process")
             self.assertEqual(fake.property("chosenPreset"), "720p")
+            self.assertEqual(fake.property("reusesPrevious"), reuse)
         finally:
             window.close()
             window.deleteLater()
@@ -1033,7 +1046,8 @@ ApplicationWindow {{
         self.assertNotIn("SpinBox", editor)
         self.assertIn("WheelHandler", timeline)
         self.assertIn("target: null", timeline)
-        self.assertIn("interactive: !root.editingClip", timeline)
+        self.assertIn("timelineGestureActive: editingClip", timeline)
+        self.assertIn("interactive: !root.timelineGestureActive", timeline)
         self.assertIn("preventStealing: true", timeline)
         self.assertIn("function zoomAt", timeline)
         self.assertNotIn("function resetZoom", timeline)
@@ -1562,9 +1576,9 @@ ApplicationWindow {{
         self.assertIn("AppController.selectedInputSource", source_panel)
         self.assertIn("requestDownloadProjectImport", batch_page)
         self.assertIn("MediaSourceImportButton", batch_page)
-        self.assertIn('qsTr("Tệp")', import_button)
-        self.assertIn('qsTr("Liên kết")', import_button)
-        self.assertIn('qsTr("Từ dự án tải xuống")', import_button)
+        entries = [import_button.index(f'text: qsTr("{label}")')
+                   for label in ("Tệp", "Liên kết", "Thư viện", "Từ dự án tải xuống")]
+        self.assertEqual(entries, sorted(entries))
         self.assertIn("AppController.downloadProjectSourceModel", dialog)
         self.assertIn("AppController.importSelectedDownloadProjectVideos", dialog)
 

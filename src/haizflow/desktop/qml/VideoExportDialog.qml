@@ -13,6 +13,7 @@ AppDialog {
     property bool processBeforeExport: false
     property bool batchMode: false
     property var timelineRange: null
+    readonly property bool reuseUnchanged: processBeforeExport && processingMode.currentValue === "reuse"
     readonly property bool canExportAudio: !root.batchMode && !root.processBeforeExport && !!root.configuration.audioAvailable
     readonly property bool audioOnly: root.canExportAudio && exportFormat.currentValue === "wav"
     readonly property bool targetExportActive: (root.controller.videoExportJobs || []).some(job =>
@@ -32,6 +33,7 @@ AppDialog {
             return;
         batchMode = false;
         processBeforeExport = processFirst;
+        processingMode.currentIndex = 0;
         configuration = settings;
         exportFormat.currentIndex = 0;
         timelineRange = requestedRange || null;
@@ -49,6 +51,7 @@ AppDialog {
     function openForBatch(processFirst = true) {
         batchMode = true;
         processBeforeExport = processFirst;
+        processingMode.currentIndex = 0;
         configuration = controller.batchExportSettings();
         exportFormat.currentIndex = 0;
         timelineRange = null;
@@ -71,13 +74,20 @@ AppDialog {
             && request.projectKey === root.configuration.projectKey
             && request.destination === root.destination && request.preset === quality.currentValue
             && request.process === root.processBeforeExport
+            && request.reuseUnchanged === root.reuseUnchanged
             && request.videoIds.length === batchScope.targetIds.length
             && request.videoIds.every((id, index) => id === batchScope.targetIds[index]);
     }
     function startBatchRequest(request, conflicts) {
-        if (root.matchesBatchRequest(request) && root.controller.processBatchTo(request.projectKey,
-                request.videoIds, request.preset, request.destination, Object.keys(conflicts).length > 0,
-                request.process, conflicts)) {
+        if (!root.matchesBatchRequest(request))
+            return;
+        const overwrite = Object.keys(conflicts).length > 0;
+        const started = request.reuseUnchanged
+            ? root.controller.processBatchTo(request.projectKey, request.videoIds, request.preset,
+                request.destination, overwrite, request.process, conflicts, true)
+            : root.controller.processBatchTo(request.projectKey, request.videoIds, request.preset,
+                request.destination, overwrite, request.process, conflicts);
+        if (started) {
             root.close();
         }
     }
@@ -90,6 +100,20 @@ AppDialog {
             visible: root.batchMode
             Layout.fillWidth: true
             videos: root.configuration.videos || []
+        }
+        FormSection {
+            Layout.fillWidth: true
+            visible: root.processBeforeExport
+            title: qsTr("Cách xử lý")
+            StudioComboBox {
+                id: processingMode
+                objectName: "exportProcessingMode"
+                Layout.fillWidth: true
+                textRole: "label"
+                valueRole: "value"
+                model: [{value: "fresh", label: qsTr("Chạy lại từ đầu")},
+                        {value: "reuse", label: qsTr("Chỉ xử lý phần thay đổi")}]
+            }
         }
         AppDialog {
             id: replaceBatchFiles
@@ -273,6 +297,7 @@ AppDialog {
                 && (root.batchMode || (!root.controller.isSelectedVideoProcessing
                     && !root.controller.isSelectedVideoQueued))
             actionContext: ({ batch: root.batchMode, process: root.processBeforeExport,
+                reuseUnchanged: root.reuseUnchanged,
                 audio: root.audioOnly,
                 projectKey: root.configuration.projectKey || "", videoIds: batchScope.targetIds.slice(),
                 videoId: root.configuration.videoId || "", preset: quality.currentValue,
@@ -281,6 +306,7 @@ AppDialog {
             onExecute: context => {
                 if (!context || context.videoId !== (root.configuration.videoId || "")
                         || context.audio !== root.audioOnly || context.destination !== root.destination
+                        || context.reuseUnchanged !== root.reuseUnchanged
                         || context.projectKey !== (root.configuration.projectKey || ""))
                     return;
                 if (context.batch) {
@@ -302,7 +328,9 @@ AppDialog {
                         context.segmentId, context.timelineRange ? context.timelineRange.startMs : -1,
                         context.timelineRange ? context.timelineRange.endMs : -1, context.sourceGeneration)
                     : context.process
-                    ? root.controller.processVideoTo(context.videoId, context.preset, context.destination, context.overwrite)
+                    ? (context.reuseUnchanged
+                        ? root.controller.processVideoTo(context.videoId, context.preset, context.destination, context.overwrite, true)
+                        : root.controller.processVideoTo(context.videoId, context.preset, context.destination, context.overwrite))
                     : context.segmentId === "@range" && context.timelineRange
                     ? root.controller.exportManualRangeTo(context.videoId, context.preset, context.destination,
                         context.overwrite, context.timelineRange.startMs, context.timelineRange.endMs, context.sourceGeneration)

@@ -1,7 +1,10 @@
 import subprocess
+from base64 import b64decode
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from haizflow.desktop.qml_controller import HaizFlowController
 from haizflow.pipeline.sequence_compiler import _active_overlays, apply_overlays
@@ -56,7 +59,36 @@ def test_previously_applied_title_remains_editable_in_the_project():
     assert clip.name == "Tên mới"
 
 
-@pytest.mark.parametrize("offset,preset", [(0, "plain"), (.2, "plain"), (0, "badge"), (.2, "badge")])
+def test_opening_templates_share_artwork_between_panel_and_video(tmp_path, monkeypatch):
+    from haizflow.pipeline import text_overlay_sprite
+
+    monkeypatch.setattr(text_overlay_sprite, "RUNTIME_DATA_DIR", str(tmp_path))
+    collection = manual_titles.template_catalog(True)
+    assert len(collection) == 6
+    assert len({item["art"] for item in collection}) == len(collection)
+    assert manual_titles.template_catalog(False)[0]["example"] == "Part 1"
+    doc = document()
+    for option in collection:
+        data = {"text": "Phần 2\nBí mật của đêm", "preset": option["key"], "size": option["size"],
+                "color": option["foreground"], "start_ms": 200, "end_ms": 1500}
+        clip_id = manual_titles.put_title(doc, data)
+        reopened = EditorDocument.model_validate_json(doc.model_dump_json())
+        clip = editor_documents.clip_by_id(reopened, clip_id)
+        settings = manual_titles.title_payload(reopened, clip)
+        assert settings.text == data["text"] and settings.preset == option["key"]
+        dimensions = manual_titles.DRAFT_PREVIEW_CANVAS
+        style = manual_titles.canvas_style(editor_documents.resolved_text_style(reopened, clip), *dimensions)
+        assert style.font_family == option["font"]
+        sprite = text_overlay_sprite.render_text_overlay_sprite(clip.name, style, *dimensions, settings.preset)
+        draft = manual_titles.draft_preview(settings.model_dump())
+        with Image.open(BytesIO(b64decode(draft.split(",", 1)[1]))) as draft_image, Image.open(sprite["path"]) as image:
+            assert draft_image.size == image.size
+            assert draft_image.tobytes() == image.tobytes()
+            assert image.getchannel("A").getextrema()[0] == 0
+
+
+@pytest.mark.parametrize("offset,preset", [(0, "plain"), (.2, "plain"), (0, "badge"), (.2, "badge"),
+                                           (.2, "film_open"), (0, "retro_ticket")])
 def test_ffmpeg_title_renders_only_inside_its_window(tmp_path, monkeypatch, offset, preset):
     from haizflow.pipeline import text_overlay_sprite
     from haizflow.pipeline.process_registry import clean_video, start_video
@@ -67,9 +99,10 @@ def test_ffmpeg_title_renders_only_inside_its_window(tmp_path, monkeypatch, offs
                     "color=black:s=320x240:r=25:d=1.4", "-c:v", "libx264", str(source)],
                    check=True, capture_output=True)
     doc = document(1400)
+    color = "#FFFFFF" if preset == "plain" else manual_titles.INTRO_TEMPLATES.get(
+        preset, {}).get("foreground", "#20150A")
     manual_titles.put_title(doc, {"text": "PHẦN 2", "start_ms": 400, "end_ms": 900,
-                                  "x": 50, "y": 20, "size": 125, "preset": preset,
-                                  "color": "#FFFFFF" if preset == "plain" else "#20150A"})
+                                  "x": 50, "y": 20, "size": 125, "preset": preset, "color": color})
     process_id = f"title-{offset}"
     start_video(process_id)
     try:

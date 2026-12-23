@@ -2611,8 +2611,11 @@ class HaizFlowController(QObject):
         notice = getattr(self, "_project_failure_notice", None)
         if notice is not None:
             notice.observe(self._selected_video_snapshot)
+        HaizFlowController._notify_ocr_layers(self, self._selected_video_id)
+
+    def _notify_ocr_layers(self, video_id):
         editor = getattr(self, "_manual_editor_document", None)
-        if editor is not None and editor.video_id == self._selected_video_id:
+        if editor is not None and editor.video_id == video_id:
             editor.ocrLayersChanged.emit()
 
     def _selected_video(self):
@@ -4906,10 +4909,14 @@ class HaizFlowController(QObject):
             self.autoProcessingRequested.emit()
 
     @Slot(str, str, str, bool, result=bool)
-    def processVideoTo(self, video_id, preset, destination, overwrite):
+    @Slot(str, str, str, bool, bool, result=bool)
+    def processVideoTo(self, video_id, preset, destination, overwrite, reuse_unchanged=False):
         if str(video_id) != str(self._selected_video_id or ""):
             return False
-        started = self._video_exports.start(video_id, preset, destination, overwrite=overwrite, process=True)
+        started = self._video_exports.start(
+            video_id, preset, destination, overwrite=overwrite, process=True,
+            **({"reuse_unchanged": True} if reuse_unchanged else {}),
+        )
         if started:
             self.videoExportStarted.emit()
         return started
@@ -5048,10 +5055,13 @@ class HaizFlowController(QObject):
         return self._video_exports.batch_destination_conflicts(str(project_key), list(video_ids), str(directory))
 
     @Slot(str, "QVariantList", str, str, bool, bool, "QVariantMap", result=bool)
-    def processBatchTo(self, project_key, video_ids, preset, directory, overwrite, process, confirmed_conflicts=None):
+    @Slot(str, "QVariantList", str, str, bool, bool, "QVariantMap", bool, result=bool)
+    def processBatchTo(self, project_key, video_ids, preset, directory, overwrite, process, confirmed_conflicts=None,
+                       reuse_unchanged=False):
         started = self._video_exports.start_batch_to(
             str(project_key), list(video_ids), str(preset), str(directory), overwrite=bool(overwrite), process=bool(process),
             background=True, confirmed_conflicts=confirmed_conflicts,
+            **({"reuse_unchanged": True} if reuse_unchanged else {}),
         )
         if started:
             self.videoExportStarted.emit()
@@ -5590,8 +5600,9 @@ class HaizFlowController(QObject):
         self._original_subtitle_region_override = dict(refreshed.original_subtitle_region_override or {})
         if normalized != "keep":
             self._original_subtitle_removal_mode = normalized
-        self.subtitleSettingsChanged.emit()
         self._selected_video_snapshot = refreshed
+        self.subtitleSettingsChanged.emit()
+        HaizFlowController._notify_ocr_layers(self, video.video_id)
         self._record_video_settings_change(
             video.video_id,
             before,
@@ -5714,6 +5725,7 @@ class HaizFlowController(QObject):
             self._original_subtitle_region_override = dict(normalized)
         except (OSError, TypeError, ValueError):
             return False
+        HaizFlowController._notify_ocr_layers(self, video.video_id)
         self.selectedVideoChanged.emit()
         self.subtitleSettingsChanged.emit()
         return True
@@ -5786,6 +5798,36 @@ class HaizFlowController(QObject):
                 clip.enabled = True
 
         changed = self._apply_editor_mutation("update_ocr_layer", update, merge_key=f"ocr:{clip_id}")
+        if changed:
+            self.selectedVideoChanged.emit()
+        return changed
+
+    @Slot(str, str, str, int, result=bool)
+    def setOcrBlurStrength(self, video_id, source_key, clip_id, strength):
+        from haizflow.services.ocr_layers import PRIMARY_CLIP
+        from haizflow.services.ocr_regions import normalized_blur_strength
+
+        video = self._manual_visual_owner(video_id, source_key)
+        if not video:
+            return False
+        value = normalized_blur_strength(strength)
+
+        def update(document):
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if (not clip or clip.kind != "ocr" or clip.metadata.get("pending")
+                    or self._editor_track_locked(document, clip.track_id)):
+                return
+            if clip_id == PRIMARY_CLIP:
+                if not video.remove_original_subtitles or video.original_subtitle_removal_mode != "blur":
+                    return
+            elif clip.metadata.get("removal_mode") != "blur":
+                return
+            if value == 100:
+                clip.metadata.pop("blur_strength", None)
+            else:
+                clip.metadata["blur_strength"] = value
+
+        changed = self._apply_editor_mutation("ocr_blur_strength", update, merge_key=f"ocr-blur:{clip_id}")
         if changed:
             self.selectedVideoChanged.emit()
         return changed
@@ -6746,13 +6788,23 @@ class HaizFlowController(QObject):
         if not video or not document or document.video_id != video.video_id:
             return {}
         data = {"videoId": video.video_id, "sourceKey": self._video_source_key(video),
-                "durationMs": document.sequence.duration_ms}
+                "durationMs": document.sequence.duration_ms,
+                "introTemplates": manual_titles.template_catalog(getattr(self, "_settings_language", "vi") == "vi")}
         if clip_id:
             clip = editor_documents.clip_by_id(document, clip_id)
             if not clip or clip.track_id != manual_titles.TRACK:
                 return {}
             data.update(manual_titles.title_payload(document, clip).model_dump())
         return data
+
+    @Slot("QVariantMap", result=str)
+    def manualTitlePreview(self, data):
+        from haizflow.services import manual_titles
+
+        try:
+            return manual_titles.draft_preview(data)
+        except (OSError, TypeError, ValueError):
+            return ""
 
     @Slot(str, str, str, "QVariantMap", result=str)
     def saveManualTitle(self, video_id, source_key, clip_id, data):

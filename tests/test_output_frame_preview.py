@@ -52,6 +52,7 @@ def test_manual_live_mask_add_move_trim_and_hide_do_not_restart_preview(tmp_path
     from PySide6.QtQuick import QSGRendererInterface
 
     from haizflow.schemas.editor import EditorClip, EditorDocument, EditorSequence, EditorTrack
+    from haizflow.services.ocr_layers import PRIMARY_CLIP
 
     source = tmp_path / 'source.mp4'
     source.write_bytes(b'isolated video')
@@ -82,12 +83,20 @@ def test_manual_live_mask_add_move_trim_and_hide_do_not_restart_preview(tmp_path
                                     'region': {'x_percent': 20, 'y_percent': 40,
                                                'width_percent': 60, 'height_percent': 15}})
         document.clips.append(mask)
-        for edit in (lambda: None, lambda: mask.metadata['region'].update(x_percent=30),
+        for edit in (lambda: None, lambda: mask.metadata['region'].update(x_percent=30, blur_strength=40),
                      lambda: setattr(mask, 'duration_ms', 2000), lambda: setattr(track, 'visible', False)):
             edit()
             assert controller.request('[]', 1250)
             assert controller._request_fingerprint == fingerprint
             assert not controller.busy
+        video.remove_original_subtitles = True
+        video.original_subtitle_removal_mode = 'blur'
+        video.original_subtitle_region_override = mask.metadata['region']
+        primary = next(item for item in document.clips if item.clip_id == PRIMARY_CLIP)
+        for strength in (30, 190):
+            primary.metadata['blur_strength'] = strength
+            assert controller.request('[]', 1250)
+            assert controller._request_fingerprint == fingerprint
         worker.assert_called_once()
 
 
@@ -395,7 +404,7 @@ def _check_live_mask_pixels():
     from PySide6.QtCore import QObject, QRectF, QUrl
     from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter
     from PySide6.QtMultimedia import QVideoFrame
-    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression
     from PySide6.QtTest import QTest
 
     app = QGuiApplication.instance() or QGuiApplication([])
@@ -405,9 +414,32 @@ def _check_live_mask_pixels():
 import "{QML_DIR.as_uri()}"
 Window {{
     width: 640; height: 360; visible: true
+    ManualComparePreview {{
+        id: preview
+        objectName: "preview"
+        visible: false
+        resultFallbackBaked: true
+        property int maskStartMs: 0
+        width: 640; height: 360
+        controller: QtObject {{
+            property QtObject manualPreviewAudio: QtObject {{
+                function setPlaybackRate(rate, position) {{}}
+                function synchronize(position, playing, silent, embedded) {{}}
+                function seek(position) {{}}
+            }}
+        }}
+        ocrLayers: [{{ clip_id: "ocr-source-region", primary: true, mode: "blur", enabled: true,
+            preview_live_blur: true, start_ms: maskStartMs, duration_ms: 3000,
+            region: {{ x_percent: frame.cropX, y_percent: 25, width_percent: 25, height_percent: 50 }} }}]
+        onMonitorSelected: monitor => {{ activeMonitor = monitor; }}
+    }}
     OutputFramePreview {{
+        id: frame
         objectName: "frame"; anchors.fill: parent; sourcePixelSize: Qt.size(640, 360)
-        liveBlurRegions: [{{ x_percent: cropX, y_percent: 25, width_percent: 25, height_percent: 50 }}]
+        liveBlurRegions: preview.resultBlurRegions
+        prepareLiveBlur: preview.liveBlurLayers.length > 0
+        waitForLiveBlurBase: preview.waitingForLiveBlurBase
+        liveBlurOnVideo: !preview.resultFallbackBaked
         property real cropX: 25
     }}
     Rectangle {{ x: 220; y: 160; width: 12; height: 4; color: "#ff0000" }}
@@ -415,27 +447,71 @@ Window {{
     assert component.isReady(), [error.toString() for error in component.errors()]
     window = component.create()
     frame = window.findChild(QObject, 'frame')
+    preview = window.findChild(QObject, 'preview')
     sink = frame.property('videoSink')
+    prerequisite = frame.findChild(QObject, 'outputMaskBlurPrerequisite')
 
-    def put_frame(dark, light):
+    def stripes(dark, light):
         image = QImage(640, 360, QImage.Format_RGB32)
         painter = QPainter(image)
         for x in range(0, 640, 8):
             painter.fillRect(x, 0, 8, 360, QColor(light if x % 16 else dark))
         painter.end()
-        sink.setVideoFrame(QVideoFrame(image))
+        return image
+
+    def put_frame(dark, light):
+        sink.setVideoFrame(QVideoFrame(stripes(dark, light)))
 
     def red_at(shot, x, y):
         return shot.pixelColor(round(x * shot.width() / 640), round(y * shot.height() / 360)).red()
 
-    try:
+    with tempfile.TemporaryDirectory() as directory:
+        poster_path = Path(directory, 'source.png')
+        assert stripes('black', 'white').save(str(poster_path))
         put_frame('black', 'white')
-        QTest.qWait(400)
+        assert frame.property('waitForLiveBlurBase')
+        assert frame.property('waitingForBlurFrame')  # Old exported frame must not flash through.
+        put_frame('white', 'white')
+        frame.setProperty('thumbnailSource', QUrl.fromLocalFile(str(poster_path)))
+        QTest.qWait(250)
+        assert frame.property('thumbnailVisible')
+        assert not frame.property('waitingForBlurFrame')
+        poster = window.grabWindow()
+        assert red_at(poster, 36, 205) < 10 and red_at(poster, 44, 205) > 245
+        assert all(35 < red_at(poster, x, 205) < 220 for x in (212, 220, 228, 236))
+        loaded_blur = prerequisite.property('item')
+        # Keep warm outside the mask interval, then reopen on the same mask.
+        preview.setProperty('maskStartMs', 1000)
+        assert not frame.property('waitForLiveBlurBase')
+        assert prerequisite.property('item') is loaded_blur and loaded_blur is not None
+        preview.setProperty('maskStartMs', 0)
+        assert frame.property('waitForLiveBlurBase')
+        assert prerequisite.property('item') is loaded_blur
+        preview.setProperty('resultFallbackBaked', False)
+        assert not frame.property('thumbnailVisible')
+        assert frame.property('videoSink') is sink
+        put_frame('black', 'white')
+        QTest.qWait(100)
+    try:
         shot = window.grabWindow()
         assert red_at(shot, 36, 205) < 10 and red_at(shot, 44, 205) > 245
         assert all(35 < red_at(shot, x, 205) < 220 for x in (212, 220, 228, 236))
         subtitle = shot.pixelColor(round(225 * shot.width() / 640), round(162 * shot.height() / 360))
         assert subtitle == QColor('#ff0000')
+        baseline_contrast = abs(red_at(shot, 212, 205) - red_at(shot, 220, 205))
+        preview.setProperty('activeMonitor', 'source')
+        edit_strength = QQmlExpression(engine.rootContext(), preview, '''
+            revealBlurAt(0, 3000);
+            blurStrengthGesture = {id: "ocr-source-region", strength: 10};
+        ''')
+        edit_strength.evaluate()
+        assert not edit_strength.hasError()
+        assert preview.property('activeMonitor') == 'result'
+        QTest.qWait(100)
+        weak = window.grabWindow()
+        assert abs(red_at(weak, 212, 205) - red_at(weak, 220, 205)) > baseline_contrast + 25
+        assert red_at(weak, 36, 205) == red_at(shot, 36, 205)
+        preview.setProperty('blurStrengthGesture', None)
         frame.setProperty('cropX', 50)  # A paused frame, with no new render or decode.
         QTest.qWait(100)
         shot = window.grabWindow()

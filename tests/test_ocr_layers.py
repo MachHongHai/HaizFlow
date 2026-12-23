@@ -138,6 +138,59 @@ def test_live_blur_geometry_edits_leave_the_baked_preview_unchanged():
         assert (current["start_ms"], current["duration_ms"]) == (1500, 700)
 
 
+@pytest.mark.parametrize("primary", [False, True])
+def test_blur_strength_is_saved_per_layer_and_default_keeps_old_cache(tmp_path, primary):
+    value = document()
+    host, history = host_for(value)
+    video = SimpleNamespace(video_id=value.video_id, project_type="manual", remove_original_subtitles=primary,
+                            original_subtitle_removal_mode="blur")
+    host._manual_visual_owner = lambda video_id, source: video if video_id == value.video_id and source == "current" else None
+    clip_id = ocr_layers.PRIMARY_CLIP if primary else HaizFlowController.addOcrLayer(host, live_blur=True)
+    edit = lambda strength, key="current": HaizFlowController.setOcrBlurStrength(host, value.video_id, key, clip_id, strength)
+    with patch.object(editor_documents, "load", side_effect=lambda _: host._manual_editor_document.document_object):
+        before = ocr_layers.render_region(video, REGION)
+        baked = ocr_layers.render_region(video, REGION, include_live_blur=False)
+        assert "blur_strength" not in before["treatment_layers"][0]
+        assert not edit(165, "stale")
+        assert edit(165)
+        after = ocr_layers.render_region(video, REGION)
+        assert after["treatment_layers"][0]["blur_strength"] == 165
+        chunk_settings = dict(video_id=video.video_id, source_identity={}, ocr_region=after,
+            remove_original_subtitles=True, independent_manual_preview=True,
+            removal_mode="blur", output_format="keep_ratio", watermark_text="", watermark_scale_percent=100,
+            preview_encoding="test", crop={},
+            editor_sequence={"duration_ms": 4000, "edit_decisions": [
+                {"sequence_start_ms": 0, "source_start_ms": 0, "source_end_ms": 4000}
+            ]})
+        chunk = EditorPreviewController._mask_chunk_payload(chunk_settings, 0, 1)
+        assert chunk["ocr_region"]["treatment_layers"][0]["blur_strength"] == 165
+        if primary:
+            assert EditorPreviewController._legacy_primary_ocr_fingerprint(chunk_settings) == ""
+            baseline = dict(chunk_settings, ocr_region=before)
+            assert EditorPreviewController._legacy_primary_ocr_fingerprint(baseline)
+        assert ocr_layers.render_region(video, REGION, include_live_blur=False) == baked is None
+        layer = ocr_layers.layers(video, value, REGION)[0]
+        assert layer.get("preview_live_blur" if primary else "live_blur")
+        assert "preview_live_blur" not in after["treatment_layers"][0]
+        assert _ordered_subtitle_removal_prefix(after, 128, 96, "blur") != _ordered_subtitle_removal_prefix(
+            before, 128, 96, "blur")
+        assert history.undo()
+        assert ocr_layers.render_region(video, REGION) == before
+        assert history.redo()
+        save_path = tmp_path / "document.json"
+        stored_doc = host._manual_editor_document.document_object
+        with patch.object(editor_documents, "document_path", return_value=save_path), patch.object(
+                editor_documents.video_store, "save_video"):
+            stored = editor_documents.save(video, stored_doc)
+        loaded = EditorDocument.model_validate_json(save_path.read_text(encoding="utf-8"))
+        assert editor_documents.clip_by_id(loaded, clip_id).metadata["blur_strength"] == 165
+        assert stored.model_dump() == loaded.model_dump()
+        assert edit(100)
+        assert ocr_layers.render_region(video, REGION) == before
+        host._editor_track_locked = lambda *_: True
+        assert not edit(150)
+
+
 def test_move_mask_orders_preview_and_export_without_moving_ranges_or_primary():
     value = document()
     host, history = host_for(value)
@@ -381,11 +434,16 @@ def test_trim_proxy_uses_sequence_time_for_treatment_windows():
     assert "gblur=" in prefix
 
 
-@pytest.mark.parametrize("live", [False, True])
-def test_mixed_timed_treatments_render_real_frames_without_duplicate_filter_labels(live):
+@pytest.mark.parametrize(("live", "moving"), [(False, False), (True, False), (True, True)])
+def test_mixed_timed_treatments_render_real_frames_without_duplicate_filter_labels(live, moving):
     payload = {"treatment_layers": [
         {"region": dict(REGION, y_percent=20), "start_ms": 1000, "duration_ms": 500, "mode": "patch"},
         {"region": REGION, "start_ms": 500, "duration_ms": 500, "mode": "blur", "live_blur": live}]}
+    if moving:
+        payload["treatment_layers"][1]["motion_points"] = [
+            {"time_ms": 0, "x_percent": REGION["x_percent"], "y_percent": REGION["y_percent"]},
+            {"time_ms": 450, "x_percent": REGION["x_percent"] + 3, "y_percent": REGION["y_percent"]},
+        ]
 
     def frames(prefix):
         command = [_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i",
@@ -397,13 +455,17 @@ def test_mixed_timed_treatments_render_real_frames_without_duplicate_filter_labe
         return np.frombuffer(result.stdout, dtype=np.uint8).reshape((-1, 96, 128, 3)).astype(float)
 
     original = frames("")
+    payload["treatment_layers"][1]["blur_strength"] = 175
     result = frames(_ordered_subtitle_removal_prefix(payload, 128, 96, "blur"))
+    payload["treatment_layers"][1]["blur_strength"] = 10
+    light_blur = frames(_ordered_subtitle_removal_prefix(payload, 128, 96, "blur"))
     assert result.shape == original.shape == (8, 96, 128, 3)
     difference = np.abs(result - original)
     assert difference[[0, 1, 6, 7]].mean() < 0.5
     assert difference[2:4, 60:70, 30:90].mean() > 5
     assert difference[4:6, 25:35, 30:90].mean() > 5
     assert result[2:4, 62:66, 46:68].mean() > 245  # New foreground graphics stay sharp.
+    assert np.abs(result[2:4, 68:75, 30:90] - light_blur[2:4, 68:75, 30:90]).mean() > 5
 
 
 @pytest.mark.parametrize("mode", ["manual", "auto"])

@@ -1,15 +1,20 @@
 """Timed titles for the Manual workspace."""
 
+from base64 import b64encode
+from functools import lru_cache
+from io import BytesIO
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from haizflow.schemas.editor import EditorClip, EditorTrack, EditorTransform
+from haizflow.pipeline.title_cards import INTRO_TEMPLATES
+from haizflow.schemas.editor import EditorClip, EditorTextStyle, EditorTrack, EditorTransform
 from haizflow.services import editor_documents
 
 TRACK = "titles"
 MIN_DURATION = 80
 MAX_TITLES = 24
+DRAFT_PREVIEW_CANVAS = (960, 540)
 TITLE_BACKGROUNDS = {
     "badge": {"background_color": "#EBC084", "background_radius": 22, "background_padding": 22,
               "background_opacity_percent": 100, "outline_width": 0},
@@ -41,10 +46,66 @@ class Title(BaseModel):
     size: int = Field(default=56, ge=16, le=160)
     color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
     bold: bool = True
-    preset: Literal["plain", "badge", "cinema", "ribbon", "lower_third", "corner"] = "plain"
+    preset: str = "plain"
     alignment: Literal["left", "center", "right"] = "center"
     background_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     background_opacity: int | None = Field(default=None, ge=0, le=100)
+
+    @field_validator("preset")
+    @classmethod
+    def known_preset(cls, value):
+        if value != "plain" and value not in TITLE_BACKGROUNDS and value not in INTRO_TEMPLATES:
+            raise ValueError("Unknown title template.")
+        return value
+
+
+def _style_override(draft, text):
+    from haizflow.core.subtitle_fonts import subtitle_font_for_text
+
+    template = INTRO_TEMPLATES.get(draft.preset)
+    font = subtitle_font_for_text(text, "", template["font"] if template else "Be Vietnam Pro")
+    style = {
+        "font_family": font, "font_size": draft.size, "font_weight": 700 if draft.bold else 400,
+        "text_color": draft.color.upper(), "outline_width": 2, "max_width_percent": 82, "max_lines": 8,
+        "alignment": draft.alignment,
+        **TITLE_BACKGROUNDS.get(draft.preset, {}),
+    }
+    if template:
+        style.update(background_color=template["background"], background_padding=template["padding"],
+                     background_radius=template["radius"], background_opacity_percent=template["opacity"],
+                     outline_width=0, shadow_opacity_percent=0, line_spacing=1.12, max_width_percent=76)
+    if draft.background_color is not None:
+        style["background_color"] = draft.background_color.upper()
+    if draft.background_opacity is not None:
+        style["background_opacity_percent"] = draft.background_opacity
+    return style
+
+
+def draft_preview(values):
+    from haizflow.pipeline.text_overlay_sprite import paint_text_overlay
+
+    draft = Title.model_validate({**values, "start_ms": 0, "end_ms": MIN_DURATION})
+    text = draft.text.strip()
+    if not text:
+        return ""
+    width, height = DRAFT_PREVIEW_CANVAS[::-1] if values.get("portrait") is True else DRAFT_PREVIEW_CANVAS
+    style = EditorTextStyle(style_id="title-draft", target_type="text_overlay", **_style_override(draft, text))
+    image = paint_text_overlay(text, canvas_style(style, width, height), width, height, draft.preset)
+    buffer = BytesIO()
+    image.save(buffer, format="PNG", compress_level=3)
+    return "data:image/png;base64," + b64encode(buffer.getvalue()).decode("ascii")
+
+
+@lru_cache(maxsize=2)
+def template_catalog(vietnamese: bool):
+    episode, film = ("Phần 1", "Tên bộ phim") if vietnamese else ("Part 1", "Film title")
+    return [
+        {"key": key, "x": 50, "bold": True, "alignment": "left" if key == "editorial" else "center",
+         **template, "example": (film if key in {"film_open", "editorial"} else episode),
+         "art": draft_preview({"preset": key, "size": template["size"], "color": template["foreground"],
+                               "text": film if key in {"film_open", "editorial"} else episode})}
+        for key, template in INTRO_TEMPLATES.items()
+    ]
 
 
 def title_payload(document, clip):
@@ -58,7 +119,6 @@ def title_payload(document, clip):
 
 
 def put_title(document, data, clip_id=""):
-    from haizflow.core.subtitle_fonts import subtitle_font_for_text
     from haizflow.services import manual_position
 
     draft = Title.model_validate(data)
@@ -75,7 +135,6 @@ def put_title(document, data, clip_id=""):
         raise ValueError("The title track is locked.")
     if track is None:
         document.tracks.append(EditorTrack(track_id=TRACK, kind="overlay", name="Chữ", order=21))
-    font = subtitle_font_for_text(text, "", "Be Vietnam Pro")
     clip = current or EditorClip(clip_id=editor_documents.new_id("title"), kind="text", track_id=TRACK)
     previous = clip.model_copy(deep=True) if current and manual_position.point_times(current) else None
     clip.name, clip.start_ms, clip.duration_ms = text, draft.start_ms, draft.end_ms - draft.start_ms
@@ -85,16 +144,7 @@ def put_title(document, data, clip_id=""):
     if previous is None or (draft.x, draft.y) != (previous.transform.position_x_percent, previous.transform.position_y_percent):
         clip.transform = EditorTransform.model_validate({**clip.transform.model_dump(),
             "position_x_percent": draft.x, "position_y_percent": draft.y})
-    clip.style_override = {
-        "font_family": font, "font_size": draft.size, "font_weight": 700 if draft.bold else 400,
-        "text_color": draft.color.upper(), "outline_width": 2, "max_width_percent": 82, "max_lines": 8,
-        "alignment": draft.alignment,
-        **TITLE_BACKGROUNDS.get(draft.preset, {}),
-    }
-    if draft.background_color is not None:
-        clip.style_override["background_color"] = draft.background_color.upper()
-    if draft.background_opacity is not None:
-        clip.style_override["background_opacity_percent"] = draft.background_opacity
+    clip.style_override = _style_override(draft, text)
     clip.metadata["title_preset"] = draft.preset
     if current is None:
         document.clips.append(clip)

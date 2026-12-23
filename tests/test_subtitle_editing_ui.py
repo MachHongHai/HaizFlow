@@ -63,6 +63,86 @@ ApplicationWindow {{ id: root; width: 1120; height: 720; visible: true; color: T
         QTest.qWait(80)
         return self.window
 
+    def test_manual_source_inspector_can_import_into_empty_project(self):
+        state = QQmlPropertyMap()
+        for key, value in {"hasOpenProject": True, "hasSelectedVideo": False, "canEditSelectedVideo": True,
+                           "mediaImportBusy": False, "isSelectedVideoQueued": False,
+                           "isSelectedVideoProcessing": False, "enableAudioSeparation": True,
+                           "selectedStatus": "", "manualTargetTool": "", "selectedVideoId": "", "logs": ""}.items():
+            state.insert(key, value)
+        self.engine.rootContext().setContextProperty("AppController", state)
+        window = self.create_window('''
+            property int linkRequests: 0
+            ManualStageInspector {
+                width: 375; height: 540
+                onSourceLinkRequested: root.linkRequests++
+            }
+        ''')
+        buttons = [window.findChild(QQuickItem, "manualImportSource" + suffix)
+                   for suffix in ("File", "Link", "Library")]
+        self.assertEqual([(button.isVisible(), button.isEnabled()) if button is not None else None
+                          for button in buttons], [(True, True)] * 3)
+        separation = window.findChild(QQuickItem, "manualSeparateVoiceButton")
+        self.assertFalse(separation.property("actionEnabled"))
+        link = buttons[1]
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                         link.mapToScene(QPointF(link.width() / 2, link.height() / 2)).toPoint())
+        self.assertEqual(window.property("linkRequests"), 1)
+        for guard, allowed in (("mediaImportBusy", False), ("isSelectedVideoQueued", False),
+                               ("canEditSelectedVideo", True), ("hasOpenProject", True)):
+            state.insert(guard, not allowed)
+            self.app.processEvents()
+            self.assertTrue(all(not button.isEnabled() for button in buttons), guard)
+            state.insert(guard, allowed)
+        self.app.processEvents()
+        self.assertTrue(all(button.isEnabled() for button in buttons))
+
+    def test_manual_preview_keeps_its_height_when_the_timeline_is_empty(self):
+        source = (QML_DIR / "ManualWorkspace.qml").read_text(encoding="utf-8")
+        timeline_start = source.index("                SubtitleTimeline {\n                    id: manualSubtitleTimeline")
+        pane_start = source.rindex("            Item {\n", 0, timeline_start)
+        timeline_end = source.index("                    onHeightChanged:", timeline_start)
+        track_bindings = "\n".join(line for line in source.splitlines()
+                                   if "editorTracks: root.hasSource" in line or "editorClips: root.hasSource" in line)
+        notice_start = source.index('                Rectangle {\n                    objectName: "manualEmptyTimeline"')
+        grip_start = source.index("        Item {\n            id: timelineResizeGrip", notice_start)
+        grip_end = source.index("    LazyDialogLoader {", grip_start)
+        window = self.create_window('''
+            property bool hasSource: false
+            property int timelineDesiredHeight: 335
+            property var timelineEditorTracks: [{track_id: "source-video", kind: "source_video", name: "Video"}]
+            property var timelineEditorClips: []
+            Timer { id: layoutSaveTimer }
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: Theme.space8
+                SplitView {
+                    orientation: Qt.Vertical
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    handle: Rectangle { implicitHeight: 4 }
+                    Item { objectName: "testPreviewArea"; SplitView.fillHeight: true }
+        ''' + source[pane_start:timeline_end] + track_bindings + "\n}\n" + source[notice_start:grip_end])
+        timeline = window.findChild(QQuickItem, "manualTimeline")
+        notice = window.findChild(QQuickItem, "manualEmptyTimeline")
+        grip = window.findChild(QQuickItem, "manualTimelineResizeGrip")
+        preview = window.findChild(QQuickItem, "testPreviewArea")
+        for window_height, timeline_height in ((720, 220), (940, 335)):
+            window.setHeight(window_height)
+            window.setProperty("hasSource", False)
+            QTest.qWait(40)
+            preview_height = preview.height()
+            self.assertEqual(timeline.property("editorTracks").toVariant(), [])
+            for has_source in (False, True, False):
+                window.setProperty("hasSource", has_source)
+                QTest.qWait(40)
+                self.assertEqual(timeline.isVisible(), has_source)
+                self.assertEqual(grip.isEnabled(), has_source)
+                self.assertEqual(notice.isVisible(), not has_source)
+                self.assertAlmostEqual(timeline.height(), timeline_height, delta=1)
+                self.assertAlmostEqual(notice.height(), timeline_height, delta=1)
+                self.assertAlmostEqual(preview.height(), preview_height, delta=1)
+
     def test_named_timeline_note_dialog_accepts_precise_time_without_touching_clip_state(self):
         window = self.create_window('''
 property var submittedNote: []
@@ -1628,6 +1708,80 @@ ManualTitleInspector {
         self.assertEqual(backend.property("titleStart"), 400)
         self.assertEqual(backend.property("titlePreset"), "cinema")
         self.assertFalse(dialog.property("visible"))
+
+    def test_title_opening_gallery_displays_art_and_keeps_custom_episode_text(self):
+        from haizflow.services import manual_titles
+
+        class Backend(QObject):
+            @Slot(str, result="QVariantMap")
+            def manualTitleSettings(self, _clip_id):
+                return {"videoId": "manual", "sourceKey": "current", "durationMs": 4000,
+                        "introTemplates": manual_titles.template_catalog(True)}
+
+            @Slot("QVariantMap", result=str)
+            def manualTitlePreview(self, data):
+                return manual_titles.draft_preview(data)
+
+        backend = Backend()
+        self.engine.rootContext().setContextProperty("AppController", backend)
+        window = self.create_window('''
+ManualSelectionPanel {
+    objectName: "openingTitlePanel"
+    anchors.fill: parent
+    canEditTitle: true
+    titleRequest: ({sourceKey: "current", clipId: "", startMs: 0, endMs: 3000})
+}
+''')
+        window.setWidth(350)
+        window.setHeight(600)
+        QTest.qWait(160)
+        dialog = window.findChild(QQuickItem, "manualTitleInspector")
+        message = window.findChild(QQuickItem, "manualTitleText")
+        artwork = window.findChild(QQuickItem, "manualTitleDraftArtwork")
+        self.assertEqual(dialog.property("preset"), "chapter_gold")
+        self.assertEqual(message.property("text"), "Phần 1")
+        image_ready = QQmlExpression(self.engine.rootContext(), artwork, "status === 1")
+        self.assertTrue(image_ready.evaluate()[0])
+
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((found for child in item.childItems() if (found := visual(child, name))), None)
+
+        film = visual(window.contentItem(), "manualTitlePreset-film_open")
+        ticket = visual(window.contentItem(), "manualTitlePreset-retro_ticket")
+        for option in manual_titles.template_catalog(True):
+            self.assertIsNotNone(visual(window.contentItem(), "manualTitlePreset-" + option["key"]))
+
+        def choose(card):
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             card.mapToScene(QPointF(card.width() / 2, card.height() / 2)).toPoint())
+            QTest.qWait(120)
+
+        choose(film)
+        self.assertEqual(dialog.property("preset"), "film_open")
+        self.assertEqual(message.property("text"), "Tên bộ phim")
+        film_art = artwork.property("source").toString()
+        message.setProperty("text", "Phần 2")
+        choose(ticket)
+        self.assertEqual(dialog.property("preset"), "retro_ticket")
+        self.assertEqual(message.property("text"), "Phần 2")
+        self.assertNotEqual(artwork.property("source").toString(), film_art)
+        footer = window.findChild(QQuickItem, "saveManualTitleFooterButton")
+        self.assertTrue(footer.isVisible() and footer.isEnabled())
+        bar_position = footer.mapToScene(QPointF()).y()
+        panel = window.findChild(QQuickItem, "openingTitlePanel")
+        window.setHeight(315)
+        QTest.qWait(60)
+        self.assertLess(footer.mapToScene(QPointF()).y(), bar_position)
+        bar_position = footer.mapToScene(QPointF()).y()
+        panel.setProperty("contentY", 90)
+        self.assertAlmostEqual(footer.mapToScene(QPointF()).y(), bar_position)
+        if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
+            window.setHeight(630)
+            panel.setProperty("contentY", 0)
+            QTest.qWait(60)
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-opening-title-gallery.png")))
 
     def test_auto_settings_fit_without_any_scrolling(self):
         controller = QQmlPropertyMap()

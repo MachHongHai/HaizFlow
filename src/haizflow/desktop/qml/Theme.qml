@@ -66,6 +66,8 @@ QtObject {
     readonly property color timelineAudioFill: "#23372F"
     readonly property color timelineMask: "#C2A47D"
     readonly property color timelineMaskFill: "#3A3024"
+    readonly property color titlePreviewTop: "#332D3B"
+    readonly property color titlePreviewBottom: "#171723"
 
     readonly property int radius: 6
     readonly property int radiusSmall: 4

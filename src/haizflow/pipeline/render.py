@@ -25,6 +25,7 @@ from haizflow.core.subtitle_fonts import (
 )
 from haizflow.pipeline.process_registry import check_cancellation, communicate_process
 from haizflow.schemas.video import CropSettings, SubtitleStyle
+from haizflow.services.ocr_regions import normalized_blur_strength
 from haizflow.services.video_store import log_to_video
 from haizflow.utils.ffmpeg import (
     ffmpeg_filtergraph_args,
@@ -33,7 +34,9 @@ from haizflow.utils.ffmpeg import (
     get_video_duration,
     inspect_preview_media,
     mark_video_encoder_failed,
+    media_probe_batch,
     preferred_video_encoder,
+    prime_video_probe,
 )
 
 KARAOKE_FONT_NAME = "Bangers"
@@ -1255,14 +1258,23 @@ def _source_subtitle_removal_region(
     return (x, y, width, height) if width >= 2 and height >= 2 else None
 
 
-def _subtitle_blur_filter(width: int, height: int) -> str:
+def _filter_enable(expression: str) -> str:
+    return f":enable='{expression}'" if expression else ""
+
+
+def _subtitle_blur_filter(width: int, height: int, strength: int = 100, *, enable: str = "") -> str:
     """Build a strong blur that fully suppresses burned-in subtitle detail."""
     shortest_side = max(2, min(width, height))
     # Outlined meme captions retain a recognizable silhouette with a small
     # radius. Scale aggressively with the detected text row while keeping the
     # operation bounded because it runs only on the cropped subtitle region.
-    sigma = max(3, min(64, round(shortest_side * 0.18)))
-    return f"gblur=sigma={sigma}:steps=4"
+    sigma = max(3, min(64, round(shortest_side * 0.18))) * strength / 100
+    return f"gblur=sigma={sigma:g}:steps=4{_filter_enable(enable)}"
+
+
+def _subtitle_blur_padding(shortest_side: int, strength: int) -> int:
+    base = max(4, min(96, round(shortest_side * 0.55)))
+    return 2 * math.ceil(base * max(1, strength / 100) / 2)
 
 
 def _feathered_blur_region(
@@ -1289,6 +1301,7 @@ def _subtitle_blur_prefix(
     enable_expression: str = "",
     *,
     patch_only: bool = False,
+    strength: int = 100,
 ) -> str:
     """Build one stable blur that completely suppresses text inside the OCR box."""
     x, y, width, height, feather = _feathered_blur_region(
@@ -1296,13 +1309,13 @@ def _subtitle_blur_prefix(
         source_width,
         source_height,
     )
-    blur_filter = _subtitle_blur_filter(width, height)
+    # The compositor already excludes these frames. Bypass the expensive
+    # filters too, but keep both branches feeding frames at their original PTS.
+    blur_filter = _subtitle_blur_filter(width, height, strength, enable=enable_expression)
     # Blur an expanded sample so glyphs touching an OCR-box edge can mix with
     # real neighbouring picture pixels. Crop back to the exact OCR box before
     # overlaying, so stronger removal never enlarges the visible replacement.
-    sample_padding = max(4, min(96, round(min(width, height) * 0.55)))
-    if sample_padding % 2:
-        sample_padding += 1
+    sample_padding = _subtitle_blur_padding(min(width, height), strength)
     sample_x = max(0, x - sample_padding) // 2 * 2
     sample_y = max(0, y - sample_padding) // 2 * 2
     sample_right = min(source_width, x + width + sample_padding)
@@ -1315,8 +1328,8 @@ def _subtitle_blur_prefix(
     # Keep a subtle edge transition without restoring high-contrast source
     # glyphs. The previous zero weight at the boundary left letters visible.
     blur_weight = f"0.94+0.06*min(1,{edge_distance}/{feather})"
-    blend_filter = f"blend=all_expr='A*(1-({blur_weight}))+B*({blur_weight})'"
-    overlay_enable = f":enable='{enable_expression}'" if enable_expression else ""
+    overlay_enable = _filter_enable(enable_expression)
+    blend_filter = f"blend=all_expr='A*(1-({blur_weight}))+B*({blur_weight})'{overlay_enable}"
     split = ("[0:v]split=2[source_region][source_blur];" if patch_only
              else "[0:v]split=3[source_clean][source_region][source_blur];")
     suffix = ("[subtitle_blended]null[source_without_original];" if patch_only else
@@ -1437,11 +1450,11 @@ def _original_subtitle_removal_prefix(
     source_height: int,
     mode: str,
     enable_expression: str = "",
-    *, static_mask: bool = False,
+    *, static_mask: bool = False, strength: int = 100,
 ) -> str:
     if str(mode or "").strip().lower() in {"patch", "inpaint"}:
         return _subtitle_patch_prefix(region, source_width, source_height, enable_expression, static_mask=static_mask)
-    return _subtitle_blur_prefix(region, source_width, source_height, enable_expression)
+    return _subtitle_blur_prefix(region, source_width, source_height, enable_expression, strength=strength)
 
 
 def _moving_mask_axis(points, field, length, extent, start):
@@ -1470,12 +1483,13 @@ def _moving_mask_prefix(layer, width, height, start, enable, mode):
     edge = "min(min(X,W-1-X),min(Y,H-1-Y))"
     size = f"w={w}:h={h}"
 
-    def blur_sample(in_label, out_label):
-        pad = 2 * math.ceil(max(4, min(96, round(.55 * min(w, h)))) / 2)
+    def blur_sample(in_label, out_label, strength=100, *, enabled):
+        pad = _subtitle_blur_padding(min(w, h), strength)
         sw, sh = min(width // 2 * 2, w + 2 * pad), min(height // 2 * 2, h + 2 * pad)
         sx = f"clip(({x})-{pad},0,{(width-sw)//2*2})"
         sy = f"clip(({y})-{pad},0,{(height-sh)//2*2})"
-        return (f"{in_label}crop=w={sw}:h={sh}:x='{sx}':y='{sy}',{_subtitle_blur_filter(w, h)},"
+        blur = _subtitle_blur_filter(w, h, strength, enable=enabled)
+        return (f"{in_label}crop=w={sw}:h={sh}:x='{sx}':y='{sy}',{blur},"
                 f"crop={size}:x='({x})-({sx})':y='({y})-({sy})'{out_label};")
 
     if str(mode).strip().lower() in {"patch", "inpaint"}:
@@ -1492,9 +1506,10 @@ def _moving_mask_prefix(layer, width, height, start, enable, mode):
                    f"geq=lum='255*min(1,{edge}/{feather})'[patch_mask];"
                    f"[patch_pixels][patch_mask]alphamerge[patch];")
         if needs_fallback:
-            prefix += blur_sample("[fallback]", "[blur]")
+            fallback_enable = f"({enable})*not({has_patch})"
+            prefix += blur_sample("[fallback]", "[blur]", enabled=fallback_enable)
             prefix += (f"[base][patch]overlay=x='{x}':y='{y}':enable='({enable})*({has_patch})'[patched];"
-                       f"[patched][blur]overlay=x='{x}':y='{y}':enable='({enable})*not({has_patch})'[source_without_original];")
+                       f"[patched][blur]overlay=x='{x}':y='{y}':enable='{fallback_enable}'[source_without_original];")
         else:
             prefix += f"[base][patch]overlay=x='{x}':y='{y}':enable='{enable}'[source_without_original];"
         return prefix
@@ -1503,8 +1518,9 @@ def _moving_mask_prefix(layer, width, height, start, enable, mode):
     weight = f"0.94+0.06*min(1,{edge}/{feather})"
     return ("[0:v]split=3[base][original][moving_blur];"
             f"[original]crop={size}:x='{x}':y='{y}'[region];"
-            + blur_sample("[moving_blur]", "[blur]")
-            + f"[region][blur]blend=all_expr='A*(1-({weight}))+B*({weight})'[soft];"
+            + blur_sample("[moving_blur]", "[blur]", normalized_blur_strength(layer.get("blur_strength")),
+                          enabled=enable)
+            + f"[region][blur]blend=all_expr='A*(1-({weight}))+B*({weight})'{_filter_enable(enable)}[soft];"
             f"[base][soft]overlay=x='{x}':y='{y}':enable='{enable}'[source_without_original];")
 
 
@@ -1545,7 +1561,8 @@ def _ordered_subtitle_removal_prefix(payload, source_width, source_height, mode,
             prefixes.append(f"{input_label}split={live_end - index + 1}[live_blur_base_{index}]{branches};")
             input_label = f"[live_blur_base_{index}]"
         if live:
-            prefix = _subtitle_blur_prefix(region, source_width, source_height, patch_only=True)
+            prefix = _subtitle_blur_prefix(region, source_width, source_height, enable, patch_only=True,
+                                           strength=normalized_blur_strength(layer.get("blur_strength")))
             sample_label = f"[live_blur_sample_{index}]"
         elif layer.get("motion_points"):
             origin = float(layer.get("motion_origin_ms", layer["start_ms"])) / 1000 - offset
@@ -1554,6 +1571,7 @@ def _ordered_subtitle_removal_prefix(payload, source_width, source_height, mode,
         else:
             prefix = _original_subtitle_removal_prefix(
                 region, source_width, source_height, layer.get("mode", mode), enable, static_mask=static_mask,
+                strength=normalized_blur_strength(layer.get("blur_strength")),
             )
             sample_label = input_label
         # Namespace all temporary labels because FFmpeg forbids consuming
@@ -1705,6 +1723,7 @@ def _ffmpeg_progress_fraction(progress_text: str, duration: float) -> float | No
     return max(0.0, min(1.0, seconds / duration))
 
 
+@media_probe_batch()
 def render_video(
     video_path: str,
     voice_wav_path: str,
@@ -1761,6 +1780,7 @@ def render_video(
     if not os.path.isfile(srt_path) or os.path.getsize(srt_path) <= 0:
         raise RuntimeError("Final render requires a non-empty subtitle file.")
     video_temp_dir = os.path.dirname(os.path.abspath(srt_path))
+    prime_video_probe(video_path)
     source_width, source_height = get_video_dimensions(video_path)
     requested_format = output_format
     output_format = effective_output_format(source_width, source_height, output_format, crop)
@@ -2213,6 +2233,7 @@ def render_video(
         if compatibility_preview:
             preview_duration, stream_types = inspect_preview_media(temporary_output)
         else:
+            prime_video_probe(temporary_output)
             preview_duration = get_video_duration(temporary_output)
         if preview_duration <= 0:
             raise RuntimeError("FFmpeg render produced an empty or unreadable video.")

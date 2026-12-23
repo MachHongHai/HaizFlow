@@ -1,11 +1,16 @@
 """Mask edits invalidate only intersecting picture chunks, never audio/OCR."""
 from copy import deepcopy
 from pathlib import Path
+import shutil
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from haizflow.desktop.editor_preview_controller import EditorPreviewController
 from haizflow.schemas.video import CropSettings
+from haizflow.utils.ffmpeg import get_video_duration
 
 
 def settings():
@@ -91,3 +96,28 @@ def test_cleanup_keeps_all_chunks_of_active_long_base(tmp_path):
     controller._remove_stale_files(active)
     assert not stale.exists()
     assert all((tmp_path / name / "preview.mp4").is_file() for name in names)
+
+
+def test_local_proxy_assembly_matches_faststart_packets(tmp_path, monkeypatch):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("FFmpeg executable is not on PATH")
+
+    def ff(*args):
+        return subprocess.run(["ffmpeg", "-y", "-v", "error", *map(str, args)], check=True,
+                              capture_output=True, timeout=20).stdout
+
+    chunks = [tmp_path / f"chunk-{i}" / "preview.mp4" for i in range(2)]
+    for chunk, color in zip(chunks, ("red", "blue")):
+        chunk.parent.mkdir()
+        ff("-f", "lavfi", "-i", f"color={color}:s=96x64:r=10:d=1", "-c:v", "libx264", "-threads", "1", chunk)
+    concat = tmp_path / "previous.txt"
+    concat.write_text("".join(f"file '{p.as_posix()}'\n" for p in chunks), encoding="utf-8")
+    old, new, marker = [tmp_path / name for name in ("previous.mp4", "new.mp4", "new.json")]
+    ff("-f", "concat", "-safe", "0", "-i", concat, "-c", "copy", "-movflags", "+faststart", old)
+    controller = EditorPreviewController(SimpleNamespace())
+    monkeypatch.setattr(controller, "_set_progress", Mock())
+    assert controller._assemble_preview_chunks(0, "test-assembly", chunks, new, marker, 2)
+    assert get_video_duration(str(new)) == pytest.approx(2.0)
+    assert ff("-i", old, "-c", "copy", "-f", "framehash", "-") == ff(
+        "-i", new, "-c", "copy", "-f", "framehash", "-")
+    assert marker.is_file()

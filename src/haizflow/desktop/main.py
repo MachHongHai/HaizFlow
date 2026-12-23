@@ -144,6 +144,7 @@ def main(*, smoke_test: bool = False) -> None:
         return
 
     controller = None
+    shop_catalog = None
     engine = None
     native_icon_handles: tuple[int, ...] = ()
     activation_pending = False
@@ -176,6 +177,16 @@ def main(*, smoke_test: bool = False) -> None:
         )
         qml_dir = Path(__file__).resolve().parent / "qml"
         engine.addImportPath(str(qml_dir))
+        if not smoke_test:
+            from haizflow.core.paths import cache_dir, is_frozen, project_root
+            from haizflow.desktop.tiktok_shop_controller import TikTokShopController, local_preview_catalog
+
+            shop_catalog = TikTokShopController(
+                cache_dir() / "tiktok-shop" / "catalog.json",
+                app,
+                preview_catalog=local_preview_catalog(project_root(), frozen=is_frozen()),
+            )
+            engine.setInitialProperties({"startupShopCatalog": shop_catalog})
         engine.load(str(qml_dir / "Main.qml"))
         if not engine.rootObjects():
             detail = "\n".join(qml_errors[-8:]) or "Qt could not create the main window."
@@ -232,6 +243,8 @@ def main(*, smoke_test: bool = False) -> None:
             QTimer.singleShot(0, activate_window)
         if smoke_test:
             QTimer.singleShot(1500, app.quit)
+        elif shop_catalog is not None:
+            QTimer.singleShot(900, shop_catalog, shop_catalog.start)
         exit_code = app.exec()
     except Exception as exc:
         from haizflow.startup_splash import finish
@@ -246,6 +259,8 @@ def main(*, smoke_test: bool = False) -> None:
             )
         raise
     finally:
+        if shop_catalog is not None:
+            shop_catalog.stop_refresh()
         if controller is not None:
             controller.shutdown()
         if coordinator is not None:

@@ -18,6 +18,7 @@ Flickable {
     property bool canMoveImageBack: false
     property bool canMoveImageFront: false
     property bool canEditTitle: false
+    property bool titlePortrait: false
     property int playheadMs: 0
     property bool positionEditable: true
     property var previewPosition: ({})
@@ -36,11 +37,38 @@ Flickable {
     signal seekPositionPoint(int timeMs)
 
     contentWidth: width
-    contentHeight: Math.max(height, content.implicitHeight + Theme.space24)
+    contentHeight: Math.max(height, content.implicitHeight + Theme.space24
+        + (titleFooter.visible ? titleFooter.height : 0))
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     onTitleRequestChanged: contentY = 0
     onClipIdChanged: contentY = 0
+
+    Rectangle {
+        id: titleFooter
+        parent: root
+        visible: titleEditor.status === Loader.Ready && !!root.titleRequest
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 50
+        z: 2
+        color: Theme.surface
+        Rectangle { width: parent.width; height: 1; color: Theme.divider }
+
+        StudioButton {
+            objectName: "saveManualTitleFooterButton"
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.space12
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: titleEditor.item && titleEditor.item.clipId ? "success" : "add"
+            leadingIconWithText: true
+            text: titleEditor.item && titleEditor.item.clipId ? qsTr("Lưu") : qsTr("Thêm vào timeline")
+            enabled: titleEditor.status === Loader.Ready && titleEditor.item.canSave
+            variant: "primary"
+            onClicked: if (titleEditor.status === Loader.Ready) titleEditor.item.save()
+        }
+    }
 
     ColumnLayout {
         id: content
@@ -94,6 +122,7 @@ Flickable {
         }
 
         Loader {
+            id: titleEditor
             active: !!root.titleRequest
             visible: active
             Layout.fillWidth: true
@@ -101,6 +130,8 @@ Flickable {
                 ManualTitleInspector {
                     request: root.titleRequest
                     editable: root.canEditTitle
+                    portrait: root.titlePortrait
+                    externalSave: true
                     onSaved: (id, startMs) => root.titleSaved(id, startMs)
                     onDismissed: root.titleDismissed()
                     onDeleteRequested: id => root.deleteTitleRequested(id)

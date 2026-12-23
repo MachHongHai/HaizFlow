@@ -47,6 +47,7 @@ def test_apply_only_changes_ocr_configuration_and_visual_cache(video, treatment)
     host = SimpleNamespace(_selected_video=lambda: current, _project_type="manual",
         _processing_queue=SimpleNamespace(contains=lambda *_: False),
         subtitleSettingsChanged=Mock(), selectedVideoChanged=Mock(), manualToolStateChanged=Mock(),
+        _manual_editor_document=SimpleNamespace(video_id=video.video_id, ocrLayersChanged=Mock()),
         _apply_setup_to_video=Mock(side_effect=AssertionError("Must not persist other panels")),
         _record_video_settings_change=Mock(), runManualTool=Mock())
     with patch("haizflow.pipeline.manual_tools.image_region_cached", return_value=True), \
@@ -60,6 +61,7 @@ def test_apply_only_changes_ocr_configuration_and_visual_cache(video, treatment)
     assert result.original_subtitle_region_override == REGION
     assert result.remove_original_subtitles == (treatment != "keep")
     deactivate.assert_called_once_with(video.video_id, {"visual_proxy", "export"})
+    host._manual_editor_document.ocrLayersChanged.emit.assert_called_once()
     host._apply_setup_to_video.assert_not_called()
     host.runManualTool.assert_not_called()
 

@@ -372,6 +372,7 @@ def run_file_request(request_path: Path) -> int:
                 str(payload["temp_dir"]),
                 str(payload["video_id"]),
                 progress_callback=progress,
+                source_observation=str(payload.get("source_observation") or ""),
             )
             result = {"region": region}
         elif operation == "demucs_task":

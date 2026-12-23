@@ -4,16 +4,18 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from math import ceil, floor
 from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 from haizflow.config import RUNTIME_DATA_DIR
 from haizflow.pipeline.render import _watermark_font_path
+from haizflow.pipeline.title_cards import INTRO_TEMPLATES, draw_card
 from haizflow.schemas.editor import EditorTextStyle
 
 
-def sprite_key(text: str, style: EditorTextStyle, width: int, height: int) -> str:
+def sprite_key(text: str, style: EditorTextStyle, width: int, height: int, design: str = "") -> str:
     payload = {
         "version": 1,
         "text": str(text or ""),
@@ -21,6 +23,8 @@ def sprite_key(text: str, style: EditorTextStyle, width: int, height: int) -> st
         "width": max(1, int(width)),
         "height": max(1, int(height)),
     }
+    if design in INTRO_TEMPLATES:
+        payload["title_design"] = design
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()[:32]
@@ -53,39 +57,16 @@ def _wrap_lines(draw: ImageDraw.ImageDraw, text: str, font, maximum_width: float
     return result or [""]
 
 
-def render_text_overlay_sprite(
-    text: str,
-    style: EditorTextStyle,
-    reference_width: int,
-    reference_height: int,
-) -> dict:
-    """Return one immutable RGBA sprite for the requested style.
-
-    Preview and FFmpeg export both consume this same PNG, removing the font,
-    wrapping and outline differences caused by separate QML/drawtext paths.
-    """
-    reference_width = max(1, int(reference_width))
-    reference_height = max(1, int(reference_height))
-    key = sprite_key(text, style, reference_width, reference_height)
-    directory = Path(RUNTIME_DATA_DIR) / "cache" / "editor-text-sprites" / key
-    target = directory / "sprite.png"
-    marker = directory / "complete.json"
-    if marker.is_file() and target.is_file() and target.stat().st_size > 0:
-        try:
-            payload = json.loads(marker.read_text(encoding="utf-8"))
-            payload["path"] = str(target)
-            return payload
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            pass
-
-    directory.mkdir(parents=True, exist_ok=True)
+def paint_text_overlay(text: str, style: EditorTextStyle, reference_width: int,
+                       reference_height: int, design: str = "") -> Image.Image:
+    decorated = design in INTRO_TEMPLATES
     font_path = _watermark_font_path(
         style.font_family,
         style.font_weight >= 600,
         style.italic,
     )
     font = ImageFont.truetype(str(font_path), max(6, round(style.font_size)))
-    scratch = Image.new("RGBA", (reference_width, reference_height), (0, 0, 0, 0))
+    scratch = Image.new("RGBA", (1, 1))
     draw = ImageDraw.Draw(scratch)
     content = str(text or "").upper() if style.uppercase else str(text or "")
     available_width = max(24, reference_width * style.max_width_percent / 100)
@@ -103,6 +84,7 @@ def render_text_overlay_sprite(
         align=style.alignment,
         stroke_width=stroke_width,
     )
+    bounds = (floor(bounds[0]), floor(bounds[1]), ceil(bounds[2]), ceil(bounds[3]))
     text_width = max(1, bounds[2] - bounds[0])
     text_height = max(1, bounds[3] - bounds[1])
     padding = max(0, round(style.background_padding))
@@ -113,23 +95,22 @@ def render_text_overlay_sprite(
         abs(round(style.shadow_offset_y)),
     )
     margin = stroke_width + padding + shadow_extent + 4
+    if decorated:
+        margin += max(2, padding // 2)
     sprite_width = text_width + 2 * margin
     sprite_height = text_height + 2 * margin
     origin = (margin - bounds[0], margin - bounds[1])
 
     image = Image.new("RGBA", (sprite_width, sprite_height), (0, 0, 0, 0))
     if style.background_opacity_percent > 0:
-        background = ImageDraw.Draw(image)
-        background.rounded_rectangle(
-            (
-                margin - padding,
-                margin - padding,
-                margin + text_width + padding,
-                margin + text_height + padding,
-            ),
-            radius=max(0, round(style.background_radius)),
-            fill=_rgba(style.background_color, style.background_opacity_percent),
-        )
+        box = (margin - padding, margin - padding, margin + text_width + padding, margin + text_height + padding)
+        fill = _rgba(style.background_color, style.background_opacity_percent)
+        radius = max(0, round(style.background_radius))
+        if decorated:
+            draw_card(image, design, box, fill=fill, radius=radius, padding=padding,
+                      opacity=style.background_opacity_percent)
+        else:
+            ImageDraw.Draw(image).rounded_rectangle(box, radius=radius, fill=fill)
 
     if style.shadow_opacity_percent > 0 and (
         style.shadow_offset_x or style.shadow_offset_y or style.shadow_blur
@@ -161,14 +142,39 @@ def render_text_overlay_sprite(
         stroke_width=stroke_width,
         stroke_fill=_rgba(style.outline_color),
     )
+    if decorated:
+        image.thumbnail((max(1, round(reference_width * .94)), max(1, round(reference_height * .72))),
+                        Image.Resampling.LANCZOS)
+    return image
+
+
+def render_text_overlay_sprite(text: str, style: EditorTextStyle, reference_width: int,
+                               reference_height: int, design: str = "") -> dict:
+    """Return an immutable RGBA sprite shared by preview and FFmpeg export."""
+    reference_width = max(1, int(reference_width))
+    reference_height = max(1, int(reference_height))
+    key = sprite_key(text, style, reference_width, reference_height, design)
+    directory = Path(RUNTIME_DATA_DIR) / "cache" / "editor-text-sprites" / key
+    target = directory / "sprite.png"
+    marker = directory / "complete.json"
+    if marker.is_file() and target.is_file() and target.stat().st_size > 0:
+        try:
+            payload = json.loads(marker.read_text(encoding="utf-8"))
+            payload["path"] = str(target)
+            return payload
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+
+    directory.mkdir(parents=True, exist_ok=True)
+    image = paint_text_overlay(text, style, reference_width, reference_height, design)
     temporary = target.with_suffix(".png.part")
     image.save(temporary, format="PNG")
     os.replace(temporary, target)
     payload = {
         "key": key,
         "path": str(target),
-        "width": sprite_width,
-        "height": sprite_height,
+        "width": image.width,
+        "height": image.height,
         "referenceWidth": reference_width,
         "referenceHeight": reference_height,
     }

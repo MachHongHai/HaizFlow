@@ -60,3 +60,11 @@ def source_frame_in_output(width: int, height: int, output_format: str, crop: Cr
         "width_percent": width * scale_x * 100 / output_width,
         "height_percent": height * scale_y * 100 / output_height,
     }
+
+
+def normalized_blur_strength(value) -> int:
+    """100 keeps the original blur; malformed project metadata uses that default."""
+    try:
+        return max(10, min(200, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return 100

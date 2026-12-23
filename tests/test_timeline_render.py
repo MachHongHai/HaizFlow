@@ -14,6 +14,13 @@ from haizflow.schemas.video import CropSettings, SubtitleStyle
 
 
 class TimelineRenderTests(unittest.TestCase):
+    def setUp(self):
+        # These filtergraph tests mock FFmpeg/single-field media probes.
+        # Combined probe behavior is exercised with its own subprocess mock.
+        probe = mock.patch.object(render, "prime_video_probe")
+        probe.start()
+        self.addCleanup(probe.stop)
+
     def test_registered_font_names_are_normalised_to_the_qt_family(self):
         self.assertEqual(render._normalise_font_name("Segoe UI Bold (TrueType)"), "segoe ui")
         self.assertEqual(render._normalise_font_name("Roboto Italic (OpenType)"), "roboto")

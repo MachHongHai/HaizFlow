@@ -600,6 +600,21 @@ class RenderExportStorageTests(unittest.TestCase):
         self.assertEqual(self.exporter.jobs[0]["status"], "rendering")
         self.assertFalse(target.exists())
 
+    def test_incremental_auto_rejected_by_queue_does_not_leave_a_pending_project(self):
+        _, video = self.make_video()
+        self.host._selected_video_id = video.video_id
+        self.host._settings_owner_video_id = video.video_id
+        self.host._apply_setup_to_video = Mock()
+        path = self.external / "not-enqueued.mp4"
+        with patch("haizflow.desktop.project_commands_controller.ProjectCommandsController._resources_ready",
+                   return_value=True):
+            self.assertFalse(self.exporter.start(video.video_id, "720p", path, process=True, reuse_unchanged=True))
+        current = video_store.get_video(video.video_id)
+        self.assertEqual((current.status, current.resume_step, current.export_preset),
+                         (video.status, video.resume_step, video.export_preset))
+        self.assertEqual(current.checkpoints, video.checkpoints)
+        self.assertFalse(path.exists())
+
     def test_batch_processing_checks_owner_and_destinations_before_enqueue(self):
         project, video = self.make_video(kind="batch")
         self.host._selected_project_key = project["key"]
@@ -624,6 +639,42 @@ class RenderExportStorageTests(unittest.TestCase):
         self.assertEqual(video_store.get_video(video.video_id).export_preset, "source")
         self.assertEqual(video_store.get_video(video.video_id).status, "done")
         self.assertEqual(self.exporter.jobs, [])
+
+    def test_incremental_batch_queues_only_selected_members_without_reset(self):
+        project, first = self.make_video(kind="batch")
+        second = video_store.create_video(str(uuid.uuid4()), "second.mp4", VideoConfig(
+            project_type="batch", project_key=project["key"], project_id=project["project_id"],
+            project_name=project["project_name"], project_directory=project["project_directory"],
+        ))
+        self.host._selected_project_key = project["key"]
+        self.host._batch_video_ids = [first.video_id, second.video_id]
+        with patch("haizflow.desktop.project_commands_controller.ProjectCommandsController._resources_ready_for_videos",
+                   return_value=True), patch.object(video_store, "prepare_video_restart") as reset:
+            self.assertTrue(self.exporter.start_batch_to(
+                project["key"], [first.video_id], "720p", str(self.external), reuse_unchanged=True,
+            ))
+        reset.assert_not_called()
+        self.host._enqueue_videos.assert_called_once_with([first.video_id])
+        updated = video_store.get_video(first.video_id)
+        self.assertEqual(updated.resume_step, "reuse_unchanged")
+        self.assertEqual(updated.checkpoints, first.checkpoints)
+        self.assertEqual(video_store.get_video(second.video_id).resume_step, second.resume_step)
+
+    def test_incremental_batch_rejected_by_queue_preserves_completed_state(self):
+        project, video = self.make_video(kind="batch")
+        self.host._selected_project_key = project["key"]
+        self.host._batch_video_ids = [video.video_id]
+        self.host._enqueue_videos.return_value = 0
+        with patch("haizflow.desktop.project_commands_controller.ProjectCommandsController._resources_ready_for_videos",
+                   return_value=True):
+            self.assertTrue(self.exporter.start_batch_to(
+                project["key"], [video.video_id], "source", str(self.external), reuse_unchanged=True,
+            ))
+        current = video_store.get_video(video.video_id)
+        self.assertEqual((current.status, current.resume_step, current.checkpoints),
+                         (video.status, video.resume_step, video.checkpoints))
+        self.assertEqual(self.exporter.jobs[0]["status"], "failed")
+        self.assertFalse(self.host._batch_running)
 
     def test_batch_runtime_pin_preflight_never_clears_another_video(self):
         project, first = self.make_video(kind="batch")
