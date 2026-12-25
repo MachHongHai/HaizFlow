@@ -23,7 +23,7 @@ def draw_card(image, design, box, *, fill, opacity, radius, padding):
     """Paint decorations inside the card or the reserved outside margin."""
     draw = ImageDraw.Draw(image)
     x, y, right, bottom = box
-    w, h = right - x, bottom - y
+    w = right - x
     cx = (x + right) // 2
     unit = max(1, padding // 9)
     edge = max(2, padding // 3)
