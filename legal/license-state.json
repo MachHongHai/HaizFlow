@@ -10,14 +10,14 @@
     "basis": "Explicit owner approval and request to clarify redistribution and commercial software restrictions",
     "language_precedence": "vi"
   },
-  "effective_release": "1.0.7 Whisper download hotfix and CPU/CUDA filelock update; publication tracked by GitHub release state",
+  "effective_release": "1.0.8 desktop update; publication tracked by GitHub release state",
   "public_release_review": {
     "approved_by": "Codex (scoped technical packaging review, not independent legal certification)",
-    "approved_at": "2026-12-21",
-    "source_commit": "3ecf63b plus scoped issue #7 model download hotfix and filelock update; final clean commits are bound by BUILD-INFO and engine manifests",
-    "release_version": "1.0.7",
-    "owner_release_authorization": "Direct owner request to fix the latest issue and publish 1.0.7, followed by explicit approval to update filelock and rebuild CPU/CUDA engines; preserve updates from 1.0.2 and prior immutable assets.",
-    "publication_condition": "Follow legal/reviews/release-1.0.7.md. Keep the existing complete corresponding-source asset, older immutable engine packs, and original legal clearances. Regenerate notices for updated engines and pin their new verified archives. Require clean-source, frozen, installer and update acceptance before publication. Preserve unsigned caveats and all existing license terms.",
+    "approved_at": "2026-12-25",
+    "source_commit": "b0e4e931e8fd17741b791ebced41decdad018647 plus reviewed release metadata and gated fixes; BUILD-INFO binds the final clean commit",
+    "release_version": "1.0.8",
+    "owner_release_authorization": "Direct owner request to push, merge main and publish 1.0.8 with in-app updates from 1.0.2. This does not authorize publishing the affiliate catalog.",
+    "publication_condition": "Follow legal/reviews/release-1.0.8.md. Preserve the existing corresponding-source archive, license evidence, and unchanged versioned resource packs. Require clean-source, frozen, installer, and legacy update acceptance before publication. Preserve unsigned caveats and all existing license terms.",
     "clearances": {
       "owned-code-and-contributor-scope": {
         "path": "legal/reviews/application-scope-2026-10-06.md",
