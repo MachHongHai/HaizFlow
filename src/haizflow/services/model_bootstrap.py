@@ -81,8 +81,8 @@ DOWNLOAD_RETRIES = 3
 DOWNLOAD_TIMEOUT_SECONDS = 10
 USER_AGENT = "HaizFlow resource manager/1"
 
-# PyTorch redirects its Torchaudio model downloads to this CDN. Only allow
-# the alignment files already pinned in the manifest, not the whole host.
+# PyTorch can redirect Torchaudio downloads to its R2 CDN. Limit this
+# exception to the alignment files whose sizes and hashes we already pin.
 _ALIGNMENT_DOWNLOAD_PATHS = frozenset(
     urllib.parse.urlparse(ALIGNMENT_MODEL_BASE_URL + filename).path
     for _bundle, filename, _size, _digest in ALIGNMENT_MODELS.values()

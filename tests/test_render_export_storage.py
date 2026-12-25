@@ -348,12 +348,21 @@ class RenderExportStorageTests(unittest.TestCase):
         native_temp = Path(NATIVE_WINDOWS_USERPROFILE) / "AppData" / "Local" / "Temp"
         if not native_temp.is_dir():
             self.skipTest("Native Windows temporary directory is unavailable")
-        with (tempfile.TemporaryDirectory(prefix="haizflow-cross-drive-", dir=Path.cwd() / "build") as directory,
+        # A release worktree can live on C:. Create a real D: fixture even
+        # when the checkout is not on the volume under test.
+        project_parent = (Path.cwd() / "build").resolve()
+        if project_parent.drive.casefold() != "d:":
+            project_parent = Path("D:/")
+        try:
+            project_temp = tempfile.TemporaryDirectory(prefix="haizflow-cross-drive-", dir=project_parent)
+        except PermissionError:
+            self.skipTest("The D: volume does not allow creating a temporary test directory")
+        with (project_temp as directory,
               tempfile.TemporaryDirectory(prefix="haizflow-cross-drive-export-", dir=native_temp) as export_directory):
-            self.assertEqual(Path(directory).drive.casefold(), "d:")
-            external = Path(export_directory)
+            self.assertEqual(Path(directory).resolve().drive.casefold(), "d:")
+            external = Path(export_directory).resolve()
             if external.drive.casefold() != "c:":
-                self.skipTest("Cross-volume test requires TEMP on C: and workspace on D:")
+                self.skipTest("Cross-volume test requires the native temporary directory on C:")
             project = project_store.create_project("Cross drive", directory, "single")
             config = VideoConfig(project_name=project["project_name"], project_directory=directory, project_key=project["key"],
                                  project_id=project["project_id"], project_type="single")

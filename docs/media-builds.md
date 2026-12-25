@@ -8,7 +8,7 @@ be treated as interchangeable binaries.
 | --- | --- | --- | --- |
 | HaizFlow CLI | FFmpeg 8.1.2 | Core `bin/ffmpeg.exe`, `ffprobe.exe` and dependency DLLs | GPLv3, libass, x264, Rubber Band, libmp3lame, FreeType, Fontconfig, HarfBuzz, FriBidi; native audio/video filters; optional NVENC |
 | Qt Multimedia | FFmpeg 7.1.3, zlib 1.3.1 | PySide6 DLL directory | Shared MSVC build, no GPL encoder library |
-| PyAV engines | FFmpeg 8.1.2, PyAV 18.1.0 | CPU/CUDA `_internal/av.libs` | Shared LGPL-only build, native codecs, zlib and Schannel; no GPL/nonfree/version3 components |
+| PyAV engines | FFmpeg 8.1.2, PyAV 18.1.1 | CPU/CUDA `_internal/av.libs` | Shared LGPL-only build, native codecs, zlib and Schannel; no GPL/nonfree/version3 components |
 
 ## Native CLI and engine builds
 
@@ -25,7 +25,7 @@ verified by pacman signatures. Run `build-msys2.sh` for the CLI and
 imports and package ownership database, rejecting unresolved dependencies.
 The baseline is x86-64, not an AVX-only build.
 
-The PyAV wheel is still hash-locked at 18.1.0. Its packaged binding import names
+The PyAV wheel is hash-locked at 18.1.1. Its packaged binding import names
 are changed to the new DLL filenames only after all imported media symbols
 are found in the replacement library exports. `AV-BACKEND.json` records both
 binding hashes, import-name changes and all backend DLL hashes. The stock

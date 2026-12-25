@@ -55,7 +55,7 @@ recipes and independent GPL/LGPL/permissive notices must be retained.
 Qt Multimedia's separate LGPL FFmpeg backend is inventoried separately.
 
 CPU and CUDA engines use a third, LGPL-only shared FFmpeg 8.1.2 backend. Its
-recipe is `scripts/ffmpeg/build-engine-msys2.sh`. The frozen PyAV 18.1.0 binding
+recipe is `scripts/ffmpeg/build-engine-msys2.sh`. The frozen PyAV 18.1.1 binding
 imports are redirected from vendor-hashed DLL names to compatible standard
 DLL names by `scripts/package-engine-media.py`; `AV-BACKEND.json` records the
 original and packaged binding hashes and verified imported symbols. No x264,

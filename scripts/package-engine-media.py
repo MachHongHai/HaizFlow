@@ -61,8 +61,11 @@ def patch_imports(file: Path, replacements: dict[str, Path]) -> tuple[bytes, lis
 
 
 def package(artifact: Path, inputs: Path) -> dict:
+    build_root = ROOT / "build/resource-engines"
+    if not artifact.absolute().is_relative_to(build_root):
+        raise ValueError("Native packaging is limited to generated engine artifacts.")
     artifact, inputs = artifact.resolve(), inputs.resolve()
-    if not artifact.is_relative_to(ROOT / "build/resource-engines"):
+    if not artifact.is_relative_to(build_root.resolve()):
         raise ValueError("Native packaging is limited to generated engine artifacts.")
     if not (artifact / "HaizFlowEngine.exe").is_file():
         raise ValueError("Frozen engine is missing.")
@@ -107,7 +110,8 @@ def package(artifact: Path, inputs: Path) -> dict:
         file.write_bytes(content)
         modifications.append(dict(file=file.relative_to(artifact).as_posix(), original_sha256=original_hash,
                                   packaged_sha256=digest(file), import_changes=changes))
-    result = dict(schema=1, pyav_version="18.1.0", ffmpeg_version="8.1.2", ffmpeg_license="LGPL-2.1-or-later",
+    result = dict(schema=1, pyav_version=manifest["pyav_binding_version"], ffmpeg_version=manifest["version"],
+                  ffmpeg_license=manifest["license"],
                   closure_sha256=digest(closure), binding_changes=modifications,
                   backend_files=report["binaries"], gpl_encoder_libraries_bundled=False)
     (artifact / "AV-BACKEND.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
