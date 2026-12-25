@@ -36,12 +36,16 @@ Popup {
     readonly property bool currentTarget: openedOwner === owner && targetValid
     readonly property bool compact: hoverOpened && mode !== "mix"
     readonly property int clipMaximum: targetClip.track_id === "music" ? 100 : 200
+    readonly property Button hoverButton: opener as Button
 
     function openFor(kind, id, anchor, byHover) {
         if (!anchor || !anchor.visible || !root.parent)
             return;
-        if (byHover && (!anchor.hovered || (root.visible && !root.hoverOpened)))
-            return;
+        if (byHover) {
+            const button = anchor as Button;
+            if (!button || !button.hovered || (root.visible && !root.hoverOpened))
+                return;
+        }
         root.hoverOpened = Boolean(byHover);
         root.mode = kind;
         root.targetId = id;
@@ -55,7 +59,7 @@ Popup {
     Timer {
         interval: 280
         running: root.visible && root.hoverOpened && root.opener
-            && (!root.opener.visible || (!root.opener.hovered && !panelHover.hovered))
+            && (!root.opener.visible || (!(root.hoverButton && root.hoverButton.hovered) && !panelHover.hovered))
             && !compactSlider.pressed && !sourceControl.adjusting && !voiceControl.adjusting && !clipControl.adjusting
         onTriggered: root.close()
     }

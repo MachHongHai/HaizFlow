@@ -7,7 +7,6 @@ import "."
 import "TimelineViewport.js" as TimelineViewport
 import "TimelineTrackLayout.js" as TrackLayout
 import "PositionKeyframes.js" as PositionKeyframes
-import "EditorTimecode.js" as EditorTimecode
 import "OcrLayerLabels.js" as OcrLabels
 
 Rectangle {

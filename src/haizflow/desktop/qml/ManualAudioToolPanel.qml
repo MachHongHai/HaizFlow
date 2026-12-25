@@ -16,20 +16,20 @@ ColumnLayout {
         const index = clips.findIndex(item => item.clip_id === selectedId);
         return index >= 0 ? index : clips.length > 0 ? 0 : -1;
     }
-    readonly property var clip: clips[clipIndex] || ({})
-    readonly property bool legacyMusic: clip.track_id === "music"
-    readonly property bool canEditClip: inspector.editable && clipIndex >= 0 && !clip.locked
+    readonly property var audioClip: clips[clipIndex] || ({})
+    readonly property bool legacyMusic: audioClip.track_id === "music"
+    readonly property bool canEditClip: inspector.editable && clipIndex >= 0 && !audioClip.locked
     readonly property bool ducking: legacyMusic ? Boolean(document.audio_ducking_enabled)
-        : Boolean((clip.metadata || {}).duck_with_voice)
+        : Boolean((audioClip.metadata || {}).duck_with_voice)
     readonly property real reductionDb: Number(document.audio_ducking_reduction_db ?? -12)
 
     function editClip(patch) {
         if (!canEditClip)
             return;
         if (typeof inspector.audioClipSettingsEdited === "function")
-            inspector.audioClipSettingsEdited(String(clip.clip_id), patch);
+            inspector.audioClipSettingsEdited(String(audioClip.clip_id), patch);
         else
-            AppController.updateClipProperties(String(clip.clip_id), patch);
+            AppController.updateClipProperties(String(audioClip.clip_id), patch);
     }
 
     function setDucking(enabled, value) {
@@ -123,8 +123,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("%1 – %2").arg(Timecode.label(Number(root.clip.start_ms || 0)))
-                        .arg(Timecode.label(Number(root.clip.start_ms || 0) + Number(root.clip.duration_ms || 0)))
+                    text: qsTr("%1 – %2").arg(Timecode.label(Number(root.audioClip.start_ms || 0)))
+                        .arg(Timecode.label(Number(root.audioClip.start_ms || 0) + Number(root.audioClip.duration_ms || 0)))
                     color: Theme.textMuted
                     font.family: Theme.fontFamily
                     font.pixelSize: TypeScale.metadata
@@ -136,18 +136,18 @@ ColumnLayout {
                     enabled: root.canEditClip
                     toolTipText: qsTr("Bỏ đoạn âm thanh")
                     showToolTip: true
-                    onClicked: root.inspector.audioClipRemoveRequested(String(root.clip.clip_id))
+                    onClicked: root.inspector.audioClipRemoveRequested(String(root.audioClip.clip_id))
                 }
             }
 
             ManualLayerAudioControls {
                 Layout.fillWidth: true
                 enabled: root.canEditClip
-                clipData: root.clip
+                clipData: root.audioClip
                 heading: qsTr("Mức âm")
                 maximumVolume: root.legacyMusic ? 100 : 200
-                volume: Automation.volumeAt(root.clip, Number(root.inspector.playheadSeconds || 0) * 1000)
-                volumeEditable: !root.inspector.clipVolumeEditable || root.inspector.clipVolumeEditable(root.clip)
+                volume: Automation.volumeAt(root.audioClip, Number(root.inspector.playheadSeconds || 0) * 1000)
+                volumeEditable: !root.inspector.clipVolumeEditable || root.inspector.clipVolumeEditable(root.audioClip)
                 onSettingsEdited: patch => root.editClip(patch)
             }
 
@@ -156,7 +156,7 @@ ColumnLayout {
                 AppSwitch {
                     objectName: "manualAudioLoopSwitch"
                     enabled: root.canEditClip
-                    checked: Boolean(root.clip.loop)
+                    checked: Boolean(root.audioClip.loop)
                     onToggled: root.editClip({loop: checked})
                 }
             }

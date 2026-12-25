@@ -23,6 +23,8 @@ Flickable {
     property bool positionEditable: true
     property var previewPosition: ({})
     property var titleRequest: null
+    readonly property ManualTitleInspector activeTitleEditor: titleEditor.status === Loader.Ready
+        ? titleEditor.item as ManualTitleInspector : null
     signal openImageToolRequested()
     signal editTitleRequested(string id)
     signal titleSaved(string id, int startMs)
@@ -47,7 +49,7 @@ Flickable {
     Rectangle {
         id: titleFooter
         parent: root
-        visible: titleEditor.status === Loader.Ready && !!root.titleRequest
+        visible: !!root.activeTitleEditor && !!root.titleRequest
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -61,12 +63,12 @@ Flickable {
             anchors.right: parent.right
             anchors.rightMargin: Theme.space12
             anchors.verticalCenter: parent.verticalCenter
-            iconName: titleEditor.item && titleEditor.item.clipId ? "success" : "add"
+            iconName: root.activeTitleEditor && root.activeTitleEditor.clipId ? "success" : "add"
             leadingIconWithText: true
-            text: titleEditor.item && titleEditor.item.clipId ? qsTr("Lưu") : qsTr("Thêm vào timeline")
-            enabled: titleEditor.status === Loader.Ready && titleEditor.item.canSave
+            text: root.activeTitleEditor && root.activeTitleEditor.clipId ? qsTr("Lưu") : qsTr("Thêm vào timeline")
+            enabled: !!root.activeTitleEditor && root.activeTitleEditor.canSave
             variant: "primary"
-            onClicked: if (titleEditor.status === Loader.Ready) titleEditor.item.save()
+            onClicked: if (root.activeTitleEditor) root.activeTitleEditor.save()
         }
     }
 
