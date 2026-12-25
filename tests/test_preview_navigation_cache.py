@@ -124,7 +124,7 @@ def layered_preview(preview_session, monkeypatch):
               "treatment_layers": [{"primary": True, "mode": "patch", "start_ms": 0,
                                     "duration_ms": 120000, "region": {"x_percent": 10,
                                         "y_percent": 70, "width_percent": 80, "height_percent": 10}}]}
-    monkeypatch.setattr("haizflow.services.ocr_layers.render_region", lambda *_: deepcopy(region))
+    monkeypatch.setattr("haizflow.services.ocr_layers.render_region", lambda *_, **_options: deepcopy(region))
     monkeypatch.setattr(controller, "_source_subtitle_intervals", lambda *_: state["intervals"])
     return preview_session, state, region
 
@@ -169,7 +169,7 @@ def test_changed_effects_do_not_resurrect_stale_preview(preview_session):
     _, controller, renderer, videos, prime, _ = preview_session
     prime("a")
     controller.release()
-    videos["a"].original_subtitle_removal_mode = "blur"
+    videos["a"].crop = CropSettings(zoom_percent=115)
     assert not controller.request("[]", 0, cache_only=True)
     assert renderer.call_count == 1
     assert controller.base_source == ""
@@ -244,7 +244,7 @@ def test_disk_cache_recovery_never_opens_incomplete_or_stale_files(preview_sessi
     elif invalid == "json":
         marker.write_text("{invalid")
     else:
-        videos["a"].original_subtitle_removal_mode = "blur"
+        videos["a"].crop = CropSettings(zoom_percent=115)
     controller.release()
     controller._completed_requests.clear()
     controller._completed_base_sources.clear()

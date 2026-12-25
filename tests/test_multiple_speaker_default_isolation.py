@@ -77,7 +77,7 @@ def test_worker_boundaries_reject_missing_or_invalid_speaker_voice_before_loadin
 
 def cache_video():
     return SimpleNamespace(speaker_mode="multiple", tts_voice="omnivoice:female", tts_provider="omnivoice-gpu",
-                           target_language="vi", files={}, manual_tool_generations={})
+                           target_language="vi", files={}, manual_tool_generations={}, checkpoints={})
 
 
 def test_manual_and_auto_cache_keys_ignore_dormant_narrator_and_clone_settings():

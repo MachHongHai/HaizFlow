@@ -60,14 +60,15 @@ AppDialog {
         onAccepted: root.submit()
     }
     footerActions: [
-        AppButton {
+        StudioButton {
             text: qsTr("Hủy")
+            variant: "ghost"
             onClicked: root.close()
         },
-        AppButton {
+        StudioButton {
             objectName: "timelineTextSave"
             text: qsTr("Lưu")
-            tone: "primary"
+            variant: "primary"
             enabled: !!root.draft && (root.draft.kind === "point" || !!nameInput.text.trim())
                 && (root.draft.kind === "track" || Timecode.parse(timeInput.text, root.durationMs) >= 0)
             onClicked: root.submit()

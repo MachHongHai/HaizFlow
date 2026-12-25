@@ -67,7 +67,11 @@ def test_settings_do_not_commit_on_timer_or_page_exit():
         app.processEvents()
         assert state.calls == []
         page.setProperty("visible", True)
+        assert page.property("draftLanguage") == "en"
+        assert page.property("hasPendingChanges")  # Hide is not the explicit discard action.
+        assert QMetaObject.invokeMethod(page, "loadDraft")
         assert page.property("draftLanguage") == "vi"
+        assert not page.property("hasPendingChanges") and state.calls == []
         page.setProperty("draftLanguage", "en")
         page.setProperty("draftKeepWarm", True)
         page.setProperty("localEditsPending", True)

@@ -923,6 +923,7 @@ Rectangle {
                     onEnabledChanged: if (!enabled) seekMenu.close()
                     TopBarPopupMenu {
                         id: seekMenu
+                        objectName: "manualPreviewOptionsMenu"
                         menuContentWidth: 202
                         AppMenuItem {
                             objectName: "manualPreviewMixLevelAction"
@@ -942,10 +943,12 @@ Rectangle {
                             onTriggered: root.stepFrame(1)
                         }
                         AppMenuItem {
+                            objectName: "manualSeek-30"
                             text: qsTr("Tua lùi %1 giây").arg(30)
                             onTriggered: root.seekTo(Math.max(0, root.positionSeconds - 30))
                         }
                         AppMenuItem {
+                            objectName: "manualSeek30"
                             text: qsTr("Tua tới %1 giây").arg(30)
                             onTriggered: root.seekTo(Math.min(root.durationSeconds, root.positionSeconds + 30))
                         }

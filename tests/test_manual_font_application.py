@@ -32,7 +32,7 @@ def test_real_manual_font_command_survives_old_overrides_save_and_reopen(tmp_pat
     host = SimpleNamespace(_apply_editor_mutation=lambda _label, callback: (callback(document) or True))
     assert HaizFlowController.applyTextStyle(host, ["cue-0"], {"font_family": family}, scope)
     path = tmp_path / "document.json"
-    monkeypatch.setattr(editor_documents, "document_path", lambda _id: path)
+    monkeypatch.setattr(editor_documents, "document_path", lambda _id, _video=None: path)
     monkeypatch.setattr(editor_documents.video_store, "update_video", Mock())
     editor_documents.save(SimpleNamespace(video_id=document.video_id), document)
     restored = editor_documents.load(document.video_id)

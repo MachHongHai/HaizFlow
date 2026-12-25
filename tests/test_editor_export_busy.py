@@ -16,17 +16,20 @@ from haizflow.desktop.qml_controller import HaizFlowController
 QML_DIR = Path(__file__).parents[1] / "src/haizflow/desktop/qml"
 
 
-@pytest.mark.parametrize("has_video,processing,queued,exporting,expected", [
-    (True, False, False, False, True),
-    (True, True, True, False, False),
-    (True, True, False, False, False),
-    (True, False, True, False, False),
-    (True, False, False, True, False),
-    (False, False, False, False, False),
+@pytest.mark.parametrize("has_video,processing,queued,exporting,assembly,expected", [
+    (True, False, False, False, "", True),
+    (True, True, True, False, "", False),
+    (True, True, False, False, "", False),
+    (True, False, True, False, "", False),
+    (True, False, False, True, "", False),
+    (True, False, False, False, "selected", False),
+    (True, False, False, False, "another", True),
+    (False, False, False, False, "", False),
 ])
-def test_backend_does_not_open_export_dialog_during_processing(has_video, processing, queued, exporting, expected):
+def test_backend_does_not_open_export_dialog_during_processing(has_video, processing, queued, exporting, assembly, expected):
     signal = Mock()
     host = SimpleNamespace(hasSelectedVideo=has_video, videoExportBusy=exporting,
+                           selectedVideoId="selected" if has_video else "", _main_assembly=SimpleNamespace(video_id=assembly),
                            isSelectedVideoProcessing=processing, isSelectedVideoQueued=queued,
                            videoExportRequested=signal)
     HaizFlowController.requestVideoExport(host)

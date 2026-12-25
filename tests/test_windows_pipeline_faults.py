@@ -14,6 +14,7 @@ from haizflow.services import manual_artifacts
 from haizflow.services.editor_documents import _atomic_write
 from haizflow.services.translation_progress import TranslationProgress
 from haizflow.utils import atomic_file
+from haizflow.utils.file_observation import source_observation
 
 WINDOWS_ERRORS = [2, 3, 5, 32, 33, 112, 126, 145, 193, 206, 1455]
 
@@ -231,7 +232,10 @@ def test_stage_windows_failure_releases_runtime_and_retains_durable_results(tmp_
     assert video.status == "failed"
     assert f"WinError {code}" in video.error
     assert video.files == files
-    assert video.checkpoints == checkpoints
+    expected_checkpoints = dict(checkpoints)
+    if workflow == "auto":
+        expected_checkpoints["source_observation"] = source_observation(source)
+    assert video.checkpoints == expected_checkpoints
     assert video.active_artifacts == active
     assert source.read_bytes() == b"source fixture"
     assert transcript.read_text() == "[]"

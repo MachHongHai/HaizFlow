@@ -203,7 +203,7 @@ def test_reopening_legacy_project_completes_request_without_progress_or_worker(t
     old["editor_sequence"]["source_asset_id"] = "source"
     document = EditorDocument(video_id=old["video_id"],
                               sequence=EditorSequence.model_validate(old["editor_sequence"]))
-    old["editor_sequence"] = document.sequence.model_dump()
+    old["editor_sequence"] = document.sequence.model_dump(exclude={"main_source_clips"})
     ocr_layers.ensure_primary(document)
     # Match the source length, not the small container/word-alignment tail.
     document.clips[0].duration_ms = 1674067

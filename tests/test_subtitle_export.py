@@ -291,7 +291,10 @@ def test_export_rechecks_busy_after_native_picker(tmp_path, external_storage):
     assert not list(tmp_path.iterdir())
 
 
-def test_workspace_action_is_directly_below_audio_and_does_not_start_a_pipeline_stage():
-    workspace = (Path(__file__).parents[1] / "src/haizflow/desktop/qml/ManualWorkspace.qml").read_text(encoding="utf-8")
-    assert workspace.index('root.toolModel[5], {stageIndex: 5}') < workspace.index('qsTr("Nhập SRT")') < workspace.index('qsTr("Xuất SRT")')
+def test_workspace_subtitle_file_menu_does_not_start_a_pipeline_stage():
+    qml = Path(__file__).parents[1] / "src/haizflow/desktop/qml"
+    workspace = (qml / "ManualWorkspace.qml").read_text(encoding="utf-8")
+    menu = (qml / "ManualToolNavigator.qml").read_text(encoding="utf-8")
+    assert menu.index('qsTr("Tệp phụ đề")') < menu.index('qsTr("Nhập SRT…")') < menu.index('qsTr("Xuất SRT…")')
+    assert 'onTriggered: root.toolSelected(8)' in menu.split('objectName: "manualSrtExportAction"', 1)[1]
     assert 'srtExportLoader.invoke("openForSelection");\n                return;' in workspace

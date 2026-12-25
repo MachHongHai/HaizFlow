@@ -446,11 +446,14 @@ def test_remove_never_deletes_external_or_other_project_files(project):
     assert path.exists()
 
 
-def test_remove_action_workspace_order_and_not_a_pipeline_stage():
-    qml = Path("src/haizflow/desktop/qml/ManualWorkspace.qml").read_text(encoding="utf-8")
-    assert qml.index('label: qsTr("Nhập SRT")') < qml.index('label: qsTr("Xóa SRT")') < qml.index('label: qsTr("Xuất SRT")')
+def test_remove_action_in_subtitle_file_menu_is_not_a_pipeline_stage():
+    root = Path(__file__).parents[1] / "src/haizflow/desktop/qml"
+    qml = (root / "ManualWorkspace.qml").read_text(encoding="utf-8")
+    menu = (root / "ManualToolNavigator.qml").read_text(encoding="utf-8")
+    remove = menu.split('objectName: "manualSrtRemoveAction"', 1)[1]
+    assert 'enabled: root.canRemoveSrt' in remove and 'onTriggered: root.toolSelected(10)' in remove
     assert 'else if (index === 10)' in qml and 'AppController.removeSelectedSrt(AppController.selectedVideoId)' in qml
-    assert 'qsTr("Xóa SRT")' not in Path("src/haizflow/desktop/qml/SrtImportDialog.qml").read_text(encoding="utf-8")
+    assert 'qsTr("Xóa SRT")' not in (root / "SrtImportDialog.qml").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("provider,fallback", [("vieneu", "omnivoice"), ("vieneu-gpu", "omnivoice-gpu")])

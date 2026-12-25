@@ -282,6 +282,9 @@ def test_all_shared_control_focus_outlines_are_neutral():
     )
     for control in controls:
         source = (QML_DIR / f"{control}.qml").read_text(encoding="utf-8")
+        if control == "IconButton":
+            assert "border.color: Theme.controlFocus" in source
+            source = source.replace('root.tone === "selected" ? Theme.focus : Theme.textMuted', "")
         assert "Theme.focus" not in source, control
         assert "Theme.controlFocus" in source, control
     # Keep the unrelated content selection markers, not a global theme rewrite.

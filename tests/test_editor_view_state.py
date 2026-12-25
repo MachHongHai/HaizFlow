@@ -63,6 +63,8 @@ def test_workspace_saves_old_identity_and_restores_stage_on_navigation():
     qml = (Path(__file__).parents[1] / "src/haizflow/desktop/qml/ManualWorkspace.qml").read_text(encoding="utf-8")
     assert "AppController.saveEditorViewState(previewVideoId" in qml
     assert "selectedStageIndex = Number(view.stage || 0)" in qml
-    switch = qml.split("if (root.previewVideoId !== AppController.selectedVideoId) {", 1)[1]
+    handler = qml.split("function onSelectedVideoChanged() {", 1)[1].split("function ", 1)[0]
+    assert "const opened = root.previewVideoId !== AppController.selectedVideoId;" in handler
+    switch = handler.split("if (opened) {", 1)[1]
     assert switch.index("root.saveEditorView()") < switch.index("root.previewVideoId =")
     assert switch.index("root.previewVideoId =") < switch.index("root.restoreEditorView()")

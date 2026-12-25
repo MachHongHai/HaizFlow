@@ -67,20 +67,28 @@ def test_every_invalid_vieneu_provider_attempt_warns_and_keeps_previous_choice(p
 
 @pytest.mark.parametrize("provider,fallback", [("vieneu", "omnivoice"), ("vieneu-gpu", "omnivoice-gpu")])
 @pytest.mark.parametrize("language", ["zh", "ko", "ja", "es"])
-def test_unsupported_vieneu_translation_falls_back_only_after_successful_publication(provider, fallback, language):
+@pytest.mark.parametrize("legacy_assembly", [False, True])
+def test_unsupported_vieneu_translation_falls_back_only_after_successful_publication(provider, fallback, language, legacy_assembly):
     video = video_for(target_language=language, subtitle_language="vi", tts_provider=provider,
+        manual_assembly_id="a" * 32 if legacy_assembly else "",
         files={"voice_output": "old.wav", "manual_voice_overrides": {
             "old": {"provider": provider}, "edge": {"provider": "edge"}}})
     with (patch.object(manual_tools.video_store, "get_video", return_value=video),
           patch.object(manual_tools, "_publish_subtitles", return_value={"artifact_id": "new"}),
           patch.object(manual_tools.manual_artifacts, "deactivate"),
+          patch.object(manual_tools.editor_documents, "sync_subtitle_clips") as sync,
           patch.object(manual_tools.video_store, "log_to_video"),
-          patch.object(manual_tools.video_store, "update_video") as update):
+          patch.object(manual_tools.video_store, "update_video", side_effect=lambda _id, **values: video.model_copy(update=values)) as update):
         manual_tools._replace_subtitles_from_translation(video.video_id, "translated.json")
     values = update.call_args.kwargs
     assert values["subtitle_language"] == language and values["tts_provider"] == fallback
     assert "voice_output" not in values["files"]
     assert values["files"]["manual_voice_overrides"] == {"edge": {"provider": "edge"}}
+    if legacy_assembly:
+        sync.assert_called_once()
+        assert sync.call_args.args[0].subtitle_language == language
+    else:
+        sync.assert_not_called()
 
 
 @pytest.mark.parametrize("provider,fallback", [("vieneu", "omnivoice"), ("vieneu-gpu", "omnivoice-gpu")])
@@ -170,5 +178,8 @@ def test_speed_toolbar_never_requests_preview_and_srt_action_is_guarded():
     workspace = (qml / "ManualWorkspace.qml").read_text(encoding="utf-8")
     handler = workspace.split("onOutputSpeedEdited: function(value) {", 1)[1].split("}", 1)[0]
     assert "setManualOutputSpeed" in handler and "saveNow" not in handler and "schedulePreview" not in handler
-    assert "enabled: !AppController.isProcessing" in workspace
+    guard = workspace.split("srtEnabled:", 1)[1].split("canRemoveSrt:", 1)[0]
+    for condition in ("AppController.hasSelectedVideo", "!AppController.isProcessing", "!AppController.isSelectedVideoQueued",
+                      "!AppController.videoExportBusy", "!AppController.mediaImportBusy"):
+        assert condition in guard
     assert "enabled: modelData.enabled !== false" in (qml / "ManualToolNavigator.qml").read_text(encoding="utf-8")
