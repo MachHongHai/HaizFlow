@@ -2,12 +2,18 @@
 
 [Documentation](README.md) · [Release readiness](release-readiness.md) · [Tiếng Việt](dependency-security.vi.md)
 
-Last reviewed: **2026-11-15**
+Last reviewed: **2026-12-25**
 Next review: **before every release**
 
 This policy defines the trust boundary for Python packages, native tools, and model artifacts used by HaizFlow. A listed exception is temporary and does not waive future advisories.
 
 ## Mandatory audit
+
+### 1.0.8 optional component review (2026-12-25)
+
+[CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) affects the optional Pillow ImageMath module. HaizFlow does not use it. The reviewed CPU 20, CUDA 22 and Vision 10 archives have matching SHA-256 digests and do not contain ImageMath or its native extension, including in the embedded Python archive. Core explicitly excludes both and verifies the final build inventory. The audit accepts this one advisory only while the pinned resource artifacts still match, through **2027-01-31**. Re-review for every release and switch to a compatible patched Pillow release when available. This is not a waiver for development Python environments or other Pillow advisories.
+
+[CVE-2026-145808](https://nvd.nist.gov/vuln/detail/CVE-2026-145808) concerns the optional Transformers serving CLI. The same immutable engine archives do not contain that CLI or its serving modules. HaizFlow runs inference over its own worker interface; it does not start a Transformers HTTP server. The same pin and review deadline apply, and other Transformers advisories remain subject to the normal audit.
 
 ### 1.0.5 security refresh (2026-11-15)
 

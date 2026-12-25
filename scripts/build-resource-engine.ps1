@@ -126,6 +126,10 @@ try {
     "--paths", (Join-Path $Root "src"),
     "--additional-hooks-dir", (Join-Path $PSScriptRoot "hooks"),
     "--exclude-module", "PySide6",
+    "--exclude-module", "PIL.ImageMath",
+    "--exclude-module", "PIL._imagingmath",
+    "--exclude-module", "transformers.cli.serving",
+    "--exclude-module", "transformers.commands.serving",
     $EntryPoint
   )
   if ($Profile -in @("cpu", "cuda128")) {

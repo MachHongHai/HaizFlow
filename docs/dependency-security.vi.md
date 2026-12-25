@@ -2,12 +2,18 @@
 
 [Tài liệu](README.vi.md) · [Sẵn sàng phát hành](release-readiness.vi.md) · [English](dependency-security.md)
 
-Rà soát gần nhất: **2026-11-15**
+Rà soát gần nhất: **2026-12-25**
 Rà soát tiếp theo: **trước mọi release**
 
 Tài liệu xác định trust boundary cho Python package, native tool và model artifact. Ngoại lệ được liệt kê chỉ có hiệu lực tạm thời và không cho phép bỏ qua advisory mới.
 
 ## Audit bắt buộc
+
+### Rà soát các mô-đun tùy chọn cho 1.0.8 (25/12/2026)
+
+[CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) ảnh hưởng tới mô-đun tùy chọn ImageMath. HaizFlow không dùng mô-đun này. Các gói CPU 20, CUDA 22 và Vision 10 đã được xác minh mã băm và không chứa ImageMath hoặc phần mở rộng của nó. Core chủ động loại cả hai khi đóng gói và kiểm tra lại tệp thực tế. Rà soát này chỉ áp dụng cho các gói nêu trên đến **31/01/2027**, không áp dụng cho môi trường Python phát triển hay các cảnh báo bảo mật khác.
+
+[CVE-2026-145808](https://nvd.nist.gov/vuln/detail/CVE-2026-145808) liên quan đến máy chủ của Transformers. Các gói đã kiểm tra không chứa máy chủ này; HaizFlow chạy model qua tiến trình xử lý riêng. Việc rà soát áp dụng cùng mã băm và thời hạn, không ảnh hưởng tới các cảnh báo Transformers khác.
 
 ### Cập nhật an toàn 1.0.5 (2026-11-15)
 

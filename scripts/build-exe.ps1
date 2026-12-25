@@ -223,6 +223,8 @@ $ExcludedModules = @(
   "scipy",
   "sklearn",
   "matplotlib",
+  "PIL.ImageMath",
+  "PIL._imagingmath",
   "PySide6.QtWebEngineCore",
   "PySide6.QtWebEngineQuick",
   "PySide6.QtWebEngineWidgets",
@@ -323,6 +325,11 @@ try {
 }
 finally {
   $env:PATH = $PreviousPath
+}
+
+if ($CoreLayout) {
+  Invoke-PythonChecked -Arguments @((Join-Path $PSScriptRoot "verify-frozen-optional-surfaces.py"),
+    "--artifact", $ArtifactPath) -Label "Frozen optional component exclusions"
 }
 
 if ($CoreLayout -and ($UnsignedRelease -or $BootstrapUpdateDirectory)) {

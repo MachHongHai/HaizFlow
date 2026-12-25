@@ -1,4 +1,5 @@
 import importlib.util
+from datetime import date
 import json
 import tempfile
 import unittest
@@ -26,9 +27,26 @@ finalize_release = load_script("finalize-release.py")
 generate_version = load_script("generate-version-resource.py")
 download_ffmpeg = load_script("download_ffmpeg.py")
 archive_resource_engine = load_script("archive-resource-engine.py")
+frozen_exclusions = load_script("verify-frozen-optional-surfaces.py")
 
 
 class ReleaseToolingTests(unittest.TestCase):
+    def test_optional_module_review_requires_unchanged_packs_and_absent_components(self):
+        catalog = json.loads((ROOT / "runtime/resource-pack-manifest.json").read_text("utf-8"))["packs"]
+        frozen_exclusions.check_catalog(catalog, reviewed_on=date(2026, 12, 25))
+        with self.assertRaisesRegex(ValueError, "expired"):
+            frozen_exclusions.check_catalog(catalog, reviewed_on=date(2027, 2, 1))
+        catalog["engine-cpu-py313"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "differs"):
+            frozen_exclusions.check_catalog(catalog, reviewed_on=date(2026, 12, 25))
+        frozen_exclusions.check_names(["PIL.Image", "_internal/PIL/_imaging.cp313-win_amd64.pyd", "transformers.generation"])
+        for name in ("PIL.ImageMath", "_internal/PIL/_imagingmath.cp313-win_amd64.pyd"):
+            with self.assertRaisesRegex(ValueError, "Unsupported Pillow"):
+                frozen_exclusions.check_names([name])
+        for name in ("transformers.cli.serving.server", "_internal/transformers/commands/serving.py", "transformers-cli.exe"):
+            with self.assertRaisesRegex(ValueError, "Unsupported Transformers"):
+                frozen_exclusions.check_names([name])
+
     def test_engine_archive_streams_payload_and_rejects_nested_output(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

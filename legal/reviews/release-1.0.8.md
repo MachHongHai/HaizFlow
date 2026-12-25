@@ -12,6 +12,10 @@ clearance evidence, complete corresponding-source release, and pinned
 CPU 20, NVIDIA CUDA 22, and OCR 10 resources. This is a technical packaging
 review, not independent legal certification or a change in rights.
 
+The reviewed resource packs do not ship the optional Pillow ImageMath
+or Transformers serving components. Core must explicitly exclude ImageMath
+and pass the frozen inventory check. See `docs/dependency-security.md`.
+
 Build Core and both bootstrap layouts from the same clean commit. Require
 the full source, legal, dependency and QML gates, frozen and installer
 acceptance, verified Full Core compatibility with 1.0.2, and update/launcher

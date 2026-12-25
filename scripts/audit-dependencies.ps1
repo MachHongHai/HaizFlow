@@ -39,6 +39,8 @@ try {
 if ($LASTEXITCODE -ne 0) { throw "Core dependency lock verification failed." }
 & $Python (Join-Path $PSScriptRoot "verify-engine-dependency-locks.py")
 if ($LASTEXITCODE -ne 0) { throw "Engine dependency lock verification failed." }
+& $Python (Join-Path $PSScriptRoot "verify-frozen-optional-surfaces.py")
+if ($LASTEXITCODE -ne 0) { throw "Optional component review is stale or does not match the shipped resource packs." }
 
 # Reviewed exceptions are documented in docs/dependency-security.md. Any new
 # advisory remains fatal. Keep the IDs explicit so a broad package ignore
@@ -49,6 +51,12 @@ $AcceptedVulnerabilities = @(
   "PYSEC-2026-2289",
   "PYSEC-2026-2290",
   "PYSEC-2026-2447",
+  # Pillow ImageMath is absent from the hash-pinned, inspected engine packs;
+  # Core explicitly excludes it and verifies the frozen inventory. See docs.
+  "CVE-2026-137940",
+  # The immutable frozen engines do not contain the Transformers serving CLI.
+  # This does not waive advisories for the shipped model-loading APIs.
+  "CVE-2026-145808",
   # Transformers CVE-2026-9856 is in save_pretrained() filename generation.
   # HaizFlow only loads checksum-pinned local HY-MT2 safetensors with remote
   # code disabled and never calls tokenizer/processor save_pretrained().
