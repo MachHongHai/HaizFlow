@@ -15,7 +15,7 @@ from urllib import error, request
 
 from haizflow.pipeline.process_registry import check_cancellation, is_paused
 from haizflow.config import RUNTIME_DATA_DIR
-from haizflow.core.gemini_models import MODEL_LABELS
+from haizflow.core.gemini_models import MODEL_LABELS, RETIRED_MODELS
 from haizflow.services import cancellable_http, secure_credentials
 from haizflow.services.video_store import log_to_video
 from haizflow.services.translation_timing import timing_budget
@@ -378,6 +378,7 @@ def _open_request(outgoing, *, timeout):
 
 def _request_chunk_sync(chunk: list[tuple[int, str]], *, key: str, model: str,
                         source_language: str, target_language: str, video_id: str = "", **kwargs) -> list[str]:
+    _check_active_model(model)
     payload = _payload_for_chunk(chunk, model=model, source_language=source_language,
                                  target_language=target_language, video_id=video_id, **kwargs)
     url = _ENDPOINT.format(model=model)
@@ -461,6 +462,13 @@ def _request_chunk_sync(chunk: list[tuple[int, str]], *, key: str, model: str,
     raise RuntimeError("Gemini không phản hồi sau các lần thử.")
 
 
+def _check_active_model(model: str) -> None:
+    if model in RETIRED_MODELS:
+        raise ValueError(f"{MODELS[model]} đã ngừng hỗ trợ. Hãy chọn Gemini Helium, Neon hoặc Carbon để dịch.")
+    if model not in MODELS:
+        raise ValueError("Model Gemini không được hỗ trợ.")
+
+
 def translate_texts(
     texts: list[str], *, model: str, source_language: str,
     target_language: str, video_id: str, progress_callback=None,
@@ -485,8 +493,8 @@ def translate_texts(
             raise ValueError("Each source sentence must have a speech duration.")
         for duration in speech_durations:
             timing_budget(duration, target_language)
-    if _request_handler is None and model not in MODELS:
-        raise ValueError("Model Gemini không được hỗ trợ.")
+    if _request_handler is None:
+        _check_active_model(model)
     key = _key if _request_handler is not None else active_key()
     if not key:
         raise RuntimeError("Chưa có Gemini API key. Vào Cài đặt → Quản lý API Key để thêm key.")

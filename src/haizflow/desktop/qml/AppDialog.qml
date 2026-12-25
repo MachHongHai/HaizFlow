@@ -7,6 +7,7 @@ Dialog {
     id: root
 
     property string subtitle: ""
+    property string headerLabel: ""
     property int preferredWidth: 520
     property int preferredHeight: 0
     property int maximumWidth: 760
@@ -22,6 +23,7 @@ Dialog {
         - headerHeight - footerHeight - Theme.space20 * 2 - 2)
     default property alias body: bodyColumn.data
     property alias footerActions: actionArea.data
+    function focusCloseButton() { headerClose.forceActiveFocus(Qt.OtherFocusReason); }
 
     modal: true
     focus: true
@@ -90,7 +92,16 @@ Dialog {
                     elide: Text.ElideRight
                 }
             }
+            Text {
+                visible: root.headerLabel.length > 0
+                text: root.headerLabel
+                textFormat: Text.PlainText
+                color: Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: TypeScale.label
+            }
             IconButton {
+                id: headerClose
                 objectName: "appDialogCloseButton"
                 Layout.preferredWidth: 32
                 Layout.preferredHeight: 32

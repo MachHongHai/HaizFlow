@@ -15,6 +15,9 @@ AppDialog {
     property string globalProvider: "omnivoice"
     property string globalVoice: ""
     property string openedVideoId: ""
+    property string openedSourceKey: ""
+    property int openedSubtitleRevision: 0
+    readonly property bool subtitleChanged: Number(AppController.manualSubtitleModel.revision || 0) !== openedSubtitleRevision
     property var voiceModel: []
 
     signal confirmed(string provider, string voice, string scope, string segmentId, string speakerMode, var segmentIds)
@@ -48,13 +51,16 @@ AppDialog {
 
     function openForVoice(hasVoice, configuration) {
         openedVideoId = String(AppController.selectedVideoId || "");
+        openedSourceKey = String(AppController.selectedVideoSourceKey || "");
+        openedSubtitleRevision = Number(AppController.manualSubtitleModel.revision || 0);
         replacingVoice = Boolean(hasVoice);
         globalProvider = String(configuration.globalProvider || configuration.provider || "omnivoice");
         globalVoice = String(configuration.globalVoice || configuration.voice || "");
         draftSpeakerMode = String(configuration.speakerMode || "single");
         draftProvider = globalProvider;
         refreshVoices(globalVoice);
-        scopePicker.reset(AppController.manualSubtitleModel.segments, String(configuration.segmentId || ""), configuration.singleSentence);
+        scopePicker.reset(AppController.manualSubtitleModel.segments, String(configuration.segmentId || ""),
+            configuration.singleSentence, configuration.editedSegmentIds);
         open();
     }
 
@@ -75,7 +81,8 @@ AppDialog {
         function onSelectedVideoChanged() {
             if (!root.opened)
                 return;
-            if (String(AppController.selectedVideoId || "") !== root.openedVideoId) {
+            if (String(AppController.selectedVideoId || "") !== root.openedVideoId
+                    || String(AppController.selectedVideoSourceKey || "") !== root.openedSourceKey) {
                 root.close();
                 return;
             }
@@ -104,6 +111,14 @@ AppDialog {
                 objectName: "manualVoiceScopePicker"
                 Layout.fillWidth: true
                 cueListHeight: Math.max(180, Math.min(280, (root.parent ? root.parent.height : 900) - 520))
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: root.subtitleChanged
+                text: qsTr("Phụ đề đã thay đổi. Hãy mở lại cửa sổ tạo giọng.")
+                color: Theme.warning
+                font.pixelSize: TypeScale.metadata
+                wrapMode: Text.Wrap
             }
 
             GridLayout {
@@ -192,7 +207,7 @@ AppDialog {
             iconName: "play"
             variant: "primary"
             objectName: "manualVoiceGenerateButton"
-            actionEnabled: root.draftVoice.length > 0 && scopePicker.valid
+            actionEnabled: root.draftVoice.length > 0 && scopePicker.valid && !root.subtitleChanged
             actionContext: ({
                     videoId: root.openedVideoId,
                     provider: root.draftProvider,
@@ -203,7 +218,9 @@ AppDialog {
                     segmentIds: scopePicker.targetIds()
                 })
             onExecute: context => {
-                if (!context || context.videoId !== root.openedVideoId || context.videoId !== String(AppController.selectedVideoId || ""))
+                if (!context || root.subtitleChanged || context.videoId !== root.openedVideoId
+                        || context.videoId !== String(AppController.selectedVideoId || "")
+                        || root.openedSourceKey !== String(AppController.selectedVideoSourceKey || ""))
                     return;
                 root.confirmed(context.provider, context.voice, context.scope, context.segmentId, context.speakerMode, context.segmentIds);
                 root.close();

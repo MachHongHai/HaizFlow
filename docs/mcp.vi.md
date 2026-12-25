@@ -47,3 +47,10 @@ Nếu chưa kết nối được:
 Yêu cầu đúng dự án và phần cần làm, thay vì đọc toàn bộ dữ liệu. Ví dụ: “Mở dự án X, xem ba câu phụ đề này và đề xuất sửa xưng hô.” Xem đề xuất trước khi yêu cầu áp dụng hoặc đăng bài.
 
 Cấu hình MCP gọn mặc định giúp giảm thông tin lặp lại, không bảo đảm tiết kiệm một mức quota cố định. Các lệnh và ví dụ chuyên sâu nằm trong phần mở rộng của [tài liệu tiếng Anh](mcp.md).
+
+## Thư viện, lớp và xuất theo phạm vi
+
+- Agent có thể tìm tư liệu trong **Thư viện**, nhập nguồn vào dự án Thủ công trống hoặc thêm ảnh, video, âm thanh vào timeline. Chọn kiểu âm thanh với một video trong Thư viện để trích tiếng. Agent dùng ID tư liệu, không nhận đường dẫn lưu nội bộ của Thư viện.
+- Agent có thể thêm phụ đề, đặt chữ mở đầu theo mẫu, thêm và chỉnh vùng làm mờ/vá nền, xếp lớp và chỉnh điểm chuyển động hoặc âm lượng. Các thao tác dùng đúng dự án đang mở và từ chối lớp khóa hay bản dựng đã thay đổi. Vá nền vẫn cần áp dụng vùng; đổi độ mờ không tự chạy OCR.
+- Có thể xuất **MP4/WAV** toàn bản hoặc theo khoảng thời gian, và xử lý/xuất **Hàng loạt** theo các video đã chọn hay chỉ video chưa hoàn tất. Không tự ghi đè. Một yêu cầu được nhận không có nghĩa đã chạy xong; hãy kiểm tra tiến độ.
+- Quản trị danh sách TikTok Shop, khóa API, đăng nhập và các tính năng dựng đa nguồn đã gỡ không nằm trong MCP.

@@ -210,6 +210,43 @@ class ChannelUrlTests(unittest.TestCase):
             ],
         )
 
+    def test_channel_without_shorts_preserves_public_videos(self):
+        request = ChannelImportRequest(url="https://www.youtube.com/@creator", limit=2, duration_filter="all")
+        first = {"id": "jNQXAC9IVRw", "duration": 19, "upload_date": "20261216"}
+        second = {"id": "abcdefghijk", "duration": 80, "upload_date": "20261215"}
+        with patch("haizflow.services.channel_import._extract_info_with_platform_retry", side_effect=[
+            {"title": "Creator", "entries": [first]},
+            RuntimeError("[youtube:tab] creator: This channel does not have a shorts tab"),
+            {"title": "Creator", "entries": [first, second]},
+        ]) as extract:
+            platform, title, videos = scan_channel(request)
+        self.assertEqual((platform, title, len(videos)), ("YouTube", "Creator", 2))
+        self.assertEqual(videos[0].remote_video_id, "jNQXAC9IVRw")
+        self.assertEqual(extract.call_args.args[1]["playlistend"], 2)
+
+    def test_optional_youtube_tab_404_does_not_replace_existing_video_list(self):
+        request = ChannelImportRequest(url="https://www.youtube.com/@creator", limit=1, duration_filter="all")
+        with patch("haizflow.services.channel_import._extract_info_with_platform_retry", side_effect=[
+            {"title": "Creator", "entries": [{"id": "jNQXAC9IVRw", "duration": 19, "upload_date": "20261216"}]},
+            RuntimeError("[youtube:tab] creator/shorts: Unable to download API page: HTTP Error 404: Not Found"),
+        ]):
+            self.assertEqual(len(scan_channel(request)[2]), 1)
+
+    def test_missing_tab_does_not_mask_youtube_access_failure(self):
+        request = ChannelImportRequest(url="https://www.youtube.com/@creator", limit=2, duration_filter="all")
+        with patch("haizflow.services.channel_import._extract_info_with_platform_retry",
+                   side_effect=RuntimeError("Sign in to confirm")), self.assertRaisesRegex(RuntimeError, "Sign in"):
+            scan_channel(request)
+
+    def test_explicit_shorts_filter_does_not_silently_return_regular_videos(self):
+        request = ChannelImportRequest(url="https://www.youtube.com/@creator", limit=2, duration_filter="short")
+        with patch("haizflow.services.channel_import._extract_info_with_platform_retry", side_effect=RuntimeError(
+            "[youtube:tab] creator: This channel does not have a shorts tab"
+        )) as extract, self.assertRaisesRegex(RuntimeError, "does not have a shorts tab"):
+            scan_channel(request)
+        extract.assert_called_once()
+        self.assertTrue(extract.call_args.args[2].endswith("/shorts"))
+
     def test_audio_only_slideshow_metadata_is_not_treated_as_video(self):
         self.assertTrue(
             _is_non_video_metadata(

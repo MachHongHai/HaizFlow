@@ -112,6 +112,8 @@ _NON_RETRYABLE_ERROR_MARKERS = (
     "account is private",
     "login required",
     "sign in to confirm",
+    "your ip address is blocked",
+    "request is blocked by server (412)",
     "members-only",
     "premium-only",
     "age-restricted",
@@ -411,6 +413,8 @@ def _friendly_error(exc: Exception) -> str:
             "TikTok giới hạn quyền xem video này và yêu cầu đăng nhập. "
             "Không thể tải bằng phiên ẩn danh. Hãy dùng tệp video đã tải hợp lệ hoặc chọn video khác."
         )
+    if "your ip address is blocked" in lower or "request is blocked by server (412)" in lower:
+        return "Nền tảng đang giới hạn truy cập từ kết nối này. Hãy mở liên kết trên trang gốc để kiểm tra quyền xem."
     if "Douyin did not provide playable video data." in raw_message:
         from haizflow.services.douyin_video import ACCESS_MESSAGE
         return ACCESS_MESSAGE
@@ -459,7 +463,7 @@ def _log_media_retry(platform: str, exc: Exception, attempt: int, auth=None) -> 
 
 
 def _download_format_selector(platform: str, *, require_audio: bool = True) -> str:
-    """Select a processable video: both picture and audio are mandatory."""
+    """Prefer declared streams; accept unknown metadata only with final FFprobe validation."""
     # `best` does not guarantee a progressive stream. TikTok/Douyin sometimes
     # rank a high-quality video-only HEVC format above the playable stream,
     # which used to import successfully and then fail during audio extraction.
@@ -475,8 +479,11 @@ def _download_format_selector(platform: str, *, require_audio: bool = True) -> s
             "best[vcodec!=none][acodec!=none]/"
             "bestvideo[vcodec!=none]+bestaudio[acodec!=none]"
         )
+    # Some public MP4 entries omit codec metadata. `best` assumes both streams
+    # are declared; `best*` and `?` allow an unknown stream, not an explicit none.
+    selector += "/best*[height<=?1080][vcodec!=?none][acodec!=?none]/best*[vcodec!=?none][acodec!=?none]"
     if not require_audio:
-        selector += "/bestvideo[height<=1080][vcodec!=none]/best[vcodec!=none]/bestvideo[vcodec!=none]"
+        selector += "/bestvideo[height<=1080][vcodec!=none]/best[vcodec!=none]/bestvideo[vcodec!=none]/best*[vcodec!=?none]"
     return selector
 
 

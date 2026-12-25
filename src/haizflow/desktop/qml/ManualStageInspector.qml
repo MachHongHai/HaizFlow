@@ -26,6 +26,10 @@ InspectorPanel {
     property var clipVolumeEditable: null
     property var subtitleDrafts: ({})
     property var ocrRegionDraft: null
+    property int ocrPointDraftTime: -1
+    property bool ocrComparing: false
+    property bool ocrComparisonEnabled: false
+    signal ocrCompareRequested()
     property var ocrLayers: []
     property string ocrOwner: ""
     signal ocrBlurPreviewed(string clipId, int strength)
@@ -47,7 +51,7 @@ InspectorPanel {
     readonly property var toolState: currentStage === 7
         ? ({label: qsTr("Watermark"), state: "ready", canRun: false})
         : currentStage >= 0 && currentStage < toolModel.length
-        ? Object.assign({}, toolModel[currentStage], currentStage === 3 ? {label: qsTr("Vùng phụ đề")} : {}) : ({
+        ? Object.assign({}, toolModel[currentStage], currentStage === 3 ? {label: qsTr("Che phụ đề")} : {}) : ({
             "label": "", "state": "blocked", "canRun": false,
             "blockedReason": "", "cacheHit": false, "progress": 0
         })
@@ -222,7 +226,7 @@ InspectorPanel {
         const current = root.currentSubtitleIndex >= 0 && root.currentSubtitleIndex < root.subtitleSegments.length
             ? root.subtitleSegments[root.currentSubtitleIndex] : null;
         const configuration = AppController.manualVoiceConfiguration(segmentId
-            || (current ? String(current.segment_id || "") : ""));
+            || (current ? String(current.segment_id || "") : ""), true);
         voiceDialogLoader.invoke("openForVoice", [
             Boolean(configuration.hasPublishedVoice),
             Object.assign({}, configuration, {singleSentence: Boolean(segmentId)})

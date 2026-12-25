@@ -17,6 +17,7 @@ Rectangle {
     property bool secondaryAudioTrack: false
     property bool secondaryMuted: false
     property bool removableLayer: false
+    property bool layerDeleteEnabled: true
     property bool layerReorderable: false
     property bool showLayerGrip: layerReorderable
     property bool layerDragging: false
@@ -376,13 +377,6 @@ Rectangle {
             onTriggered: root.lockToggled()
         }
         AppMenuItem {
-            collapsed: !root.removableLayer
-            enabled: !root.locked
-            text: qsTr("Xóa lớp")
-            iconGlyph: IconCatalog.glyph("delete")
-            onTriggered: root.layerDeleteRequested()
-        }
-        AppMenuItem {
             collapsed: !root.audioTrack
             enabled: !root.quickActions || root.quickEditable
             text: root.muted ? qsTr("Bật tiếng") : qsTr("Tắt tiếng")
@@ -395,6 +389,16 @@ Rectangle {
             text: root.secondaryMuted ? qsTr("Bật giọng đọc") : qsTr("Tắt giọng đọc")
             iconGlyph: root.secondaryMuted ? "\uE767" : "\uE74F"
             onTriggered: root.secondaryMuteToggled()
+        }
+        AppMenuItem {
+            objectName: "timelineDeleteLayerAction"
+            collapsed: !root.removableLayer
+            enabled: root.layerDeleteEnabled && !root.locked
+            text: qsTr("Xóa lớp")
+            iconGlyph: IconCatalog.glyph("delete")
+            leadingIconWithText: true
+            tone: "danger"
+            onTriggered: root.layerDeleteRequested()
         }
     }
 

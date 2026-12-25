@@ -6,7 +6,9 @@ import json
 from unittest.mock import Mock
 from urllib.error import HTTPError
 
-from haizflow.core.gemini_models import FREE_TIER_MODELS, MODEL_LABELS, PAID_ONLY_MODELS, THINKING_LEVELS, model_options
+from haizflow.core.gemini_models import (
+    FREE_TIER_MODELS, MODEL_LABELS, PAID_ONLY_MODELS, RETIRED_MODELS, THINKING_LEVELS, model_options,
+)
 from haizflow.core.translation_models import GEMINI_MODELS, is_cloud_model, translation_provider
 from haizflow.schemas.video import VideoConfig, VideoInfo
 from haizflow.services import batch_settings, gemini_translation, translation_api_policy, video_store
@@ -15,13 +17,14 @@ from haizflow.services import batch_settings, gemini_translation, translation_ap
 def test_current_catalog_is_shared_and_excludes_media_redirects_and_legacy():
     assert set(MODEL_LABELS) == GEMINI_MODELS == set(THINKING_LEVELS)
     assert gemini_translation.MODELS == MODEL_LABELS
-    assert {row["value"] for row in model_options()} == GEMINI_MODELS
-    assert FREE_TIER_MODELS | PAID_ONLY_MODELS == GEMINI_MODELS
+    assert {row["value"] for row in model_options()} == GEMINI_MODELS - RETIRED_MODELS
+    assert FREE_TIER_MODELS | PAID_ONLY_MODELS == GEMINI_MODELS - RETIRED_MODELS
     assert not FREE_TIER_MODELS & PAID_ONLY_MODELS
     assert {row["value"] for row in model_options() if row["pricing_kind"] == "free"} == FREE_TIER_MODELS
     assert {row["value"] for row in model_options() if row["pricing_kind"] == "paid"} == PAID_ONLY_MODELS
-    assert {"gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon", "gemini-3.6-flash",
+    assert {"gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.6-flash",
             "gemini-3.1-pro-preview", "gemini-3-flash-preview"} <= GEMINI_MODELS
+    assert "gemini-4-argon" in RETIRED_MODELS
     assert not {"gemini-3.5-flash", "gemini-3.7-flash", "gemini-2.5-flash", "gemini-flash-latest",
                 "gemini-3.8-flash-tts", "gemini-omni-1.2-flash"} & GEMINI_MODELS
 
@@ -41,9 +44,9 @@ def test_models_survive_project_and_batch_persistence(model, kind):
 @pytest.mark.parametrize("model", MODEL_LABELS)
 def test_documented_efforts_are_exact_and_lowest_is_default(model):
     expected = ["low", "medium", "high"]
-    if model in {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3-flash-preview"}:
+    if model in {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-helium"}:
         expected.insert(0, "minimal")
-    if model == "gemini-4-hydrogen":
+    if model in {"gemini-4-hydrogen", "gemini-4-neon", "gemini-helium"}:
         expected.append("xhigh")
     assert translation_api_policy.capabilities("gemini", model) == {
         "parameter": "thinkingLevel", "values": expected, "default": expected[0]}
@@ -64,16 +67,24 @@ def test_mcp_discovery_includes_models_and_reasoning_without_network(monkeypatch
 
     monkeypatch.setattr(gemini_translation, "active_key", lambda: pytest.fail("Discovery must not read keys"))
     result = model_page("gemini", "", "", 0, 50, False, True)
-    assert result["total"] == len(MODEL_LABELS)
+    assert result["total"] == len(MODEL_LABELS) - len(RETIRED_MODELS)
     assert result["pricing_basis"] == "free_tier_availability"
     assert "billing-enabled" in result["billing_notice"]
-    assert {row["model"] for row in result["items"]} == GEMINI_MODELS
+    assert {row["model"] for row in result["items"]} == GEMINI_MODELS - RETIRED_MODELS
     hydrogen = next(row for row in result["items"] if row["model"] == "gemini-4-hydrogen")
     assert hydrogen["reasoning"]["values"] == ["low", "medium", "high", "xhigh"]
     assert hydrogen["pricing_kind"] == "free"
     free = model_page("gemini", "", "", 0, 50, True)
     assert {row["model"] for row in free["items"]} == FREE_TIER_MODELS
     assert all(row["pricing_kind"] == "free" for row in free["items"])
+
+
+def test_saved_argon_stays_identifiable_but_never_submits_or_switches_to_carbon(monkeypatch):
+    monkeypatch.setattr(gemini_translation, "active_key", lambda: pytest.fail("No key lookup for a retired model"))
+    monkeypatch.setattr(gemini_translation, "_open_request", lambda *_a, **_kw: pytest.fail("No paid redirect"))
+    with pytest.raises(ValueError, match="Gemini 4 Argon.*Gemini Helium"):
+        gemini_translation.translate_texts(["Test"], model="gemini-4-argon",
+                                           source_language="English", target_language="Vietnamese", video_id="")
 
 
 @pytest.mark.parametrize("fault", [

@@ -20,3 +20,21 @@ def effective_mode(video, override):
     if override.get("voice"):
         return "single"
     return str(getattr(video, "speaker_mode", "single") or "single")
+
+
+def edited_ids(document, segments, published=(), voiced_indices=()):
+    """Prefer persistent edit markers; also recognize old projects' published speech."""
+    if not document:
+        return []
+    voices = {clip.segment_id: clip for clip in document.clips if clip.track_id == "voice"}
+    old = {str(row.get("segment_id") or row.get("id") or ""): " ".join(str(row.get("text") or "").split())
+           for index, row in enumerate(published, 1) if index in voiced_indices}
+    result = []
+    for row in segments:
+        key = str(row.get("segment_id") or "")
+        voice = voices.get(key)
+        text = " ".join(str(row.get("text") or "").split())
+        if (key and text and voice and voice.metadata.get("state") == "stale" and not voice.enabled
+                and (voice.metadata.get("voice_text_edited") or (key in old and old[key] != text))):
+            result.append(key)
+    return result

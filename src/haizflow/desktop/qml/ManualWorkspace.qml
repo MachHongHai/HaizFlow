@@ -122,6 +122,7 @@ Item {
     property bool watermarkTransformActive: false
     property bool ocrTransformActive: false
     property var ocrRegionDrafts: ({})
+    property var ocrPointDraftTimes: ({})
     property var ocrModeDrafts: ({})
     readonly property var ocrLayers: editorModel.videoId === AppController.selectedVideoId ? (editorModel.ocrLayers || []) : []
     readonly property var unresolvedOcrTrackIds: ocrLayers.filter(function(layer) {
@@ -179,6 +180,17 @@ Item {
         return String(layer.clip_id) === root.selectedOcrLayerId;
     }) || ({})
     readonly property var ocrRegionDraft: ocrRegionDrafts[selectedOcrLayerId] || null
+    readonly property var visibleOcrRegionDrafts: {
+        const pendingIds = Object.keys(ocrPointDraftTimes);
+        if (!pendingIds.length)
+            return ocrRegionDrafts;
+        const result = Object.assign({}, ocrRegionDrafts);
+        for (const id of pendingIds) {
+            if (editTimeMs !== ocrPointDraftTimes[id])
+                delete result[id];
+        }
+        return result;
+    }
     property bool subtitleAudioRefreshPending: false
     property bool subtitleVisualRefreshPending: false
     property bool initialMediaLoad: true
@@ -384,16 +396,26 @@ Item {
         showInspector("tasks");
     }
 
-    function setOcrRegionDraft(clipId, region) {
+    function setOcrRegionDraft(clipId, region, pointTime) {
         ocrRegionDrafts = Object.assign({}, ocrRegionDrafts, {[clipId]: region});
+        const times = Object.assign({}, ocrPointDraftTimes);
+        if (pointTime === undefined)
+            delete times[clipId];
+        else
+            times[clipId] = pointTime;
+        ocrPointDraftTimes = times;
     }
 
     function commitMaskRegion(clipId, region) {
         const layer = root.ocrLayers.find(item => item.clip_id === clipId);
         if (!layer)
             return;
+        const mode = root.ocrModeDrafts[clipId] || layer.mode;
         if (layer.motion_points && layer.motion_points.length) {
-            root.editImageTransform(clipId, {x_percent: region.x_percent, y_percent: region.y_percent}, false);
+            if (mode === "patch" || mode !== layer.mode)
+                root.setOcrRegionDraft(clipId, region, root.editTimeMs);
+            else
+                root.editImageTransform(clipId, region, false);
             return;
         }
         if (layer.live_blur && (root.ocrModeDrafts[clipId] || layer.mode) === "blur") {
@@ -409,10 +431,13 @@ Item {
         const key = clipId || selectedOcrLayerId;
         const regions = Object.assign({}, ocrRegionDrafts);
         const modes = Object.assign({}, ocrModeDrafts);
+        const times = Object.assign({}, ocrPointDraftTimes);
         delete regions[key];
         delete modes[key];
+        delete times[key];
         ocrRegionDrafts = regions;
         ocrModeDrafts = modes;
+        ocrPointDraftTimes = times;
         ocrTransformActive = false;
     }
 
@@ -485,6 +510,18 @@ Item {
         return AppController.hasSelectedVideo && root.canEditTimelineLayers
             && root.editorModel.videoId === AppController.selectedVideoId
             && root.timelineEditorTracks.some(track => track.track_id === trackId && !track.locked);
+    }
+
+    function timelineLayerClipIds(trackId) {
+        if (!root.timelineCommandsEnabled || !root.canEditQuickTrack(trackId))
+            return [];
+        const track = root.timelineEditorTracks.find(item => item.track_id === trackId);
+        return track ? manualSubtitleTimeline.deletableLayerClips(track).map(clip => String(clip.clip_id)) : [];
+    }
+
+    function deleteTimelineLayerClips(ids) {
+        if (AppController.removeClips(ids, false, false))
+            root.forceActiveFocus();
     }
 
     function canSetClipLevel(clip) {
@@ -614,6 +651,8 @@ Item {
 
     onTimelineOwnerChanged: {
         timelineTextDialog.close();
+        if (deleteLayerDialog)
+            deleteLayerDialog.close();
         if (comparePreview) {
             comparePreview.liveBlurGesture = null;
             comparePreview.blurStrengthGesture = null;
@@ -624,6 +663,7 @@ Item {
             selectedSubtitleIndex = -1;
             subtitleTransformDraft = null;
             ocrRegionDrafts = ({});
+            ocrPointDraftTimes = ({});
             ocrModeDrafts = ({});
         }
     }
@@ -795,6 +835,7 @@ Item {
                 root.subtitleAudioRefreshPending = false;
                 root.subtitleVisualRefreshPending = false;
                 root.ocrRegionDrafts = ({});
+                root.ocrPointDraftTimes = ({});
                 root.ocrModeDrafts = ({});
                 root.ocrTransformActive = false;
                 comparePreview.releaseMedia();
@@ -834,6 +875,7 @@ Item {
                 root.subtitleTransformDraft = null;
                 root.watermarkTransformActive = false;
                 root.ocrRegionDrafts = ({});
+                root.ocrPointDraftTimes = ({});
                 root.ocrModeDrafts = ({});
                 root.ocrTransformActive = false;
                 root.subtitleAudioRefreshPending = false;
@@ -1126,7 +1168,7 @@ Item {
                         : Number(root.ocrRegionDraft.width_percent || 0) > 0
                             ? root.ocrRegionDraft : root.previewMedia.detectedOcrRegion || ({})
                     ocrLayers: root.ocrLayers
-                    ocrRegionDrafts: root.ocrRegionDrafts
+                    ocrRegionDrafts: root.visibleOcrRegionDrafts
                     selectedOcrLayerId: root.selectedOcrLayerId
                     ocrSourceFrameInOutput: AppController.reviewPreviewMedia.ocrSourceFrameInOutput || ({})
                     ocrSourcePixelSize: Qt.size(root.previewMedia.videoWidth || 1920, root.previewMedia.videoHeight || 1080)
@@ -1417,11 +1459,14 @@ Item {
                             AppController.setTrackState(trackId, propertyName, value);
                     }
                     onLayerDeleteRequested: function(trackId) {
-                        const ids = root.editorModel.clips.filter(function(clip) {
-                            return String(clip.track_id) === trackId && String(clip.kind) === "ocr";
-                        }).map(function(clip) { return String(clip.clip_id); });
-                        AppController.removeClips(ids, false);
-                        root.forceActiveFocus();
+                        const ids = root.timelineLayerClipIds(trackId);
+                        if (ids.length === 1) {
+                            root.deleteTimelineLayerClips(ids);
+                        } else if (ids.length > 1) {
+                            deleteLayerDialog.trackId = trackId;
+                            deleteLayerDialog.clipIds = ids;
+                            deleteLayerDialog.open();
+                        }
                     }
                     onLayerOrderRequested: (trackId, anchorId, inFront) => {
                         const track = root.timelineEditorTracks.find(item => item.track_id === trackId);
@@ -1549,11 +1594,44 @@ Item {
         }
     }
 
+    AppDialog {
+        id: deleteLayerDialog
+        objectName: "timelineDeleteLayerDialog"
+        property string trackId: ""
+        property var clipIds: []
+        title: qsTr("Xóa lớp?")
+        preferredWidth: 412
+        onOpened: cancelDeleteLayer.forceActiveFocus()
+
+        Text {
+            Layout.fillWidth: true
+            text: qsTr("Xóa tất cả %1 đoạn trên lớp này?").arg(deleteLayerDialog.clipIds.length)
+            color: Theme.textMuted
+            font.family: Theme.fontFamily
+            font.pixelSize: TypeScale.control
+            wrapMode: Text.WordWrap
+        }
+        footerActions: [
+            StudioButton { id: cancelDeleteLayer; text: qsTr("Hủy"); variant: "ghost"; onClicked: deleteLayerDialog.close() },
+            StudioButton {
+                text: qsTr("Xóa")
+                variant: "danger"
+                onClicked: {
+                    const current = root.timelineLayerClipIds(deleteLayerDialog.trackId);
+                    const expected = deleteLayerDialog.clipIds;
+                    deleteLayerDialog.close();
+                    if (current.length === expected.length && expected.every(id => current.includes(id)))
+                        root.deleteTimelineLayerClips(expected);
+                }
+            }
+        ]
+    }
+
     ManualToolNavigator {
         parent: leftDock
         anchors.fill: parent
         tools: [root.toolModel[0], root.toolModel[1], root.toolModel[2],
-            Object.assign({}, root.toolModel[3], {label: qsTr("Vùng phụ đề")}),
+            Object.assign({}, root.toolModel[3], {label: qsTr("Che phụ đề")}),
             {label: qsTr("Watermark"), stageIndex: 7},
             Object.assign({}, root.toolModel[4], {stageIndex: 4}),
             Object.assign({}, root.toolModel[5], {stageIndex: 5})]
@@ -1634,6 +1712,15 @@ Item {
         visible: root.rightActivePanel === "tasks"
         currentStage: root.selectedStageIndex
         ocrRegionDraft: root.ocrRegionDraft
+        ocrPointDraftTime: root.ocrPointDraftTimes[root.selectedOcrLayerId] ?? -1
+        ocrComparisonEnabled: root.hasSource && !root.sourceReplacementPending
+        ocrComparing: root.comparing
+        onOcrCompareRequested: {
+            const position = comparePreview.positionSeconds;
+            comparePreview.pausePlayback();
+            root.comparing = !root.comparing;
+            comparePreview.seekTo(position);
+        }
         ocrLayers: root.ocrLayers
         ocrOwner: root.timelineOwner
         onOcrBlurPreviewed: (id, strength) => {
@@ -1659,6 +1746,10 @@ Item {
         onMaskLayerRequested: mode => root.addMaskLayer(mode)
         ocrModeDrafts: root.ocrModeDrafts
         onOcrModeDraftRequested: function(clipId, mode) {
+            if (root.ocrPointDraftTimes[clipId] !== undefined) {
+                root.discardOcrRegionDraft(clipId);
+                root.ocrTransformActive = true;
+            }
             const modes = Object.assign({}, root.ocrModeDrafts, {[clipId]: mode});
             if (mode === "blur" && root.selectedOcrLayer.live_blur) {
                 const regions = Object.assign({}, root.ocrRegionDrafts);
@@ -1669,7 +1760,12 @@ Item {
             root.ocrModeDrafts = modes;
         }
         onOcrLayerSelected: function(clipId) { root.selectOcrRegion(clipId); }
-        onOcrRegionApplied: function(clipId) { root.discardOcrRegionDraft(clipId); }
+        onOcrRegionApplied: function(clipId) {
+            const editedPoint = root.ocrPointDraftTimes[clipId] !== undefined;
+            root.discardOcrRegionDraft(clipId);
+            if (editedPoint && clipId === root.selectedOcrLayerId)
+                root.ocrTransformActive = true;
+        }
         onOcrRegionDraftRequested: function(region) { root.setOcrRegionDraft(root.selectedOcrLayerId, region); root.ocrTransformActive = true; }
         onOcrRegionDiscardRequested: root.discardOcrRegionDraft()
         toolModel: root.toolModel

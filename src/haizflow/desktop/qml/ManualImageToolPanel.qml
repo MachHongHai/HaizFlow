@@ -33,13 +33,15 @@ ColumnLayout {
         const region = inspector.ocrRegionDraft || selectedLayer.region;
         const treatment = draftTreatment;
         return primary ? imagePane.controller.setManualSubtitleTreatment(treatment, region || ({}))
+            : inspector.ocrPointDraftTime >= 0
+                ? imagePane.controller.updateOcrLayer(clipId, region || ({}), treatment, inspector.ocrPointDraftTime)
             : imagePane.controller.updateOcrLayer(clipId, region || ({}), treatment);
     }
     ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.space8
 
-        SettingLabel { text: qsTr("Vùng phụ đề") }
+        SettingLabel { text: qsTr("Các vùng che") }
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.space8
@@ -150,8 +152,10 @@ ColumnLayout {
             objectName: "ocrTreatmentHint"
             Layout.fillWidth: true
             visible: !blurStrengthSlider.visible
-            text: (imagePane.selectedLayer.motion_points || []).length && imagePane.draftTreatment === imagePane.appliedTreatment
-                ? qsTr("Tua tới mốc khác rồi kéo khung để tạo chuyển động. Xem trước cập nhật khi thả.")
+            text: imagePane.inspector.ocrPointDraftTime >= 0
+                ? qsTr("Bấm Áp dụng để lưu điểm tại %1.").arg(Timecode.label(imagePane.inspector.ocrPointDraftTime))
+                : (imagePane.selectedLayer.motion_points || []).length && imagePane.draftTreatment === imagePane.appliedTreatment
+                ? qsTr("Tua tới mốc khác rồi kéo hoặc đổi cỡ khung để tạo chuyển động.")
                 : imagePane.selectedLayer.live_blur && imagePane.draftTreatment === "blur"
                 ? imagePane.selectedLayer.baked_in_preview
                     ? qsTr("Tự lưu khi thả. Xem trước sẽ cập nhật cùng lớp che phía trên.")
@@ -171,6 +175,13 @@ ColumnLayout {
     Flow {
         Layout.fillWidth: true
         spacing: Theme.space8
+        StudioButton {
+            objectName: "ocrCompareButton"
+            visible: imagePane.inspector.ocrComparisonEnabled
+            text: imagePane.inspector.ocrComparing ? qsTr("Đóng so sánh") : qsTr("So sánh trước / sau")
+            variant: "secondary"
+            onClicked: imagePane.inspector.ocrCompareRequested()
+        }
         StudioButton {
             visible: imagePane.primary && Number((imagePane.controller.reviewPreviewMedia.detectedOcrRegion || {}).width_percent || 0) > 0
             text: qsTr("Khôi phục vùng nhận diện")

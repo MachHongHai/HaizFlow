@@ -112,10 +112,14 @@ def _openrouter_rate_limit(answer=None, headers=None):
 def _model_error(status, profile, *, answer=None, headers=None):
     if status == 429 and profile["provider"] == "openrouter":
         return _openrouter_rate_limit(answer, headers)
-    if status == 404 and profile["provider"] == "openrouter" and _request_failure_kind(answer) == "data_policy":
-        return ("OpenRouter: endpoint của model yêu cầu quyền thu thập dữ liệu hoặc bị chặn bởi "
-                "cài đặt quyền riêng tư (HTTP 404). Chọn lại model để xem cảnh báo và cấp quyền, "
-                "hoặc chọn model khác. App không tự thay đổi quyền riêng tư của tài khoản OpenRouter.")
+    if status in {404, 503} and profile["provider"] == "openrouter" and _request_failure_kind(answer) == "data_policy":
+        from haizflow.services import translation_privacy
+
+        action = ("Chọn lại model để xem lựa chọn cấp quyền hoặc chọn model khác."
+                  if translation_privacy.required(profile) and not translation_privacy.allowed(profile)
+                  else "Chọn model khác phù hợp với cài đặt quyền riêng tư hiện tại.")
+        return (f"OpenRouter: không tìm được nhà cung cấp đáp ứng quyền thu thập dữ liệu "
+                f"hiện tại (HTTP {status}). {action}")
     if status == 404 and profile["provider"] == "openrouter" and profile["model"].endswith(":free"):
         return ("OpenRouter: không có endpoint khả dụng cho model miễn phí đã chọn "
                 "hoặc endpoint không hỗ trợ yêu cầu này (HTTP 404). "
@@ -365,7 +369,7 @@ def _request_chunk_sync(profile, chunk, *, key, model, source_language, target_l
             status = exc.code
             answer = None
             headers = exc.headers
-            if status in {400, 404, 422, 429} and profile["provider"] == "openrouter":
+            if status in {400, 404, 422, 429, 503} and profile["provider"] == "openrouter":
                 try:
                     raw = exc.read(64 * 1024 + 1)
                     if len(raw) <= 64 * 1024:
@@ -381,7 +385,9 @@ def _request_chunk_sync(profile, chunk, *, key, model, source_language, target_l
                                  level="WARNING", component="TRANSLATE")
                 except (OSError, RuntimeError):
                     pass
-            if status in {408, 500, 502, 503, 504} and attempt + 1 < attempts:
+            policy_denied = (profile["provider"] == "openrouter" and status == 503
+                             and _request_failure_kind(answer) == "data_policy")
+            if status in {408, 500, 502, 503, 504} and not policy_denied and attempt + 1 < attempts:
                 gemini_translation._retry_delay(2 ** attempt, video_id)
                 continue
             raise RuntimeError(_model_error(status, profile, answer=answer, headers=headers)) from None

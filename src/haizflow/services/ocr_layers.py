@@ -159,6 +159,14 @@ def layers(video, document, detected=None) -> list[dict]:
             start, duration = intersect_timing(start, duration,
                 (prefix["start_ms"], min(prefix["end_ms"], document.sequence.duration_ms)))
         motion_points = manual_automation.points(clip)
+        size_fields = ("width_percent", "height_percent")
+        motion_size = ({field: max(point[field] for point in motion_points) for field in size_fields}
+                       if any(any(point[field] != region.get(field) for field in size_fields)
+                              for point in motion_points) else None)
+        if motion_points and motion_size is None:
+            # Preserve the static-size filter/cache format for old motion paths.
+            motion_points = [{key: value for key, value in point.items() if key not in size_fields}
+                             for point in motion_points]
         if primary:
             mode = (str(getattr(video, "original_subtitle_removal_mode", "patch"))
                     if getattr(video, "remove_original_subtitles", True) else "keep")
@@ -173,6 +181,7 @@ def layers(video, document, detected=None) -> list[dict]:
             "pending": bool(clip.metadata.get("pending", False)),
             **({"live_blur": True} if not primary and _live_blur(clip) else {}),
             **({"motion_points": motion_points} if motion_points else {}),
+            **({"motion_size": motion_size} if motion_size else {}),
             "mode": mode,
             **({"blur_strength": strength} if mode == "blur" and strength != 100 else {}),
             "start_ms": start,

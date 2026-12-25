@@ -36,7 +36,7 @@ Item {
             interactive: root.interactive && !modelData.locked && (Boolean(modelData.enabled) && activeAtPosition
                 || root.editing && selected && !animated)
             editing: root.editing && selected
-            resizeEnabled: !animated
+            resizeEnabled: !animated || activeAtPosition
             livePreview: root.liveBlurEditing && Boolean(modelData.live_blur) && !modelData.baked_in_preview
             regionLabel: I18n.progressDetail(String(modelData.name || ""))
             onEditingStarted: root.layerSelected(clipId)

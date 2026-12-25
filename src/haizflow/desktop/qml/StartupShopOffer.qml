@@ -8,6 +8,7 @@ Loader {
     required property var catalog
     required property bool startupPage
     required property bool canOpen
+    signal directoryRequested
     readonly property TikTokShopDialog dialog: status === Loader.Ready ? item as TikTokShopDialog : null
     readonly property bool dialogVisible: dialog !== null && dialog.visible
     property bool opportunityUsed: false
@@ -31,9 +32,20 @@ Loader {
         function onProductsChanged() { root.offer(); }
     }
 
+    Timer {
+        id: openDirectoryTimer
+        interval: 0
+        onTriggered: root.directoryRequested()
+    }
+
     sourceComponent: TikTokShopDialog {
+        id: shopOffer
         catalog: root.catalog
-        onClosed: root.active = false
+        onClosed: {
+            if (shopOffer.openDirectoryOnClose)
+                openDirectoryTimer.start();
+            root.active = false;
+        }
     }
     onLoaded: {
         if (root.dialog === null)

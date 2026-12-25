@@ -167,6 +167,10 @@ ApplicationWindow {{
         wait_for(lambda: window.findChild(QObject, "mediaLibraryBrowser") is not None)
         browser = window.findChild(QObject, "mediaLibraryBrowser")
         header = window.findChild(QObject, "pageHeader")
+        add_button = header.findChild(QObject, "libraryPageAdd")
+        search = browser.findChild(QObject, "librarySearch")
+        filters = browser.findChild(QObject, "libraryTypeFilter")
+        assert header.property("subtitle") == ""
         for viewport_width, margin in ((1120, 16), (1440, 20), (1920, 24)):
             window.resize(viewport_width, 700)
             QTest.qWait(40)
@@ -174,10 +178,21 @@ ApplicationWindow {{
             assert browser.mapToScene(QPointF()).x() == margin
             bottom_right = browser.mapToScene(QPointF(browser.width(), browser.height()))
             assert bottom_right == QPointF(viewport_width - margin, 700 - margin)
+            assert add_button.isVisible() and add_button.width() > 0
+            assert search.mapToScene(QPointF()).y() == filters.mapToScene(QPointF()).y()
+            assert filters.mapToScene(QPointF(filters.width(), 0)).x() < search.mapToScene(QPointF()).x()
         window.resize(1120, 700)
         player = browser.findChild(QObject, "libraryMediaPlayer")
         wait_for(lambda: len(host.library.items) == 3)
+        search.setProperty("text", "no-such-library-file")
+        wait_for(lambda: not browser.property("shown").toVariant())
+        search.setProperty("text", Path(sample_media[0]).name.upper())
+        wait_for(lambda: [item["id"] for item in browser.property("shown").toVariant()] == [library_ids[0]])
+        search.setProperty("text", "")
         browser.setProperty("selectedId", library_ids[0])
+        preview = browser.findChild(QObject, "libraryPreview")
+        assert preview.findChild(QObject, "libraryPreviewTitle").property("text") == Path(sample_media[0]).name
+        assert preview.findChild(QObject, "libraryRemoveFile").isVisible()
         assert not player.property("source").isValid()
         if directory:
             Path(directory).mkdir(parents=True, exist_ok=True)

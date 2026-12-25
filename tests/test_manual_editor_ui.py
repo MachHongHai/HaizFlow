@@ -15,6 +15,8 @@ def test_fresh_import_hides_unresolved_ocr_timeline_without_deleting_layers():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QGuiApplication.instance() or QGuiApplication([])
     engine = QQmlEngine()
+    engine.rootContext().setContextProperty("AppController", {
+        "backgroundMusicPath": "", "removeOriginalSubtitles": True, "originalSubtitleRemovalMode": "blur"})
     source = (QML_DIR / "ManualWorkspace.qml").read_text(encoding="utf-8")
     # Evaluate the production bindings with a lightweight model, not copies of
     # their logic. The same filtered lists are bound to the production timeline.

@@ -19,6 +19,7 @@ def router(model, **extra):
 
 def test_presets_are_explicit_independent_and_translation_only():
     assert catalog.presets("openai")[0]["value"] == "gpt-6-luna"
+    assert {"gpt-6.2-sol", "gpt-6.3-astra"} <= {row["value"] for row in catalog.presets("openai")}
     assert catalog.presets("deepseek")[0]["value"] == "deepseek-flash"
     assert catalog.presets("custom") == catalog.presets("openrouter") == []
     options = catalog.presets("openai")
@@ -37,6 +38,13 @@ def test_openai_list_is_filtered_without_paid_inference(monkeypatch):
     assert request.call_args.args == ("https://api.openai.com/v1/models", "secret")
     assert "payload" not in request.call_args.kwargs
     assert "secret" not in json.dumps(rows)
+
+
+def test_current_provider_catalog_does_not_offer_specialized_or_redirect_models():
+    assert catalog._option("openai", {"id": "gpt-6.2-cyber"}) is None
+    assert catalog._option("openai", {"id": "gpt-6.2-sol"})["value"] == "gpt-6.2-sol"
+    assert catalog._option("deepseek", {"id": "deepseek-v4-flash"}) is None
+    assert catalog._option("deepseek", {"id": "deepseek-flash"})["value"] == "deepseek-flash"
 
 
 def test_router_paginates_filters_json_support_and_sanitizes(monkeypatch):

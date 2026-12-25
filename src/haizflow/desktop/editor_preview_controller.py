@@ -1234,6 +1234,10 @@ class EditorPreviewController:
                     first = max(0, bisect_right(points, left * 1000 - origin, key=lambda point: point["time_ms"]) - 1)
                     last = bisect_left(points, right * 1000 - origin, key=lambda point: point["time_ms"]) + 1
                     entry.update(motion_points=points[first:last], motion_origin_ms=origin)
+                    if "motion_size" in layer:
+                        # The working tile and blur kernel must stay identical
+                        # across cached chunks and full/range exports.
+                        entry["motion_size"] = layer["motion_size"]
                 if layer.get("live_blur"):
                     entry["live_blur"] = True
                 if "blur_strength" in layer:

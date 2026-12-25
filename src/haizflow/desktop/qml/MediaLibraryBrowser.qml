@@ -21,9 +21,13 @@ ColumnLayout {
             || (root.usage === "source" && item.kind !== "image")
             || (root.usage === "watermark-video" && item.kind === "video" && [".mp4", ".mov", ".mkv", ".webm"].includes(item.extension));
         return eligible && (root.category === "all" || item.kind === root.category)
-            && (!search.text.trim() || String(item.name).toLocaleLowerCase().includes(search.text.trim().toLocaleLowerCase()));
+            && (!root.query || String(item.name).toLocaleLowerCase().includes(root.query));
     })
     readonly property var selected: shown.find(item => item.id === selectedId) || ({})
+    readonly property string query: search.text.trim().toLocaleLowerCase()
+    readonly property var summary: library.summary || ({})
+    readonly property bool changing: library.state === "adding" || library.state === "removing"
+    readonly property bool showStatus: changing || Boolean(summary.error) || summary.state === "adding"
     spacing: Theme.space12
 
     function kindLabel(kind) {
@@ -45,60 +49,79 @@ ColumnLayout {
     }
 
     function stopPreview() { preview.stop(); }
+    function addFiles() { library.addFiles(usage); }
 
     RowLayout {
+        objectName: "libraryToolbar"
         Layout.fillWidth: true
-        AppTextField {
-            id: search
-            objectName: "librarySearch"
-            Layout.fillWidth: true
-            placeholderText: qsTr("Tìm theo tên tệp")
-        }
-        StudioButton {
-            text: qsTr("Thêm tệp")
-            iconName: "add"
-            leadingIconWithText: true
-            variant: root.manage ? "primary" : "secondary"
-            enabled: !root.library.state
-            onClicked: root.library.addFiles(root.usage)
-        }
-    }
+        spacing: Theme.space12
 
-    RowLayout {
-        Layout.fillWidth: true
-        visible: root.usage === "all" || root.usage === "source"
         SegmentedControl {
-            Layout.preferredWidth: 350
-            Layout.maximumWidth: Math.max(0, root.width)
+            id: typeFilter
+            objectName: "libraryTypeFilter"
+            visible: root.usage === "all" || root.usage === "source"
+            Layout.preferredWidth: root.usage === "all" ? 326 : 244
+            Layout.minimumWidth: root.usage === "all" ? 252 : 192
             currentValue: root.category
             options: [{value: "all", label: qsTr("Tất cả")}]
                 .concat(root.usage === "all" ? [{value: "image", label: qsTr("Ảnh")}] : [])
                 .concat([{value: "video", label: qsTr("Video")}, {value: "audio", label: qsTr("Âm thanh")}])
             onActivated: value => { root.category = value; }
         }
-        Item { Layout.fillWidth: true }
+        Text {
+            visible: root.manage && root.width >= 610
+            text: qsTr("%1 tệp").arg(root.shown.length)
+            color: Theme.textMuted
+            font.family: Theme.fontFamily
+            font.pixelSize: TypeScale.label
+        }
+        Item {
+            visible: root.manage || typeFilter.visible
+            Layout.fillWidth: true
+        }
+        SearchField {
+            id: search
+            objectName: "librarySearch"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 130
+            Layout.maximumWidth: root.manage ? 300 : typeFilter.visible ? 340 : Infinity
+            Layout.preferredWidth: 244
+            placeholderText: qsTr("Tìm theo tên tệp")
+        }
+        StudioButton {
+            visible: !root.manage
+            text: qsTr("Thêm tệp")
+            iconName: "add"
+            leadingIconWithText: true
+            enabled: !root.library.state
+            onClicked: root.addFiles()
+        }
     }
 
     RowLayout {
+        id: workspace
         Layout.fillWidth: true
         Layout.fillHeight: true
         spacing: Theme.space16
 
         Rectangle {
+            objectName: "libraryGallery"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredWidth: 390
+            Layout.minimumWidth: 240
             radius: Theme.radius
             color: Theme.surface
             border.color: Theme.divider
 
             GridView {
                 id: list
+                objectName: "libraryGrid"
                 anchors.fill: parent
-                anchors.margins: Theme.space8
+                anchors.margins: Theme.space12
+                anchors.rightMargin: Theme.space4
                 model: root.shown
-                cellWidth: Math.floor((width - Theme.space4) / Math.max(1, Math.floor(width / 145)))
-                cellHeight: 128
+                cellWidth: Math.floor(width / Math.max(1, Math.floor(width / (root.manage ? 168 : 145))))
+                cellHeight: Math.round(Math.min(120, Math.max(70, (cellWidth - Theme.space24) * 0.58))) + 56
                 clip: true
                 keyNavigationEnabled: true
                 onCurrentIndexChanged: {
@@ -111,8 +134,8 @@ ColumnLayout {
                     id: row
                     required property var modelData
                     required property int index
-                    width: list.cellWidth - Theme.space4
-                    height: list.cellHeight - Theme.space4
+                    width: list.cellWidth - Theme.space8
+                    height: list.cellHeight - Theme.space8
                     padding: Theme.space4
                     highlighted: root.selectedId === modelData.id
                     Accessible.name: modelData.name
@@ -126,6 +149,7 @@ ColumnLayout {
                         color: row.highlighted ? Theme.sidebarSelected : row.hovered ? Theme.surfaceMuted : Theme.surfaceElevated
                         border.color: row.visualFocus ? Theme.controlFocus
                             : row.highlighted ? Theme.interactiveOutline : Theme.divider
+                        border.width: row.visualFocus ? 2 : 1
                     }
                     contentItem: ColumnLayout {
                         spacing: Theme.space4
@@ -172,6 +196,8 @@ ColumnLayout {
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.leftMargin: Theme.space4
+                            Layout.rightMargin: Theme.space4
                             spacing: 2
                             Text {
                                 Layout.fillWidth: true
@@ -197,9 +223,9 @@ ColumnLayout {
             }
             Text {
                 anchors.centerIn: parent
-                width: parent.width - Theme.space32
+                width: Math.min(340, parent.width - Theme.space32)
                 visible: root.shown.length === 0
-                text: root.library.state === "loading" ? qsTr("Đang mở thư viện…") : search.text.length > 0
+                text: root.library.state === "loading" ? qsTr("Đang mở thư viện…") : root.query || root.category !== "all"
                     ? qsTr("Không tìm thấy tệp phù hợp") : qsTr("Chưa có tệp phù hợp. Bấm Thêm tệp để bắt đầu.")
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
@@ -212,26 +238,40 @@ ColumnLayout {
         MediaLibraryPreview {
             id: preview
             Layout.fillHeight: true
-            Layout.fillWidth: true
-            Layout.preferredWidth: 465
+            Layout.preferredWidth: Math.min(464, Math.max(268, workspace.width * 0.36))
             media: root.selected
             mediaDescription: root.selected.id
                 ? qsTr("%1 · %2").arg(root.kindLabel(root.selected.kind)).arg(root.fileSize(root.selected.bytes)) : ""
             mediaEnabled: root.visible && root.library.state !== "removing"
+            headerActions: [
+                StudioIconButton {
+                    objectName: "libraryRemoveFile"
+                    visible: root.manage && !!root.selected.id
+                    enabled: root.removalAllowed && !root.library.state
+                    iconName: "delete"
+                    tone: "danger"
+                    toolTipText: qsTr("Xóa khỏi thư viện")
+                    showToolTip: true
+                    onClicked: {
+                        confirmRemove.mediaId = root.selected.id;
+                        confirmRemove.mediaName = root.selected.name;
+                        confirmRemove.open();
+                    }
+                }
+            ]
         }
     }
 
     RowLayout {
         Layout.fillWidth: true
+        visible: root.showStatus
         Text {
             Layout.fillWidth: true
-            readonly property var summary: root.library.summary || ({})
             text: root.library.state === "adding" ? qsTr("Đang thêm tệp…")
                 : root.library.state === "removing" ? qsTr("Đang xóa khỏi thư viện…")
-                : summary.error ? qsTr("Không thể hoàn tất thao tác với thư viện.")
-                : summary.state === "adding" ? qsTr("Đã thêm %1 · Trùng %2 · Không đọc được %3")
-                    .arg(summary.added).arg(summary.duplicates).arg(summary.failed)
-                : qsTr("%1 tệp").arg(root.shown.length)
+                : root.summary.error ? qsTr("Không thể hoàn tất thao tác với thư viện.")
+                : qsTr("Đã thêm %1 · Trùng %2 · Không đọc được %3")
+                    .arg(root.summary.added).arg(root.summary.duplicates).arg(root.summary.failed)
             color: Theme.textMuted
             font.family: Theme.fontFamily
             font.pixelSize: TypeScale.label
@@ -239,21 +279,9 @@ ColumnLayout {
         }
         AppProgressBar {
             Layout.preferredWidth: 76
-            visible: root.library.state === "adding" || root.library.state === "removing"
+            visible: root.changing
             active: visible
             indeterminate: true
-        }
-        StudioIconButton {
-            visible: root.manage && !!root.selected.id
-            enabled: root.removalAllowed && !root.library.state
-            iconName: "delete"
-            toolTipText: qsTr("Xóa khỏi thư viện")
-            showToolTip: true
-            onClicked: {
-                confirmRemove.mediaId = root.selected.id;
-                confirmRemove.mediaName = root.selected.name;
-                confirmRemove.open();
-            }
         }
     }
 

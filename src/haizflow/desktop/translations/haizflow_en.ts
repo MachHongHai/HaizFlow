@@ -117,13 +117,16 @@
 </context>
 <context>
     <name>ManualImageToolPanel</name>
-    <message><source>Vùng phụ đề</source><translation>Subtitle regions</translation></message>
+    <message><source>Các vùng che</source><translation>Masking regions</translation></message>
     <message><source>Thêm vùng phụ đề</source><translation>Add subtitle region</translation></message>
     <message><source>Cách xử lý</source><translation>Treatment</translation></message>
     <message><source>Độ mờ</source><translation>Blur strength</translation></message>
     <message><source>%1%</source><translation>%1%</translation></message>
     <message><source>Kéo hoặc đổi cỡ khung. Tự lưu khi thả.</source><translation>Move or resize the frame. Changes save when you release it.</translation></message>
-    <message><source>Tua tới mốc khác rồi kéo khung để tạo chuyển động. Xem trước cập nhật khi thả.</source><translation>Seek to another time and drag the frame to animate it. The preview updates on release.</translation></message>
+    <message><source>Tua tới mốc khác rồi kéo hoặc đổi cỡ khung để tạo chuyển động.</source><translation>Seek to another time, then move or resize the frame to animate it.</translation></message>
+    <message><source>Bấm Áp dụng để lưu điểm tại %1.</source><translation>Click Apply to save the point at %1.</translation></message>
+    <message><source>So sánh trước / sau</source><translation>Compare before / after</translation></message>
+    <message><source>Đóng so sánh</source><translation>Close comparison</translation></message>
     <message><source>Tự lưu khi thả. Xem trước sẽ cập nhật cùng lớp che phía trên.</source><translation>Changes save on release. The preview updates with the mask above this layer.</translation></message>
     <message><source>Lớp che</source><translation>Mask layer</translation></message>
     <message><source>Thêm lớp che</source><translation>Add mask layer</translation></message>
@@ -150,7 +153,6 @@
 </context>
 <context>
     <name>ManualStageInspector</name>
-    <message><source>Vùng phụ đề</source><translation>Subtitle regions</translation></message>
     <message>
         <source>Chạy lại</source>
         <translation>Run again</translation>
@@ -424,6 +426,7 @@
 </context>
 <context>
     <name>AppMenuBar</name>
+    <message><source>Sản phẩm</source><translation>Products</translation></message>
     <message><source>MCP</source><translation>MCP</translation></message>
     <message>
         <location filename="../qml/AppMenuBar.qml" line="+70"/>
@@ -2712,6 +2715,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualVoiceDialog</name>
+    <message><source>Phụ đề đã thay đổi. Hãy mở lại cửa sổ tạo giọng.</source><translation>Subtitles have changed. Reopen the voice dialog to continue.</translation></message>
     <message><source>Máy đang dùng GPU. OmniVoice GPU thường xử lý nhanh hơn; bạn vẫn có thể chọn CPU.</source><translation>GPU mode is enabled. OmniVoice GPU is usually faster; you can still choose CPU.</translation></message>
     <message><source>Chế độ CPU: đổi bộ xử lý trong Cài đặt → Chung để sử dụng OmniVoice GPU.</source><translation>CPU mode: change the processing device in Settings → General to use OmniVoice GPU.</translation></message>
     <message>
@@ -2834,7 +2838,6 @@ Author and owner of HaizFlow.</translation>
 <context>
     <name>ManualWorkspace</name>
     <message><source>Nhập video để bắt đầu chỉnh sửa</source><translation>Import a video to start editing</translation></message>
-    <message><source>Vùng phụ đề</source><translation>Subtitle regions</translation></message>
     <message><source>Âm nền</source><translation>Background audio</translation></message>
     <message><source>Âm thanh gốc</source><translation>Source audio</translation></message>
     <message><source>Chưa thể tách âm thanh</source><translation>Could not detach audio</translation></message>
@@ -4659,7 +4662,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitleTimeline</name>
-    <message><source>Vùng phụ đề</source><translation>Subtitle regions</translation></message>
+    <message><source>Che phụ đề</source><translation>Subtitle masking</translation></message>
     <message><source>Lớp</source><translation>Layers</translation></message>
     <message><source>Vá nền · %1</source><translation>Background patch · %1</translation></message>
     <message><source>Làm mờ · %1</source><translation>Blur · %1</translation></message>
@@ -5798,6 +5801,9 @@ Author and owner of HaizFlow.</translation>
     <name>ManualWorkspace</name>
     <message><source>Nhập SRT</source><translation>Import SRT</translation></message>
     <message><source>Xóa SRT</source><translation>Remove SRT</translation></message>
+    <message><source>Xóa lớp?</source><translation>Delete layer?</translation></message>
+    <message><source>Xóa tất cả %1 đoạn trên lớp này?</source><translation>Delete all %1 clips on this layer?</translation></message>
+    <message><source>Xóa</source><translation>Delete</translation></message>
 </context>
 <context>
     <name>SrtImportDialog</name>
@@ -6044,6 +6050,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualVoiceScope</name>
+    <message><source>Chọn câu đã sửa (%1)</source><translation>Select edited sentences (%1)</translation></message>
+    <message><source>Hiện tất cả câu</source><translation>Show all sentences</translation></message>
     <message><source>Phạm vi</source><translation>Scope</translation></message>
     <message><source>Toàn bộ</source><translation>All sentences</translation></message>
     <message><source>Câu này</source><translation>This sentence</translation></message>
@@ -6361,7 +6369,7 @@ Author and owner of HaizFlow.</translation>
 <context>
     <name>MediaLibraryPage</name>
     <message><source>Thư viện</source><translation>Library</translation></message>
-    <message><source>Ảnh, video và âm thanh dùng lại trong các dự án.</source><translation>Images, video and audio to reuse across projects.</translation></message>
+    <message><source>Thêm tệp</source><translation>Add files</translation></message>
 </context>
 <context>
     <name>MediaLibraryButton</name>
@@ -6443,11 +6451,33 @@ Author and owner of HaizFlow.</translation>
 <context>
     <name>TikTokShopDialog</name>
     <message><source>Ủng hộ HaizFlow</source><translation>Support HaizFlow</translation></message>
-    <message><source>Mình có vài món hay trên TikTok Shop muốn chia sẻ với bạn.</source><translation>Here are a few TikTok Shop finds I wanted to share with you.</translation></message>
+    <message><source>Vài món mình chọn trên TikTok Shop.</source><translation>A few finds I picked on TikTok Shop.</translation></message>
     <message><source>Xem sản phẩm</source><translation>View product</translation></message>
     <message><source>Xem %1 trên TikTok Shop</source><translation>View %1 on TikTok Shop</translation></message>
     <message><source>Không mở được trình duyệt. Hãy thử lại.</source><translation>Couldn't open your browser. Try again.</translation></message>
-    <message><source>Nếu bạn mua qua các link này, HaizFlow có thể nhận hoa hồng. Cảm ơn bạn đã ủng hộ!</source><translation>HaizFlow may earn a commission if you shop through these links. Thanks for your support!</translation></message>
+    <message><source>HaizFlow có thể nhận hoa hồng khi bạn mua qua các link này.</source><translation>HaizFlow may earn a commission when you shop through these links.</translation></message>
+    <message><source>Xem tất cả</source><translation>View all</translation></message>
     <message><source>Đóng</source><translation>Close</translation></message>
+</context>
+<context>
+    <name>ProductDirectoryPage</name>
+    <message><source>Đang tải sản phẩm…</source><translation>Loading products…</translation></message>
+    <message><source>Chưa tải được danh sách sản phẩm.</source><translation>Could not load the product list.</translation></message>
+    <message><source>Chưa có sản phẩm nào.</source><translation>No products yet.</translation></message>
+    <message><source>Thử lại</source><translation>Try again</translation></message>
+</context>
+<context>
+    <name>ProductShopDialog</name>
+    <message><source>Sản phẩm</source><translation>Products</translation></message>
+    <message><source>Trang trước</source><translation>Previous</translation></message>
+    <message><source>Trang %1 / %2</source><translation>Page %1 / %2</translation></message>
+    <message><source>Trang sau</source><translation>Next</translation></message>
+    <message><source>Không mở được trình duyệt. Hãy thử lại.</source><translation>Could not open the browser. Please try again.</translation></message>
+    <message><source>HaizFlow có thể nhận hoa hồng khi bạn mua qua các link này.</source><translation>HaizFlow may earn a commission when you shop through these links.</translation></message>
+</context>
+<context>
+    <name>ShopProductCard</name>
+    <message><source>Xem trên TikTok Shop</source><translation>View on TikTok Shop</translation></message>
+    <message><source>Xem %1 trên TikTok Shop</source><translation>View %1 on TikTok Shop</translation></message>
 </context>
 </TS>

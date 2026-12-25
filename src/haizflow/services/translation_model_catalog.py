@@ -13,11 +13,11 @@ from haizflow.services import translation_connections as connections
 PRESETS = {
     "openai": (
         ("gpt-6-luna", "GPT-6 Luna"),
-        ("gpt-6.1-sol", "GPT-6.1 Sol"),
         ("gpt-6.1-terra", "GPT-6.1 Terra"),
-        ("gpt-6-astra", "GPT-6 Astra"),
+        ("gpt-6.2-sol", "GPT-6.2 Sol"),
+        ("gpt-6.3-astra", "GPT-6.3 Astra"),
     ),
-    "deepseek": (("deepseek-flash", "DeepSeek Flash"), ("deepseek-v4-pro", "DeepSeek V4 Pro")),
+    "deepseek": (("deepseek-flash", "DeepSeek V4.1 Flash"), ("deepseek-v4-pro", "DeepSeek V4 Pro")),
 }
 _MODEL = re.compile(r"[A-Za-z0-9@~][A-Za-z0-9._:/@+~-]{0,199}\Z")
 _NON_TEXT = re.compile(
@@ -104,6 +104,8 @@ def _option(provider, row):
     if _NON_TEXT.search(model):
         return None
     if provider == "openai":
+        if re.search(r"(?:^|-)cyber(?:-|$)", model):
+            return None  # Specialized models are not subtitle-translation presets.
         # /models does not advertise endpoint/JSON capabilities. Omit legacy chat,
         # fine-tuned IDs and routing aliases rather than presenting them as compatible.
         supported = re.match(r"^(?:gpt-(?:[5-9]|[1-9][0-9])(?:[.-]|$)|gpt-4\.1(?:-|$)|o[3-9](?:-|$))", model)
@@ -111,6 +113,8 @@ def _option(provider, row):
         supported = supported or re.match(r"^gpt-4o-mini-2024-07-18$|^gpt-4o-2024-(?:08-06|11-20)$", model)
         if not supported:
             return None
+    if provider == "deepseek" and model in {"deepseek-v4-flash", "deepseek-v4-flash-vision-exp"}:
+        return None  # Redirect aliases, not distinct model choices.
     if provider == "openrouter":
         if (not supports_chat(model, row)
                 or model in _RETIRED_OPENROUTER_MODELS or model in _INCOMPATIBLE_OPENROUTER_MODELS

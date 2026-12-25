@@ -10,6 +10,7 @@ from typing import Literal, get_type_hints
 from pydantic import TypeAdapter, ValidationError
 
 from haizflow.core.translation_models import is_cloud_model
+from haizflow.desktop.mcp_editor_commands import McpEditorCommands
 from haizflow.schemas.video import VideoConfig
 from haizflow.services import video_store
 from haizflow.services.source_media import SOURCE_MEDIA_EXTENSIONS
@@ -84,6 +85,9 @@ READ_COMMANDS = {
     "translation_context",
     "observe",
     "read_many",
+    "library_items",
+    "editor_layers",
+    "title_templates",
 }
 COMMANDS = READ_COMMANDS | {
     "open",
@@ -168,6 +172,17 @@ COMMANDS = READ_COMMANDS | {
     "voice_run",
     "subtitle_layout_apply",
     "translation_patch",
+    "library_source",
+    "layer_add",
+    "layer_order",
+    "layer_point",
+    "mask_add",
+    "mask_update",
+    "mask_range",
+    "mask_strength",
+    "title_save",
+    "subtitle_add",
+    "export_timeline",
 }
 
 
@@ -180,12 +195,12 @@ def page(values, offset: int, limit: int) -> dict:
 @lru_cache(maxsize=256)
 def command_signature(function):
     """Cache static validation metadata, never per-user/video values or permissions."""
-    annotations = get_type_hints(function)
+    annotations = get_type_hints(function, include_extras=True)
     signature = inspect.signature(function)
     return signature, {key: TypeAdapter(annotations[key]) for key in signature.parameters if key != "self"}
 
 
-class McpCommands:
+class McpCommands(McpEditorCommands):
     def __init__(self, host, bridge):
         self.host, self.bridge = host, bridge
         self._replacement_requests = {}
@@ -354,7 +369,8 @@ class McpCommands:
             "confirmation": (
                 "No app-side confirmation. User-authorized commands execute directly under session permissions."
             ),
-            "excluded": ["secret/API key access", "arbitrary code/shell", "interactive sign-in automation"],
+            "excluded": ["secret/API key access", "arbitrary code/shell", "interactive sign-in automation",
+                         "TikTok Shop catalog administration"],
         }
 
     def _read_many(self, requests: list[dict]) -> dict:
@@ -445,6 +461,7 @@ class McpCommands:
         }
         if not scoped:
             value.update(import_busy=bool(host._media_import_busy),
+                         manual_layer_import_busy=bool(getattr(host, "manualMediaImportBusy", False)),
                          url_import_busy=host._url_importer.state in
                          {"inspecting", "downloading", "importing", "cancelling"})
         # Include all jobs, not just the displayed tail, in the idle decision.
@@ -460,6 +477,7 @@ class McpCommands:
             "active_video_id": host._processing_queue.active_video_id,
             "queued_video_ids": host._processing_queue.pending_ids(),
             "import_busy": bool(host._media_import_busy),
+            "manual_layer_import_busy": bool(getattr(host, "manualMediaImportBusy", False)),
             "exports": [
                 {**{key: job.get(key) for key in ("videoId", "status", "progress")},
                  "output": job.get("path"), "error": self._safe_detail(job.get("error"))}
@@ -599,6 +617,11 @@ class McpCommands:
         if data["translation_model"] != video.translation_model and "translation_reasoning_effort" not in settings:
             data["translation_reasoning_effort"] = ""
         from haizflow.core.translation_models import translation_provider
+        from haizflow.core.gemini_models import RETIRED_MODELS
+
+        if ("translation_model" in settings and isinstance(data["translation_model"], str)
+                and data["translation_model"] in RETIRED_MODELS):
+            raise ValueError("This Gemini model is retired. Select an available model with translation_models.")
 
         data["translator_provider"] = translation_provider(str(data.get("translation_model") or "auto"))
         config = VideoConfig.model_validate(data, strict=True)
@@ -788,6 +811,10 @@ class McpCommands:
         current = self.host.batchSettings()
         settings = dict(settings)
         choice = settings.get("translationModel", current.get("translationModel", "q4"))
+        from haizflow.core.gemini_models import RETIRED_MODELS
+
+        if "translationModel" in settings and isinstance(choice, str) and choice in RETIRED_MODELS:
+            raise ValueError("This Gemini model is retired. Select an available model with translation_models.")
         if choice != current.get("translationModel") and "translationReasoningEffort" not in settings:
             settings["translationReasoningEffort"] = ""
         config = batch_settings.config_for({**current, **settings})
@@ -1056,7 +1083,7 @@ class McpCommands:
     ) -> dict:
         from haizflow.desktop.catalog import POPULAR_TARGET_LANGUAGES
         from haizflow.mcp.options import subtitle_fonts, translation_settings
-        from haizflow.services.gemini_translation import MODELS
+        from haizflow.core.gemini_models import model_options
         from haizflow.services.translation_connections import list_connections
         from haizflow.services.translation_model_catalog import presets
 
@@ -1065,7 +1092,8 @@ class McpCommands:
         if section == "subtitles":
             return subtitle_fonts(video, "")
         if section == "export":
-            return {"export_presets": ["source", "1080p", "1080p-high", "720p", "2160p"]}
+            return {"export_presets": ["source", "1080p", "1080p-high", "720p", "2160p"],
+                    "manual_formats": ["mp4", "wav"] if video.project_type == "manual" else []}
         if section == "voice":
             return {"language": language, "tts_providers": self.host.ttsProviderOptionsForLanguage(language),
                     "voices": self.host.voiceOptionsForLanguageAndProvider(language, video.tts_provider)}
@@ -1078,7 +1106,7 @@ class McpCommands:
             "translation_settings": translation_config,
             "subtitle_fonts": subtitle_fonts(video, ""),
             "target_languages": [code for code, _, _ in POPULAR_TARGET_LANGUAGES],
-            "gemini_models": MODELS,
+            "gemini_models": {row["value"]: row["label"] for row in model_options()},
             "translation_reasoning": translation_config["reasoning"],
             "translation_api_models": [{"value": ("api:" + row["provider"] + ":" + row["model"]
                                                   if row["model"] else None),
@@ -1113,26 +1141,77 @@ class McpCommands:
 
         self._selected(video_id, idle=False, manual=True)
         document = editor_documents.load(video_id)
-        return {"items": result_segments.ranges(document) if document else []}
+        return {"items": result_segments.ranges(document) if document else [],
+                "kept_count": len(result_segments.kept_ranges(document)) if document else 0}
+
+    def _export_timeline(
+        self, video_id: str, expected_revision: str, destination: str,
+        format: Literal["mp4", "wav"] = "mp4", start_ms: int | None = None, end_ms: int | None = None,
+        overwrite: bool = False, preset: Literal["source", "1080p", "1080p-high", "720p", "2160p"] = "source",
+        segment_id: str = "", kept_only: bool = False,
+    ) -> dict:
+        from haizflow.services import result_segments
+
+        video, document, _ = self._editor_target(video_id, expected_revision)
+        path = Path(destination)
+        if not path.is_absolute() or path.suffix.lower() != "." + format:
+            raise ValueError("Choose an absolute destination with the requested .mp4 or .wav extension.")
+        if path.exists() and not overwrite:
+            raise ValueError("Export target already exists; set overwrite only when explicitly authorized.")
+        has_range = start_ms is not None or end_ms is not None
+        if sum((has_range, bool(segment_id), kept_only)) > 1:
+            raise ValueError("Choose a time range, a result segment, or kept_only; do not combine scopes.")
+        if has_range and (start_ms is None or end_ms is None or not 0 <= start_ms < end_ms <= document.sequence.duration_ms):
+            raise ValueError("Supply both timeline bounds in milliseconds, within the current duration.")
+        if has_range and end_ms - start_ms < result_segments.MIN_RANGE_MS:
+            raise ValueError("The timeline range is too short to export.")
+        if segment_id and segment_id not in {row["id"] for row in result_segments.ranges(document)}:
+            raise ValueError("Choose an existing segment ID from export_ranges.")
+        if kept_only:
+            result_segments.validate_export_ranges(result_segments.kept_ranges(document), document.sequence.duration_ms)
+            segment_id = result_segments.KEPT_EXPORT_ID
+        source_generation = int((video.manual_tool_generations or {}).get("source", 0))
+        if format == "wav":
+            return self._accepted(self.host.exportManualAudioTo(video_id, destination, overwrite,
+                "@range" if has_range else segment_id, start_ms or 0, end_ms or 0, source_generation))
+        if has_range:
+            return self._accepted(self.host.exportManualRangeTo(video_id, preset, destination, overwrite,
+                start_ms, end_ms, source_generation))
+        if segment_id:
+            return self._accepted(self.host.exportVideoSegmentTo(video_id, preset, destination, overwrite, segment_id))
+        return self._accepted(self.host.exportVideoTo(video_id, preset, destination, overwrite))
 
     def _export_batch(
         self, project_id: str, directory: str,
         preset: Literal["source", "1080p", "1080p-high", "720p", "2160p"] = "source",
-        overwrite: bool = False, process: bool = False,
+        overwrite: bool = False, process: bool = False, video_ids: list[str] | None = None,
+        unfinished_only: bool = False, reuse_unchanged: bool = False,
     ) -> dict:
         self._current_project(project_id, "batch")
         if not Path(directory).is_absolute() or not Path(directory).is_dir():
             raise ValueError("Choose an existing absolute export directory.")
-        identifiers = list(self.host._batch_video_ids)
-        if not identifiers:
+        members = list(self.host._batch_video_ids)
+        if not members:
             raise ValueError("The batch is empty.")
-        for identifier in identifiers:
+        if video_ids is not None and (unfinished_only or not video_ids or len(video_ids) != len(set(video_ids))
+                                      or not set(video_ids) <= set(members)):
+            raise ValueError("Choose unique member video IDs or unfinished_only, not both.")
+        if reuse_unchanged and not process:
+            raise ValueError("reuse_unchanged requires process=true.")
+        identifiers = []
+        for identifier in members if video_ids is None else video_ids:
             video = self._known_video(identifier)
             if self.host._video_project_key(video) != project_id:
                 raise ValueError("Batch membership changed; reload the project.")
+            if unfinished_only and video.status == "done":
+                continue
             if process:
                 self._online(video)
-        return self._accepted(self.host.processBatchTo(project_id, identifiers, preset, directory, overwrite, process))
+            identifiers.append(identifier)
+        if not identifiers:
+            raise ValueError("No videos match the batch scope.")
+        return self._accepted(self.host.processBatchTo(project_id, identifiers, preset, directory, overwrite, process,
+            **({"reuse_unchanged": True} if reuse_unchanged else {})))
 
     def _export_retry(self) -> dict:
         for job in self.host._video_exports.jobs:

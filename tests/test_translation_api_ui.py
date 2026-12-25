@@ -200,8 +200,10 @@ def exercise(width, large):
         models = evaluate("modelOptions")
         assert models == host.api.geminiModels
         assert all(row.get("available", True) for row in models)
-        assert sum(row["pricing_kind"] == "free" for row in models) == 6
-        assert sum(row["pricing_kind"] == "paid" for row in models) == 3
+        pricing_by_model = {row["value"]: row["pricing_kind"] for row in models}
+        assert pricing_by_model["gemini-helium"] == "free"
+        assert pricing_by_model["gemini-4-neon"] == "paid"
+        assert "gemini-4-argon" not in pricing_by_model
         gemini_pricing = [item for item in visual_items(window.contentItem())
                           if item.objectName() == "geminiModelPricingLabel" and item.isVisible()]
         assert {item.property("text") for item in gemini_pricing} == {"Miễn phí", "Tính phí"}

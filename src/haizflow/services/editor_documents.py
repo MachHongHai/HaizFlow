@@ -553,6 +553,8 @@ def _reconcile_media_assets(
             clip.metadata["state"] = "ready"
             clip.metadata["text_revision"] = revision
             dirty = True
+        if clip.metadata.pop("voice_text_edited", None):
+            dirty = True
         matched_voice_segments.add(current_id)
 
     for clip in voice_by_segment.values():
@@ -565,6 +567,15 @@ def _reconcile_media_assets(
             dirty = True
 
     return changed if dirty else document
+
+
+def invalidate_edited_voice(clip: EditorClip, previous_text: str, text: str, revision: int) -> None:
+    if (_normalized_text(previous_text) != _normalized_text(text)
+            and (clip.asset_id or clip.metadata.get("state") == "ready")):
+        clip.metadata["voice_text_edited"] = True
+    clip.enabled = False
+    clip.asset_id = ""
+    clip.metadata.update(state="stale", text_revision=revision)
 
 
 def save(video, document: EditorDocument, *, bump_revision: bool = True) -> EditorDocument:
@@ -726,10 +737,7 @@ def sync_subtitle_clips(video, segments: list[dict]) -> EditorDocument:
             )
         if previous_text != text:
             text_changed = True
-            voice.enabled = False
-            voice.asset_id = ""
-            voice.metadata["state"] = "stale"
-            voice.metadata["text_revision"] = int(raw.get("revision") or 0)
+            invalidate_edited_voice(voice, previous_text, text, int(raw.get("revision") or 0))
         voice.name = text
         voice.start_ms = start_ms
         voice.duration_ms = duration_ms
@@ -812,6 +820,8 @@ def mark_voice_clips_ready(
             clip.enabled = True
             clip.metadata["state"] = "ready"
             clip.metadata["text_revision"] = revision
+            did_change = True
+        if clip.metadata.pop("voice_text_edited", None):
             did_change = True
         audio_path = resolved_paths.get(clip.segment_id, "")
         if audio_path and Path(audio_path).is_file():

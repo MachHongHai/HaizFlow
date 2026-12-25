@@ -61,17 +61,25 @@ without requiring a separate host-visible tool for each UI action.
 | Area | Operations |
 | --- | --- |
 | Projects | List, inspect, open, create Manual/Auto/Batch/Download/Social projects, rename, delete directly under session permissions |
-| Sources | Import local files/URLs; explicitly replace a video from a local file or inspected URL through normal source/cache invalidation |
+| Sources | Import local files/URLs or a Media Library source by ID; explicitly replace a video through normal source/cache invalidation |
 | Processing | Configure video, run or force-rerun individual Manual tools, pause/resume/cancel, Auto restart, Batch import/settings/start/pause/resume/results |
 | Subtitles | Import or explicitly replace SRT, remove imported SRT, read source/result SRT, export either/both, revise text/timing, find/replace, split/merge/delete, review drafts/approve, undo/redo |
-| Editor | Inspect tracks/clips, move/trim/remove supported clips, split result ranges, style selected subtitles, track visibility/mute, ratio/speed, OCR region, music, watermark assets, clone reference |
+| Editor | Inspect single-source timeline layers, add image/video/audio from the Media Library (including audio from video), add subtitles and titles, manage blur/patch regions and layer order, set/move/remove motion and volume points, trim and edit supported clips |
 | Voice | Discover model/voice IDs with `options`, inspect effective per-segment configuration, run all voices, one `segment_id` or selected `segment_ids`, clear clone reference |
-| Exports | Export whole videos, Manual result ranges or a Batch; explicit overwrite, one-job Auto processing/export, retry failed jobs, progress/cancel |
+| Exports | Export MP4/WAV from the whole Manual edit or a time range, or export/process all, unfinished or selected Batch videos; explicit overwrite, progress/cancel |
 | Downloads | Inspect/download video/audio URLs, cancel inspection, clear waiting queue, scan channels, paginate candidates by stable ID, select/retry/download candidates, cancel |
 | Social publishing | Import videos, inspect queue/accounts/errors/verified post URLs, edit captions/hashtags/defaults, remove queue rows without deleting files/posts, choose connected account/settings, refresh/cancel/publish exact items |
 | Resources/diagnostics | List/install/pause resource downloads, repair/discard/remove known packs, read bounded redacted video logs and actionable job errors |
 
 Use stable IDs returned by the app. Mutation commands require the exact target workspace/video to be selected. Finish local unsaved edits first. Existing language, resource-pack, cache ownership and queue guards still apply. Tools return **accepted/queued**, not completed; poll `haizflow_status`, `video`, `download_status` or `social_status`.
+
+### Manual layers and scoped exports
+
+- Read `library_items` for compatible Media Library IDs; it returns no file paths. Use `usage="source"` to find both audio and videos when extracting audio with `layer_add(kind="audio")`. `library_source` only fills an empty Manual project; it never replaces a source. For a layer import, see `manual_layer_import_busy` in `haizflow_status` and then refresh `editor_layers`.
+- Start with `editor_layers(video_id, offset, limit)` to get clip IDs, track IDs and the current `revision`. Supply it as `expected_revision` for the new Manual mutations and timeline export. After an edit, read the revision again; stale revisions and locked layers are rejected. Use project timeline milliseconds (not clip-local time) for `layer_point` and `mask_range`.
+- `mask_add(mode="blur")` creates a live blur; `mask_add(mode="patch")` creates a draft until `mask_update` applies the region. `mask_strength` adjusts a blur without rerunning OCR. `layer_order` reorders only within the matching visual, mask or audio group. `title_templates` lists available presets without loading galleries; `title_save` accepts `text`, `start_ms`, `end_ms`, and optional `preset` and styling fields. `subtitle_add` adds one cue without running translation or voice.
+- `export_timeline` accepts `format="mp4"` or `"wav"`. Omit all scope options for the whole edit, supply both `start_ms` and `end_ms` for a range, choose a `segment_id` from `export_ranges`, or export only kept sections via `kept_only=true`. `export_batch` accepts either `video_ids` or `unfinished_only=true`; omitting both preserves the existing all-videos behavior. `reuse_unchanged=true` is available when processing, and none of these options automatically grants overwrite or online permission.
+- TikTok Shop catalogue editing/publishing, credentials, and removed multi-source editor commands are intentionally not exposed.
 
 ### Lower-quota agent workflow
 

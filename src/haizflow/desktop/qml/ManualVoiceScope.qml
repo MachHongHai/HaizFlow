@@ -9,6 +9,10 @@ ColumnLayout {
     property string currentSegmentId: ""
     property string scope: "all"
     property var selectedIds: []
+    property var editedIds: []
+    property bool reviewingEdited: false
+    readonly property var visibleSegments: reviewingEdited
+        ? segments.filter(item => editedIds.includes(String(item.segment_id || ""))) : segments
     property real cueListHeight: 260
     readonly property int currentSegmentIndex: currentSegmentId.length > 0
         ? segments.findIndex(item => String(item.segment_id || "") === currentSegmentId) : -1
@@ -19,9 +23,12 @@ ColumnLayout {
     function targetIds() {
         return scope === "all" ? [] : scope === "segment" ? [currentSegmentId] : selectedIds.slice();
     }
-    function reset(items, segmentId, singleSentence) {
+    function reset(items, segmentId, singleSentence, edits) {
         scope = singleSentence ? "segment" : "all";
         segments = items;
+        reviewingEdited = false;
+        const available = new Set(items.map(item => String(item.segment_id || "")));
+        editedIds = (edits || []).filter(id => available.has(id));
         currentSegmentId = String(segmentId || "");
         selectedIds = currentSegment ? [currentSegmentId] : [];
         sentences.selectedIndex = segments.findIndex(item => String(item.segment_id || "") === currentSegmentId);
@@ -31,8 +38,22 @@ ColumnLayout {
         selectedIds = selectedIds.includes(segmentId) ? selectedIds.filter(id => id !== segmentId) : selectedIds.concat([segmentId]);
     }
 
-    SettingLabel {
-        text: qsTr("Phạm vi")
+    RowLayout {
+        Layout.fillWidth: true
+        SettingLabel { Layout.fillWidth: true; text: qsTr("Phạm vi") }
+        StudioButton {
+            objectName: "manualVoiceSelectEdited"
+            visible: root.editedIds.length > 0
+            text: qsTr("Chọn câu đã sửa (%1)").arg(root.editedIds.length)
+            variant: "secondary"
+            onClicked: {
+                root.selectedIds = root.editedIds.slice();
+                root.reviewingEdited = true;
+                root.scope = "selection";
+                sentences.selectedIndex = -1;
+                sentences.resetSearch();
+            }
+        }
     }
     StudioComboBox {
         objectName: "manualVoiceScope"
@@ -54,7 +75,11 @@ ColumnLayout {
         textRole: "label"
         valueRole: "value"
         currentIndex: root.scope === "segment" ? 1 : root.scope === "selection" ? 2 : 0
-        onActivated: root.scope = String(currentValue)
+        onActivated: {
+            root.scope = String(currentValue);
+            if (root.scope !== "selection")
+                root.reviewingEdited = false;
+        }
         Accessible.name: qsTr("Phạm vi tạo giọng")
     }
     Rectangle {
@@ -109,18 +134,28 @@ ColumnLayout {
             Text {
                 objectName: "manualVoiceSelectionCount"
                 Layout.fillWidth: true
-                text: qsTr("Đã chọn %1 / %2 câu").arg(root.selectedIds.length).arg(root.segments.length)
+                text: qsTr("Đã chọn %1 / %2 câu").arg(root.selectedIds.length).arg(root.visibleSegments.length)
                 color: Theme.textMuted
                 font.pixelSize: TypeScale.metadata
                 textFormat: Text.PlainText
             }
             StudioButton {
                 text: qsTr("Chọn tất cả")
-                onClicked: root.selectedIds = root.segments.map(item => String(item.segment_id || ""))
+                onClicked: root.selectedIds = root.visibleSegments.map(item => String(item.segment_id || ""))
             }
             StudioButton {
                 text: qsTr("Bỏ chọn")
                 onClicked: root.selectedIds = []
+            }
+        }
+        StudioButton {
+            visible: root.reviewingEdited
+            text: qsTr("Hiện tất cả câu")
+            variant: "ghost"
+            onClicked: {
+                root.reviewingEdited = false;
+                sentences.selectedIndex = -1;
+                sentences.resetSearch();
             }
         }
         SubtitleCueList {
@@ -129,10 +164,10 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: root.cueListHeight
             multiSelect: true
-            segments: root.segments
+            segments: root.visibleSegments
             checkedSegmentIds: root.selectedIds
             onSegmentSelected: index => selectedIndex = index
-            onSegmentToggled: index => root.toggle(String(root.segments[index].segment_id || ""))
+            onSegmentToggled: index => root.toggle(String(root.visibleSegments[index].segment_id || ""))
         }
     }
 }

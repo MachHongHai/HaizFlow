@@ -586,7 +586,8 @@ def test_subtitle_sync_restores_voice_on_undo_and_marks_redo_stale(tmp_path, leg
         EditorClip(clip_id="subtitle-a", track_id="subtitles", kind="subtitle",
                    segment_id="a", name="Đã sửa", duration_ms=1000),
         EditorClip(clip_id="voice-a", track_id="voice", kind="voice",
-                   segment_id="a", name="Đã sửa", duration_ms=1000, enabled=False, metadata={"state": "stale"}),
+                   segment_id="a", name="Đã sửa", duration_ms=1000, enabled=False,
+                   metadata={"state": "stale", "voice_text_edited": True}),
     ])
     undone = [{"segment_id": "a", "text": "Xin chào", "start": 0, "end": 1, "revision": 2}]
     with (
@@ -604,6 +605,7 @@ def test_subtitle_sync_restores_voice_on_undo_and_marks_redo_stale(tmp_path, leg
             redo = editor_documents.sync_subtitle_clips(video, [{**undone[0], "text": "Đã sửa", "revision": 3}])
         clip = next(c for c in redo.clips if c.track_id == "voice")
         assert not clip.enabled and not clip.asset_id and clip.metadata["state"] == "stale"
+        assert clip.metadata["voice_text_edited"] is True
     assert document.clips[0].name == "Đã sửa"  # Do not mutate history snapshots.
 
 
@@ -751,6 +753,53 @@ def test_legacy_split_source_cannot_be_ripple_deleted_in_new_editor():
     assert not HaizFlowController.removeClips(host, ["source-b"], True)
     assert not HaizFlowController.removeClips(host, ["overlay-a"], False)
     assert document.model_dump() == before
+
+
+def test_delete_layer_keeps_other_rows_even_with_legacy_link_metadata(tmp_path):
+    video = _video(tmp_path)
+    layer_id = "manual-video-v"
+    audio_id = "manual-audio-a"
+    document = EditorDocument(
+        video_id=video.video_id,
+        sequence=EditorSequence(duration_ms=4000),
+        tracks=[
+            EditorTrack(track_id=layer_id, kind="overlay", name="Video chèn", locked=True),
+            EditorTrack(track_id=audio_id, kind="music", name="Âm thanh"),
+        ],
+        clips=[
+            EditorClip(clip_id="v1", kind="video", track_id=layer_id, duration_ms=1000,
+                       metadata={"av_link": "old-pair"}),
+            EditorClip(clip_id="v2", kind="video", track_id=layer_id, start_ms=1000, duration_ms=1000),
+            EditorClip(clip_id="a1", kind="audio", track_id=audio_id, duration_ms=1000,
+                       metadata={"av_link": "old-pair"}),
+        ],
+    )
+    changes = []
+
+    def mutate(label, callback):
+        before = document.model_dump()
+        callback(document)
+        if document.model_dump() == before:
+            return False
+        changes.append(label)
+        return True
+
+    host = SimpleNamespace(
+        _manual_editor_document=SimpleNamespace(document_object=document, clearSelection=lambda: None),
+        _apply_editor_mutation=mutate,
+        _editor_video=lambda: video,
+        _video_source_key=lambda _: "source",
+        _manual_visual_owner=lambda *_: True,
+        _editor_track_locked=HaizFlowController._editor_track_locked,
+    )
+    assert not HaizFlowController.removeClips(host, ["v1", "v2"], False, False)
+    assert len(document.clips) == 3
+    document.tracks[0].locked = False
+    audio_before = document.clips[-1].model_dump()
+    assert HaizFlowController.removeClips(host, ["v1", "v2"], False, False)
+    assert [track.track_id for track in document.tracks] == [audio_id]
+    assert [clip.model_dump() for clip in document.clips] == [audio_before]
+    assert changes == ["delete_clip"]
 
 
 def test_retired_solo_and_lock_track_controls_cannot_be_reenabled():

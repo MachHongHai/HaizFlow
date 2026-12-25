@@ -468,6 +468,152 @@ def test_capabilities_cover_all_allowlisted_commands(commands):
         assert option not in export_schema["required"]
 
 
+@pytest.fixture
+def layered_timeline(commands, monkeypatch):
+    from haizflow.schemas.editor import EditorClip, EditorDocument, EditorSequence, EditorTrack
+    from haizflow.services import editor_documents
+
+    video = commands.host._catalog_videos["test-video"]
+    video.files = {"video_input": "private-media.mp4"}
+    video.manual_tool_generations = {"source": 3}
+    commands.host._video_source_key = Mock(return_value="current-source")
+    document = EditorDocument(video_id="test-video", revision=8, sequence=EditorSequence(duration_ms=5000),
+        tracks=[EditorTrack(track_id="manual-audio-1", kind="music", name="Music"),
+                EditorTrack(track_id="mask-1", kind="ocr", name="Mask")],
+        clips=[EditorClip(clip_id="audio-1", track_id="manual-audio-1", kind="audio", start_ms=200, duration_ms=800,
+                         metadata={"automation_points": [{"time_ms": 300, "volume_percent": 40}],
+                                   "path": "private-media.mp4"}),
+               EditorClip(clip_id="mask-1", track_id="mask-1", kind="ocr", start_ms=200, duration_ms=800,
+                         metadata={"removal_mode": "blur", "region": {"x_percent": 10, "path": "private-media.mp4"}})])
+    monkeypatch.setattr(editor_documents, "load", lambda video_id: document)
+    return document
+
+
+def test_editor_layer_read_is_paginated_explicitly_scoped_and_redacted(commands, bridge, layered_timeline):
+    bridge.setPermission("write", False)
+    data = commands.dispatch("read_many", {"requests": [
+        {"command": "editor_layers", "arguments": {"video_id": "test-video", "limit": 1}}
+    ]})
+    assert "result" in data["results"][0] and "private-media.mp4" not in str(data)
+    result = commands.dispatch("editor_layers", {"video_id": "test-video", "limit": 1})
+    assert len(result["revision"]) == 64 and result["total"] == 2
+    assert result["items"][0]["points"] == [{"time_ms": 500, "volume_percent": 40.0}]
+    second = commands.dispatch("editor_layers", {"video_id": "test-video", "limit": 1, "offset": 1})
+    assert second["items"][0]["region"] == {"x_percent": 10}
+    with pytest.raises(ValueError, match="Open this exact video"):
+        commands.host._selected_video_id = "another-video"
+        commands.dispatch("editor_layers", {"video_id": "test-video"})
+
+
+def test_new_editor_commands_work_over_compact_stdio(app, bridge, commands, layered_timeline):
+    from mcp import Client
+    from mcp.client.stdio import StdioServerParameters
+
+    bridge._dispatcher = commands.dispatch
+
+    async def run():
+        params = StdioServerParameters(command=sys.executable, args=[
+            "-m", "haizflow.mcp", "--endpoint", bridge.endpoint, "--tool-profile", "compact"])
+        async with Client(params, raise_exceptions=True) as session:
+            response = await session.call_tool("haizflow_execute", {"command": "editor_layers",
+                                                                   "arguments": {"video_id": "test-video"}})
+            assert not response.is_error
+            assert "audio-1" in str(response.content)
+            assert "private-media.mp4" not in str(response.content)
+
+    in_worker(app, lambda: asyncio.run(run()))
+
+
+def test_mcp_layer_points_check_write_revision_lock_clip_time_and_fields(commands, bridge, layered_timeline):
+    host = commands.host
+    host.editManualPosition = Mock(return_value=True)
+    host.moveManualPositionPoint = Mock(return_value=650)
+    revision = commands.dispatch("editor_layers", {"video_id": "test-video"})["revision"]
+    args = {"video_id": "test-video", "expected_revision": revision, "clip_id": "audio-1", "action": "set", "time_ms": 500,
+            "values": {"volume_percent": 50}}
+    bridge.setPermission("write", False)
+    with pytest.raises(ValueError, match="'write' permission"):
+        commands.dispatch("layer_point", args)
+    bridge.setPermission("write", True)
+    for changes, error in (({"expected_revision": "stale"}, "revision changed"), ({"time_ms": 1200}, "inside the clip"),
+                           ({"values": {"x_percent": 10}}, "fields supported")):
+        with pytest.raises(ValueError, match=error):
+            commands.dispatch("layer_point", {**args, **changes})
+    layered_timeline.tracks[0].locked = True
+    locked_rev = commands.dispatch("editor_layers", {"video_id": "test-video"})["revision"]
+    with pytest.raises(ValueError, match="locked"):
+        commands.dispatch("layer_point", {**args, "expected_revision": locked_rev})
+    host.editManualPosition.assert_not_called()
+    layered_timeline.tracks[0].locked = False
+    assert commands.dispatch("layer_point", args)["accepted"]
+    host.editManualPosition.assert_called_once_with("test-video", "current-source", "audio-1", 500,
+                                                    {"volume_percent": 50.0}, True)
+    assert commands.dispatch("layer_point", {**args, "values": None, "action": "move", "new_time_ms": 700}) == {
+        "accepted": True, "time_ms": 650}
+    # A source replacement must invalidate a read even if the document revision is reused.
+    host._catalog_videos["test-video"].manual_tool_generations["source"] += 1
+    with pytest.raises(ValueError, match="revision changed"):
+        commands.dispatch("layer_point", args)
+
+
+def test_library_and_mask_use_existing_desktop_paths_without_exposing_paths(commands, bridge, layered_timeline, monkeypatch):
+    from haizflow.services import media_library
+
+    bridge.setPermission("write", True)
+    host = commands.host
+    host.addManualLayerMedia = Mock(return_value=True)
+    host.addManualMaskLayer = Mock(return_value="new-mask")
+    host.updateOcrLayer = Mock(return_value=True)
+    monkeypatch.setattr(media_library, "find_path", lambda media_id, usage:
+                        "private.mp4" if media_id == "library-id" and usage == "source" else "")
+    monkeypatch.setattr(media_library, "list_items", lambda: [{
+        "id": "library-id", "name": "Movie", "kind": "video", "extension": ".mp4", "bytes": 100,
+        "durationMs": 200, "path": "private.mp4", "thumbnail": "private.jpg"}])
+    assert commands.dispatch("library_items", {"usage": "audio"})["total"] == 0
+    assert "private" not in str(commands.dispatch("library_items", {"usage": "source"}))
+    base = {"video_id": "test-video", "expected_revision":
+            commands.dispatch("editor_layers", {"video_id": "test-video"})["revision"]}
+    assert commands.dispatch("layer_add", {**base, "kind": "audio", "media_id": "library-id", "start_ms": 100})["accepted"]
+    host.addManualLayerMedia.assert_called_once_with("test-video", "current-source", "audio", "private.mp4", 100)
+    assert commands.dispatch("mask_add", {**base, "mode": "patch", "start_ms": 100})["needs_apply"]
+    assert not commands.dispatch("mask_add", {**base, "mode": "blur", "start_ms": 100})["needs_apply"]
+    with pytest.raises(ValueError, match="inside the source frame"):
+        commands.dispatch("mask_update", {**base, "clip_id": "mask-1", "mode": "blur",
+                                           "x": 95, "y": 5, "width": 30, "height": 20})
+    host.updateOcrLayer.assert_not_called()
+    assert commands.dispatch("mask_update", {**base, "clip_id": "mask-1", "mode": "blur",
+                                              "x": 10, "y": 5, "width": 30, "height": 20})["accepted"]
+
+
+def test_title_editor_and_wav_range_keep_source_and_revision_bound(commands, bridge, layered_timeline, tmp_path):
+    bridge.setPermission("write", True)
+    host = commands.host
+    host.saveManualTitle = Mock(return_value="title-1")
+    host.exportManualAudioTo = Mock(return_value=True)
+    host.addManualSubtitle = Mock(return_value="sub-1")
+    base = {"video_id": "test-video", "expected_revision":
+            commands.dispatch("editor_layers", {"video_id": "test-video"})["revision"]}
+    presets = commands.dispatch("title_templates", {})["presets"]
+    assert "film_open" in presets
+    assert commands.dispatch("title_save", {**base, "title": {"text": "Phần 1", "start_ms": 0, "end_ms": 1200,
+                                                             "preset": "film_open"}})["clip_id"] == "title-1"
+    assert commands.dispatch("subtitle_add", {**base, "text": "Câu mới", "time_ms": 1200})["segment_id"] == "sub-1"
+    with pytest.raises(ValueError, match="timeline bounds"):
+        commands.dispatch("export_timeline", {**base, "destination": str(tmp_path / "audio.wav"),
+                                              "format": "wav", "end_ms": 1000})
+    assert commands.dispatch("export_timeline", {**base, "destination": str(tmp_path / "audio.wav"),
+                                                  "format": "wav", "start_ms": 100, "end_ms": 1000})["accepted"]
+    host.exportManualAudioTo.assert_called_once_with("test-video", str(tmp_path / "audio.wav"), False,
+                                                    "@range", 100, 1000, 3)
+    from haizflow.services import result_segments
+
+    result_segments.ensure(layered_timeline)
+    base["expected_revision"] = commands.dispatch("editor_layers", {"video_id": "test-video"})["revision"]
+    assert commands.dispatch("export_timeline", {**base, "destination": str(tmp_path / "kept.wav"),
+                                                  "format": "wav", "kept_only": True})["accepted"]
+    assert host.exportManualAudioTo.call_args.args[3] == result_segments.KEPT_EXPORT_ID
+
+
 def test_compact_discovery_is_smaller_and_named_schemas_remain_complete(commands):
     from haizflow.mcp.efficiency import encoded_size
 
@@ -1075,6 +1221,29 @@ def test_batch_export_uses_app_job_and_exact_membership(commands, bridge, tmp_pa
     assert commands.host.processBatchTo.call_count == 1
 
 
+def test_batch_export_processes_only_requested_or_unfinished_videos(commands, bridge, tmp_path, monkeypatch):
+    bridge.setPermission("write", True)
+    host = commands.host
+    host._project_summaries_by_key["project:test"]["project_type"] = "batch"
+    running = host._catalog_videos["test-video"]
+    completed = running.model_copy(update={"video_id": "completed", "status": "done"})
+    host._catalog_videos[completed.video_id] = completed
+    host._batch_video_ids = [completed.video_id, running.video_id]
+    host.processBatchTo = Mock(return_value=True)
+    online = Mock()
+    monkeypatch.setattr(commands, "_online", online)
+    monkeypatch.setattr("haizflow.services.video_store.get_video", host._catalog_videos.get)
+    args = {"project_id": "project:test", "directory": str(tmp_path), "process": True}
+    with pytest.raises(ValueError, match="member video IDs"):
+        commands.dispatch("export_batch", {**args, "video_ids": ["other-project-video"]})
+    assert commands.dispatch("export_batch", {**args, "unfinished_only": True, "reuse_unchanged": True})["accepted"]
+    online.assert_called_once_with(running)
+    host.processBatchTo.assert_called_once_with("project:test", [running.video_id], "source", str(tmp_path),
+                                                False, True, reuse_unchanged=True)
+    assert commands.dispatch("export_batch", {**args, "video_ids": [completed.video_id]})["accepted"]
+    assert host.processBatchTo.call_args.args[1] == [completed.video_id]
+
+
 def test_channel_candidates_are_paginated_and_retried_by_stable_id(commands, bridge):
     from haizflow.schemas.channel_import import ChannelVideoCandidate
 
@@ -1507,7 +1676,8 @@ def test_model_discovery_and_scoped_options_work_in_read_many(commands):
         {"command": "options", "arguments": {"video_id": "test-video", "section": "export"}}]})
     rows = result["results"]
     assert rows[0]["result"]["items"][0]["reasoning"]["default"] == "minimal"
-    assert rows[1]["result"] == {"export_presets": ["source", "1080p", "1080p-high", "720p", "2160p"]}
+    assert rows[1]["result"] == {"export_presets": ["source", "1080p", "1080p-high", "720p", "2160p"],
+                                 "manual_formats": ["mp4", "wav"]}
     assert commands.host._apply_config_to_video.call_count == 0
 
 

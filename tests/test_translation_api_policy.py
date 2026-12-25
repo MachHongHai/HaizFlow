@@ -9,6 +9,7 @@ from haizflow.services.translation_api_policy import capabilities, request_limit
     ("gpt-6-luna", "none"), ("gpt-6-luna-2026-10-01", "none"),
     ("gpt-6.1-terra", "none"), ("gpt-6-sol", "none"),
     ("gpt-6.1-sol", "low"), ("gpt-6-astra", "low"),
+    ("gpt-6.2-sol", "low"), ("gpt-6.3-astra", "low"),
     ("gpt-5.6-sol", "none"), ("gpt-5.1", "none"),
     ("gpt-5-2025-08-07", "minimal"), ("o3", "low"), ("o4-mini", "low")])
 def test_documented_openai_effort_is_lowest_compatible(model, effort):

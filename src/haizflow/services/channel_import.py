@@ -394,6 +394,9 @@ def _scan_with_ytdlp(
         progress_callback(5, "Reading channel videos")
     channel_name = ""
     entries = []
+    missing_youtube_tab = False
+    youtube_tab_error = None
+    available_youtube_tab = None
     for collection_url, content_type in collection_sources:
         options = _youtube_dl_options(_auth_options(request))
         options.update(
@@ -412,7 +415,22 @@ def _scan_with_ytdlp(
             from haizflow.services.social_channel import inspect_profile
             info = inspect_profile(collection_url, platform, _auth_options(request), per_collection_limit or 1000, cancel_event)
         else:
-            info = _extract_info_with_platform_retry(platform, options, collection_url, cancel_event)
+            try:
+                info = _extract_info_with_platform_retry(platform, options, collection_url, cancel_event)
+            except Exception as exc:
+                # Some public channels only have one of these two tabs. Keep
+                # results from the other tab, but never swallow access errors.
+                tab_name = {"long": "videos", "short": "shorts"}.get(content_type)
+                message = str(exc).lower()
+                absent = f"this channel does not have a {tab_name} tab" in message
+                not_found = "[youtube:tab]" in message and "http error 404" in message
+                if (platform != "YouTube" or len(collection_sources) == 1 or not tab_name
+                        or cancel_event.is_set() or not (absent or not_found)):
+                    raise
+                missing_youtube_tab = True
+                if not_found:
+                    youtube_tab_error = exc
+                continue
         if cancel_event.is_set():
             raise DownloadCancelled("Channel inspection cancelled.")
         if not isinstance(info, dict):
@@ -420,9 +438,29 @@ def _scan_with_ytdlp(
         channel_name = channel_name or str(
             info.get("channel") or info.get("uploader") or info.get("title") or ""
         ).strip()
-        entries.extend((entry, content_type) for entry in (info.get("entries") or []))
+        tab_entries = list(info.get("entries") or [])
+        entries.extend((entry, content_type) for entry in tab_entries)
+        if platform == "YouTube" and tab_entries:
+            available_youtube_tab = (collection_url, content_type, options)
     if not entries:
+        if youtube_tab_error is not None:
+            raise youtube_tab_error
         raise RuntimeError("The channel returned no public videos.")
+    if (missing_youtube_tab and available_youtube_tab and scan_limit > per_collection_limit
+            and len(entries) == per_collection_limit):
+        # Recover the unused scan budget without hydrating any duplicate entries.
+        url, content_type, options = available_youtube_tab
+        try:
+            info = _extract_info_with_platform_retry(platform, {**options, "playlistend": scan_limit}, url, cancel_event)
+            extra = list(info.get("entries") or [])
+            if len(extra) > len(entries):
+                entries = [(entry, content_type) for entry in extra]
+        except DownloadCancelled:
+            raise
+        except Exception:
+            if cancel_event.is_set():
+                raise DownloadCancelled("Channel inspection cancelled.") from None
+            # Keep the verified first page if extending it fails.
 
     candidates = []
     seen_ids = set()

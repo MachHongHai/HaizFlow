@@ -8,6 +8,8 @@ from haizflow.services.ocr_regions import normalize_region
 POINTS = "automation_points"
 GAP_MS = 25
 MAX_POINTS = 32
+MASK_FIELDS = ("x_percent", "y_percent", "width_percent", "height_percent")
+MIN_MASK_SIZE = 0.01
 
 
 def kind(clip):
@@ -24,16 +26,19 @@ def _base(clip):
         return {"volume_percent": clip.volume_percent}
     if kind(clip) == "mask":
         region = normalize_region(clip.metadata.get("region") or {})
-        return {field: region[field] for field in ("x_percent", "y_percent")}
+        return {field: region[field] for field in MASK_FIELDS}
     return {}
 
 
 def _clamp(clip, values):
     if kind(clip) == "volume":
         return {"volume_percent": max(0.0, min(200.0, values["volume_percent"]))}
-    region = normalize_region(clip.metadata.get("region") or {})
-    return {field: max(0.0, min(100.0 - region[size], values[field]))
-            for field, size in (("x_percent", "width_percent"), ("y_percent", "height_percent"))}
+    result = {}
+    for field, size in (("x_percent", "width_percent"), ("y_percent", "height_percent")):
+        extent = min(100.0, max(MIN_MASK_SIZE, values[size]))
+        result[field] = round(max(0.0, min(100.0 - extent, values[field])), 5)
+        result[size] = round(extent, 5)
+    return result
 
 
 def points(clip):
@@ -48,7 +53,9 @@ def points(clip):
     for item in raw[:MAX_POINTS]:
         try:
             time = int(item["time_ms"])
-            values = {field: float(item[field]) for field in fields}
+            # Legacy masks recorded position only. Missing sizes keep the base size.
+            values = {field: float(item.get(field, fields[field]) if field in {"width_percent", "height_percent"}
+                                   else item[field]) for field in fields}
             if 0 <= time <= clip.duration_ms and all(math.isfinite(value) for value in values.values()):
                 result[time] = {"time_ms": time, **_clamp(clip, values)}
         except (KeyError, TypeError, ValueError, OverflowError):

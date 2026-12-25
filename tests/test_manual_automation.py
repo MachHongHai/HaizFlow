@@ -35,6 +35,26 @@ def test_points_retime_on_trim_and_keep_the_join_pose():
     assert not manual_automation.points(clip) and clip.volume_percent == 85
 
 
+def test_mask_points_load_legacy_sizes_interpolate_resize_and_keep_trim_geometry():
+    base = {"x_percent": 5, "y_percent": 5, "width_percent": 20, "height_percent": 12}
+    clip = EditorClip(clip_id="mask", kind="ocr", track_id="mask", start_ms=200, duration_ms=1100,
+                      metadata={"region": base.copy(), "automation_points": [{"time_ms": 0,
+                                                                           "x_percent": 5, "y_percent": 5}]})
+    assert manual_automation.points(clip) == [{"time_ms": 0, **base}]
+    manual_automation.set_point(clip, 1200, {"x_percent": 90, "y_percent": 80,
+                                              "width_percent": 50, "height_percent": 60})
+    assert manual_automation.points(clip)[1] == {"time_ms": 1000, "x_percent": 50, "y_percent": 40,
+                                                  "width_percent": 50, "height_percent": 60}
+    old = clip.model_copy(deep=True)
+    clip.start_ms, clip.duration_ms = 700, 200
+    manual_automation.retime_after_trim(clip, old)
+    assert manual_automation.points(clip)[0] == {"time_ms": 0, "x_percent": 27.5, "y_percent": 22.5,
+                                                 "width_percent": 35, "height_percent": 36}
+    manual_automation.remove_point(clip, 900)
+    manual_automation.remove_point(clip, 700)
+    assert clip.metadata["region"]["width_percent"] == 35
+
+
 @pytest.mark.parametrize("mode,height", [("blur", 18), ("patch", 18), ("patch", 48)])
 def test_moving_mask_matches_export_in_a_cached_preview_chunk(tmp_path, mode, height):
     source = tmp_path / "stripes.mkv"
@@ -81,6 +101,45 @@ def test_cache_chunk_only_depends_on_its_bracketing_mask_points():
     before = EditorPreviewController._mask_chunk_payload(settings, 0, 1)
     layer["motion_points"][-1]["x_percent"] = 45
     assert EditorPreviewController._mask_chunk_payload(settings, 0, 1) == before
+
+
+@pytest.mark.parametrize("mode,last_height", [("blur", 30), ("patch", 30), ("patch", 65)])
+def test_resizing_mask_matches_preview_mid_transition_and_at_edges(tmp_path, mode, last_height):
+    source = tmp_path / "source.mkv"
+    width, height = 120, 96
+    ffmpeg("-f", "lavfi", "-i", f"testsrc2=size={width}x{height}:rate=8:duration=3",
+           "-vf", "drawbox=x=110:y=86:w=10:h=10:color=white:t=fill", "-c:v", "ffv1", source)
+    first = {"x_percent": 5, "y_percent": 8, "width_percent": 14, "height_percent": 12}
+    end = {"x_percent": 52, "y_percent": 100-last_height, "width_percent": 48, "height_percent": last_height}
+    layer = {"region": first, "mode": mode, "start_ms": 250, "duration_ms": 2500,
+             "motion_points": [{"time_ms": 0, **first}, {"time_ms": 2250, **end}],
+             "motion_size": {"width_percent": 48, "height_percent": last_height}}
+    payload = {"treatment_layers": [layer]}
+    settings = dict(video_id="resize", source_identity={}, crop={}, output_format="keep_ratio",
+                    independent_manual_preview=True, remove_original_subtitles=True, removal_mode=mode,
+                    watermark_text="", watermark_scale_percent=100, ocr_region=payload, preview_encoding="test")
+
+    def read(region=None, start=0, length=3):
+        filters = []
+        if region:
+            prefix = _ordered_subtitle_removal_prefix(region, width, height, mode, start, static_mask=True)
+            filters = ["-filter_complex_threads", "1", "-filter_complex", prefix + "[source_without_original]null[out]",
+                       "-map", "[out]"]
+        raw = ffmpeg("-ss", start, "-i", source, *filters, "-t", length, "-threads", 1,
+                     "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+        return np.frombuffer(raw, dtype=np.uint8).reshape(-1, height, width, 3)
+
+    full = read(payload)
+    chunk = EditorPreviewController._mask_chunk_payload(settings, 1, 1)["ocr_region"]
+    np.testing.assert_array_equal(read(chunk, 1, 1), full[8:16])
+    original = read()
+    delta = np.abs(full.astype(int) - original)
+    assert not delta[:2].any() and not delta[22:].any()
+    assert not delta[3, :, 44:].any() and not delta[20, :, :50].any()
+    assert delta[3, 7:24, 5:30].mean() > 1 and delta[20, -12:, -18:].mean() > 1
+    # A patch can copy pixels with the same RGB value; changed-pixel counts
+    # are not the mask area. Check expansion without demanding an exact ratio.
+    assert np.count_nonzero(delta[20]) > np.count_nonzero(delta[3])
 
 
 def test_audio_envelope_preview_equals_full_and_range_wav(tmp_path, monkeypatch):

@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic
+import QtQuick.Controls
 import QtQuick.Layouts
 import "."
 
@@ -10,11 +10,15 @@ AppDialog {
     objectName: "tiktokShopDialog"
 
     required property var catalog
+    property bool openDirectoryOnClose: false
     property bool linkFailed: false
+    readonly property var products: root.catalog ? root.catalog.products : []
+    readonly property var images: root.catalog ? root.catalog.images : ({})
+    readonly property bool singleProduct: products.length === 1
     title: qsTr("Ủng hộ HaizFlow")
-    subtitle: qsTr("Mình có vài món hay trên TikTok Shop muốn chia sẻ với bạn.")
-    preferredWidth: 650
-    maximumHeight: 610
+    subtitle: qsTr("Vài món mình chọn trên TikTok Shop.")
+    preferredWidth: 600
+    maximumHeight: 548
     bodySpacing: Theme.space12
     onOpened: closeAction.forceActiveFocus(Qt.OtherFocusReason)
 
@@ -27,6 +31,7 @@ AppDialog {
         contentWidth: availableWidth
         contentHeight: productColumn.implicitHeight
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical: ShopScrollBar {}
         clip: true
 
         ColumnLayout {
@@ -35,13 +40,14 @@ AppDialog {
             width: productScroll.availableWidth
 
             Repeater {
-                model: root.catalog ? root.catalog.products : []
+                model: root.products
                 delegate: Rectangle {
                     id: product
+                    objectName: "startupShopProductRow"
                     required property int index
                     required property var modelData
                     Layout.fillWidth: true
-                    implicitHeight: productRow.implicitHeight + Theme.space24
+                    implicitHeight: productRow.implicitHeight + 2 * productRow.inset
                     radius: Theme.radius
                     color: Theme.surfaceElevated
                     border.color: Theme.divider
@@ -49,34 +55,17 @@ AppDialog {
 
                     RowLayout {
                         id: productRow
+                        readonly property int inset: root.singleProduct ? Theme.space12 : Theme.space8
                         anchors.fill: parent
-                        anchors.margins: Theme.space12
+                        anchors.margins: inset
                         spacing: Theme.space12
 
-                        Rectangle {
-                            Layout.preferredWidth: 64
-                            Layout.preferredHeight: 64
-                            radius: Theme.radiusSmall
-                            color: Theme.surfaceMuted
-                            Accessible.ignored: true
-
-                            Text {
-                                anchors.centerIn: parent
-                                visible: photo.status !== Image.Ready
-                                text: "\uE719"
-                                font.family: Theme.iconFont
-                                font.pixelSize: 24
-                                color: Theme.textMuted
-                            }
-
-                            Image {
-                                id: photo
-                                anchors.fill: parent
-                                source: root.catalog.images[product.modelData.image] || ""
-                                sourceSize: Qt.size(128, 128)
-                                fillMode: Image.PreserveAspectFit
-                                asynchronous: true
-                            }
+                        ShopProductPhoto {
+                            Layout.preferredWidth: root.singleProduct ? 108 : 56
+                            Layout.preferredHeight: Layout.preferredWidth
+                            inset: Theme.space4
+                            decodeSize: root.singleProduct ? 256 : 128
+                            source: root.images[product.modelData.image] || ""
                         }
 
                         ColumnLayout {
@@ -89,7 +78,7 @@ AppDialog {
                                 textFormat: Text.PlainText
                                 color: Theme.text
                                 font.family: Theme.fontFamily
-                                font.pixelSize: TypeScale.section
+                                font.pixelSize: root.singleProduct ? TypeScale.section : TypeScale.body
                                 font.weight: Font.DemiBold
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 2
@@ -105,7 +94,7 @@ AppDialog {
                                 font.family: Theme.fontFamily
                                 font.pixelSize: TypeScale.body
                                 wrapMode: Text.Wrap
-                                maximumLineCount: 3
+                                maximumLineCount: root.singleProduct ? 3 : 1
                                 elide: Text.ElideRight
                             }
                         }
@@ -136,7 +125,7 @@ AppDialog {
         Layout.fillWidth: true
         text: root.linkFailed
             ? qsTr("Không mở được trình duyệt. Hãy thử lại.")
-            : qsTr("Nếu bạn mua qua các link này, HaizFlow có thể nhận hoa hồng. Cảm ơn bạn đã ủng hộ!")
+            : qsTr("HaizFlow có thể nhận hoa hồng khi bạn mua qua các link này.")
         textFormat: Text.PlainText
         color: root.linkFailed ? Theme.warning : Theme.textMuted
         font.family: Theme.fontFamily
@@ -144,11 +133,22 @@ AppDialog {
         wrapMode: Text.WordWrap
     }
 
-    footerActions: StudioButton {
-        id: closeAction
-        objectName: "tiktokShopCloseButton"
-        text: qsTr("Đóng")
-        variant: "primary"
-        onClicked: root.close()
-    }
+    footerActions: [
+        StudioButton {
+            objectName: "startupShopViewAllButton"
+            text: qsTr("Xem tất cả")
+            variant: "ghost"
+            onClicked: {
+                root.openDirectoryOnClose = true;
+                root.close();
+            }
+        },
+        StudioButton {
+            id: closeAction
+            objectName: "tiktokShopCloseButton"
+            text: qsTr("Đóng")
+            variant: "primary"
+            onClicked: root.close()
+        }
+    ]
 }

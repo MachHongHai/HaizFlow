@@ -183,7 +183,7 @@ def test_source_preview_reads_local_products_and_never_opens_links(tmp_path, mon
     assert app is not None
 
 
-@pytest.mark.parametrize("dismiss", ["escape", "close", "leave", "busy"])
+@pytest.mark.parametrize("dismiss", ["escape", "close", "leave", "busy", "view_all"])
 def test_qml_shop_modal_is_explicitly_dismissed_and_does_not_reopen(tmp_path, monkeypatch, dismiss):
     app = QGuiApplication.instance() or QGuiApplication([])
     controller = desktop.TikTokShopController(tmp_path / "shop.json")
@@ -203,6 +203,8 @@ ApplicationWindow {{
     property bool blocked: false
     property alias dialogVisible: offer.dialogVisible
     property alias clicks: underlying.clicks
+    property int directoryOpens: 0
+    property bool overlapped: false
     Button {{
         id: underlying
         property int clicks: 0
@@ -213,6 +215,10 @@ ApplicationWindow {{
         catalog: testCatalog
         startupPage: testWindow.onHome
         canOpen: !testWindow.blocked
+        onDirectoryRequested: {{
+            testWindow.overlapped = dialogVisible;
+            testWindow.directoryOpens += 1;
+        }}
     }}
 }}
 '''.encode(), QUrl())
@@ -226,7 +232,11 @@ ApplicationWindow {{
             window.setProperty("onHome", True)
         if dismiss == "busy":
             window.setProperty("blocked", True)
-        controller._products = [PRODUCT]
+        count = {"view_all": 6, "close": 3}.get(dismiss, 1)
+        controller._products = [
+            {**PRODUCT, "name": f"Món {i + 1}", "url": LINK if i == 0 else f"https://vt.tiktok.com/Zsample{i}/"}
+            for i in range(count)
+        ]
         controller.productsChanged.emit()
         if dismiss in ("leave", "busy"):
             window.setProperty("blocked", False)
@@ -243,7 +253,15 @@ ApplicationWindow {{
         QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=QPoint(8, 8))
         assert window.property("dialogVisible")
         assert not window.property("clicks")
-        close = window.findChild(QQuickItem, "tiktokShopCloseButton")
+        found = []
+        items = [window.contentItem()]
+        while items:
+            item = items.pop()
+            items.extend(item.childItems())
+            if item.objectName() == "startupShopProductRow":
+                found.append(item)
+        assert len(found) == count
+        close = window.findChild(QQuickItem, "startupShopViewAllButton" if dismiss == "view_all" else "tiktokShopCloseButton")
         assert close is not None
         if dismiss == "escape":
             QTest.keyClick(window, Qt.Key.Key_Escape)
@@ -251,6 +269,9 @@ ApplicationWindow {{
             center = close.mapToScene(close.boundingRect().center()).toPoint()
             QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=center)
         assert _wait_for(lambda: not window.property("dialogVisible"))
+        if dismiss == "view_all":
+            assert _wait_for(lambda: window.property("directoryOpens") == 1)
+            assert not window.property("overlapped")
         controller.productsChanged.emit()
         QTest.qWait(50)
         assert not window.property("dialogVisible")
@@ -267,3 +288,205 @@ def _wait_for(condition):
             return True
         QTest.qWait(15)
     return False
+
+
+def test_directory_uses_separate_endpoint_and_cache_without_startup_limit(tmp_path, monkeypatch):
+    entries = [{**PRODUCT, "url": f"https://vt.tiktok.com/Zexample{i}/"} for i in range(8)]
+    directory = {"version": 2, "enabled": True, "products": entries}
+    raw = json.dumps(directory).encode()
+    path = tmp_path / "directory.json"
+    with pytest.raises(ValueError):
+        shop.parse_catalog(raw)
+    with pytest.raises(ValueError):
+        shop.parse_catalog(json.dumps({**directory, "version": 1}).encode())
+
+    def download(url, limit, deadline):
+        assert url == shop.DIRECTORY_URL and limit == shop.MAX_DIRECTORY_JSON
+        return raw
+
+    monkeypatch.setattr(shop, "download", download)
+    assert shop.load_catalog(path, time.monotonic() + 1, directory=True) == directory
+    raw = b"bad"
+    assert shop.load_catalog(path, time.monotonic() + 1, directory=True) == directory
+    assert shop.cached_catalog(path, now=time.time()) is None
+
+
+def test_unpublished_directory_can_show_legacy_published_products(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+
+    requested = []
+
+    def open_request(self, req, *, timeout):
+        requested.append(req.full_url)
+        if req.full_url == shop.DIRECTORY_URL:
+            raise HTTPError(req.full_url, 404, "No directory", {}, io.BytesIO())
+        response = io.BytesIO(json.dumps(catalog()).encode())
+        response.status = 200
+        response.headers = {}
+        return response
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_request)
+    path = tmp_path / "directory.json"
+    assert shop.load_catalog(path, time.monotonic() + 1, directory=True) == catalog()
+    assert requested == [shop.DIRECTORY_URL, shop.CATALOG_URL]
+    assert not path.exists()
+
+
+def test_product_directory_qml_loads_only_when_opened_and_opens_right_product(tmp_path, monkeypatch):
+    app = QGuiApplication.instance() or QGuiApplication([])
+    calls = []
+    opened = []
+    rows = [
+        {**PRODUCT, "name": "Món %s" % i, "image": "", "url": f"https://vt.tiktok.com/Zexample{i}/"}
+        for i in range(8)
+    ]
+
+    def load(path, deadline, *, directory):
+        calls.append(directory)
+        return {"version": 2, "enabled": True, "products": rows}
+
+    monkeypatch.setattr(shop, "load_catalog", load)
+    monkeypatch.setattr(desktop.QDesktopServices, "openUrl", lambda url: opened.append(bytes(url.toEncoded())) or True)
+    controller = desktop.TikTokShopController(tmp_path / "directory.json", directory=True)
+    engine = QQmlEngine()
+    engine.rootContext().setContextProperty("testCatalog", controller)
+    component = QQmlComponent(engine)
+    component.setData(f'''
+import QtQuick
+import QtQuick.Controls
+import "{QML_DIR.as_uri()}"
+ApplicationWindow {{
+    width: 1120; height: 720; visible: true
+    property alias directoryOpen: pageLoader.active
+    Loader {{
+        id: pageLoader
+        anchors.fill: parent
+        active: false
+        sourceComponent: ProductDirectoryPage {{ catalog: testCatalog }}
+    }}
+}}
+'''.encode(), QUrl())
+    assert component.isReady(), [error.toString() for error in component.errors()]
+    window = component.create()
+    assert window is not None, [error.toString() for error in component.errors()]
+    try:
+        assert not calls
+        window.setProperty("directoryOpen", True)
+        assert _wait_for(lambda: len(controller.products) == 8)
+        assert calls == [True]
+        page = window.findChild(QQuickItem, "productDirectoryPage")
+        assert page is not None
+        assert page.property("contentWidth") <= 1120
+        assert controller.openProduct(7)
+        assert opened == [rows[7]["url"].encode("ascii")]
+        window.setProperty("directoryOpen", False)
+        window.setProperty("directoryOpen", True)
+        QTest.qWait(50)
+        assert calls == [True]
+    finally:
+        window.close()
+        controller.stop_refresh()
+        engine.deleteLater()
+        app.processEvents()
+
+
+def test_product_shop_is_a_dismissible_modal_over_the_current_workspace(tmp_path, monkeypatch):
+    app = QGuiApplication.instance() or QGuiApplication([])
+    opened = []
+    monkeypatch.setattr(desktop.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    catalog_controller = desktop.TikTokShopController(tmp_path / "directory.json", directory=True)
+    catalog_controller._started = time.monotonic()
+    catalog_controller._status = "ready"
+    catalog_controller._products = [
+        {**PRODUCT, "image": "", "name": f"Món {i + 1}", "url": f"https://vt.tiktok.com/Zsample{i}/"}
+        for i in range(15)
+    ]
+    engine = QQmlEngine()
+    engine.rootContext().setContextProperty("testCatalog", catalog_controller)
+    component = QQmlComponent(engine)
+    component.setData(f'''
+import QtQuick
+import QtQuick.Controls
+import "{QML_DIR.as_uri()}"
+ApplicationWindow {{
+    width: 1120; height: 720; visible: true
+    property alias showShop: launch.checked
+    property bool shopVisible: loader.status === Loader.Ready && loader.item.visible
+    property real shopWidth: shopVisible ? loader.item.width : 0
+    property real shopHeight: shopVisible ? loader.item.height : 0
+    property string currentWorkspace: "manual-workspace"
+    Button {{
+        id: launch
+        objectName: "openShopInTest"
+        checkable: true
+        onToggled: if (checked) loader.invoke("open", [])
+    }}
+    LazyDialogLoader {{
+        id: loader
+        sourceComponent: ProductShopDialog {{
+            catalog: testCatalog
+            onClosed: loader.release()
+        }}
+    }}
+}}
+'''.encode(), QUrl())
+    assert component.isReady(), [error.toString() for error in component.errors()]
+    window = component.create()
+    assert window is not None
+    try:
+        launch = window.findChild(QQuickItem, "openShopInTest")
+        assert launch is not None
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=launch.mapToScene(launch.boundingRect().center()).toPoint())
+        assert _wait_for(lambda: window.property("shopVisible"))
+        assert 1000 <= window.property("shopWidth") < window.width()
+        footer = window.findChild(QQuickItem, "productShopDisclosure")
+        page = window.findChild(QQuickItem, "productDirectoryPage")
+        assert footer is not None and footer.isVisible() and page is not None
+        pager_label = window.findChild(QQuickItem, "shopPageLabel")
+        assert pager_label.property("text") == "Trang 1 / 2"
+
+        def shown_cards():
+            pending = [page]
+            cards = []
+            while pending:
+                item = pending.pop()
+                pending.extend(item.childItems())
+                if item.objectName() == "directoryProductCard":
+                    cards.append(item)
+            return sorted(cards, key=lambda item: (item.mapToScene(QPoint(0, 0)).y(), item.mapToScene(QPoint(0, 0)).x()))
+
+        assert len(shown_cards()) == 12
+        assert _wait_for(lambda: page.property("contentHeight") > page.height() + 1)
+        full_height = window.property("shopHeight")
+        footer_position = footer.mapToScene(QPoint(0, 0))
+        view = page.property("contentItem")
+        view.setProperty("contentY", 200)
+        QTest.qWait(40)
+        assert view.property("contentY") > 0
+        assert footer.mapToScene(QPoint(0, 0)) == footer_position
+        assert footer_position.y() + footer.height() > window.height() - 72
+        next_page = window.findChild(QQuickItem, "shopNextPageButton")
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=next_page.mapToScene(next_page.boundingRect().center()).toPoint())
+        assert _wait_for(lambda: pager_label.property("text") == "Trang 2 / 2")
+        cards = shown_cards()
+        assert [card.property("name") for card in cards] == ["Món 13", "Món 14", "Món 15"]
+        assert abs(cards[0].width() - 208) <= 1
+        def centered():
+            left = cards[0].mapToItem(page, 0, 0).x()
+            right = cards[-1].mapToItem(page, cards[-1].width(), 0).x()
+            return abs((left + right) / 2 - page.property("availableWidth") / 2) <= 2
+
+        assert _wait_for(centered)
+        assert _wait_for(lambda: abs(page.height() - page.property("contentHeight")) <= 1)
+        assert window.property("shopHeight") < full_height
+        assert view.property("contentY") == view.property("originY")
+        product_button = cards[0].findChild(QQuickItem, "shopProductOpenButton")
+        QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=product_button.mapToScene(product_button.boundingRect().center()).toPoint())
+        assert opened == ["https://vt.tiktok.com/Zsample12/"]
+        QTest.keyClick(window, Qt.Key.Key_Escape)
+        assert _wait_for(lambda: not window.property("shopVisible"))
+        assert window.property("currentWorkspace") == "manual-workspace"
+    finally:
+        window.close()
+        engine.deleteLater()
+        app.processEvents()

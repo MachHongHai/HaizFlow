@@ -374,4 +374,5 @@ StackLayout {
         asynchronous: true
         sourceComponent: Component { MediaLibraryPage {} }
     }
+
 }

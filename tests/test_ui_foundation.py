@@ -49,6 +49,9 @@ assert QCoreApplication.translate('ProjectSetupDialog', 'Tạo dự án') == 'Cr
 assert QCoreApplication.translate('DownloadDestinationRow', 'Lưu vào') == 'Save to'
 assert QCoreApplication.translate('AppUpdatePopup', 'Thông tin chi tiết xem tại:') == 'More information:'
 assert QCoreApplication.translate('AppUpdatePopup', 'Có phiên bản mới.') == 'A new version is available.'
+assert QCoreApplication.translate('ManualWorkspace', 'Che phụ đề') == 'Hide source subtitles'
+assert QCoreApplication.translate('ManualStageInspector', 'Che phụ đề') == 'Hide source subtitles'
+assert QCoreApplication.translate('SubtitleTimeline', 'Che phụ đề') == 'Subtitle masking'
 """
         result = subprocess.run(
             [sys.executable, "-c", script],

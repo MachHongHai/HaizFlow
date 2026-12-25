@@ -8,13 +8,13 @@ from unittest.mock import Mock
 import pytest
 
 from haizflow.pipeline import manual_tools, process_video
-from haizflow.core.gemini_models import THINKING_LEVELS
+from haizflow.core.gemini_models import THINKING_LEVELS, model_options
 from haizflow.schemas.video import VideoConfig, VideoInfo
 from haizflow.services import batch_settings, gemini_context, gemini_translation, translation, video_export
 from haizflow.services.processing_resume import configuration_snapshot
 
 
-@pytest.mark.parametrize("model", list(gemini_translation.MODELS))
+@pytest.mark.parametrize("model", [row["value"] for row in model_options()])
 @pytest.mark.parametrize("style", list(gemini_context.STYLE_PROMPTS))
 def test_styles_control_language_instructions_not_sampling(model, style, monkeypatch):
     requests = []
@@ -55,7 +55,7 @@ def test_styles_control_language_instructions_not_sampling(model, style, monkeyp
     assert "translation_context_only" in context
 
 
-@pytest.mark.parametrize("model", list(gemini_translation.MODELS))
+@pytest.mark.parametrize("model", [row["value"] for row in model_options()])
 def test_default_lite_requests_remain_fast_and_use_default_sampling(model, monkeypatch):
     send = Mock(side_effect=RuntimeError("Captured without network"))
     monkeypatch.setattr(gemini_translation, "_open_request", send)

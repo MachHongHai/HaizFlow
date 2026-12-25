@@ -23,6 +23,13 @@ def local_preview_catalog(root: Path, *, frozen: bool) -> Path | None:
     return path if path.is_file() else None
 
 
+def local_preview_directory(catalog: Path | None) -> Path | None:
+    if catalog is None:
+        return None
+    path = catalog.with_name("tiktok-products.json")
+    return path if path.is_file() else catalog
+
+
 def _read_local(path: Path, limit: int) -> bytes:
     with path.open("rb") as file:
         data = file.read(limit + 1)
@@ -62,16 +69,66 @@ def _load_offer(path: Path, mailbox: SimpleQueue, started: float, preview: Path 
     mailbox.put(("done", None))
 
 
+def _load_directory(path: Path, mailbox: SimpleQueue, started: float, preview: Path | None) -> None:
+    try:
+        if preview is None:
+            catalog = shop.load_catalog(path, started + 4.0, directory=True)
+        elif preview.name == "tiktok-shop.json":
+            catalog = shop.parse_catalog(_read_local(preview, shop.MAX_JSON))
+        else:
+            catalog = shop.parse_catalog(_read_local(preview, shop.MAX_DIRECTORY_JSON), directory=True)
+    except (OSError, ValueError):
+        catalog = None
+    if catalog is None:
+        mailbox.put(("unavailable", None))
+        mailbox.put(("done", None))
+        return
+    products = catalog["products"] if catalog["enabled"] else []
+    mailbox.put(("products", products))
+    pending: SimpleQueue[str] = SimpleQueue()
+    names = {product["image"] for product in products if product["image"]}
+    for name in names:
+        pending.put(name)
+
+    def load_images() -> None:
+        while time.monotonic() < started + 18.0:
+            try:
+                name = pending.get_nowait()
+            except Empty:
+                return
+            try:
+                raw = (
+                    _read_local(preview.parent / "media" / name, shop.MAX_PHOTO)
+                    if preview is not None
+                    else shop.download(shop.CATALOG_ROOT + "media/" + name, shop.MAX_PHOTO, started + 18.0)
+                )
+                image = "data:image/jpeg;base64," + base64.b64encode(shop.thumbnail(raw)).decode("ascii")
+                mailbox.put(("image", (name, image)))
+            except (OSError, ValueError, SyntaxError, OverflowError):
+                continue
+
+    workers = [Thread(target=load_images, daemon=True) for _ in range(min(len(names), 4))]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    mailbox.put(("done", None))
+
+
 class TikTokShopController(QObject):
     productsChanged = Signal()
     imagesChanged = Signal()
+    statusChanged = Signal()
 
     def __init__(
-        self, cache_path: Path, parent: QObject | None = None, *, preview_catalog: Path | None = None
+        self, cache_path: Path, parent: QObject | None = None, *, preview_catalog: Path | None = None,
+        directory: bool = False,
     ) -> None:
         super().__init__(parent)
         self._cache_path = cache_path
         self._preview_catalog = preview_catalog
+        self._directory = directory
+        self._status = "idle"
         self._products: list[dict] = []
         self._images: dict[str, str] = {}
         self._mailbox: SimpleQueue = SimpleQueue()
@@ -88,18 +145,35 @@ class TikTokShopController(QObject):
     def images(self) -> dict[str, str]:
         return self._images
 
+    @Property(str, notify=statusChanged)
+    def status(self) -> str:
+        return self._status
+
+    def _set_status(self, status: str) -> None:
+        if self._status != status:
+            self._status = status
+            self.statusChanged.emit()
+
     @Slot()
     def start(self) -> None:
         if self._started is not None:
             return
         self._started = time.monotonic()
+        self._set_status("loading")
         Thread(
-            target=_load_offer,
+            target=_load_directory if self._directory else _load_offer,
             args=(self._cache_path, self._mailbox, self._started, self._preview_catalog),
             daemon=True,
             name="tiktok-shop-catalog",
         ).start()
         self._poll.start()
+
+    @Slot()
+    def retry(self) -> None:
+        if self._directory and self._status == "unavailable" and not self._poll.isActive():
+            self._started = None
+            self._mailbox = SimpleQueue()
+            self.start()
 
     @Slot()
     def stop_refresh(self) -> None:
@@ -109,23 +183,35 @@ class TikTokShopController(QObject):
         if self._started is None:
             return
         elapsed = time.monotonic() - self._started
-        if elapsed >= _OFFER_DURATION + _PHOTO_DURATION:
+        if elapsed >= (21.0 if self._directory else _OFFER_DURATION + _PHOTO_DURATION):
+            if self._status == "loading":
+                self._set_status("unavailable")
             self.stop_refresh()
             return
+        images_changed = False
         while True:
             try:
                 event, payload = self._mailbox.get_nowait()
             except Empty:
-                return
+                break
             if event == "done":
                 self.stop_refresh()
-                return
-            if event == "products" and elapsed < _OFFER_DURATION:
+                break
+            if event == "unavailable":
+                self._set_status("unavailable")
+            if event == "products" and (self._directory or elapsed < _OFFER_DURATION):
                 self._products = payload
+                self._set_status("ready")
                 self.productsChanged.emit()
             if event == "images" and self._products:
                 self._images = payload
-                self.imagesChanged.emit()
+                images_changed = True
+            if event == "image":
+                name, image = payload
+                self._images[name] = image
+                images_changed = True
+        if images_changed:
+            self.imagesChanged.emit()
 
     @Slot(int, result=bool)
     def openProduct(self, index: int) -> bool:

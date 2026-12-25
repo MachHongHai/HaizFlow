@@ -15,7 +15,15 @@ Item {
         PageHeader {
             Layout.fillWidth: true
             title: qsTr("Thư viện")
-            subtitle: qsTr("Ảnh, video và âm thanh dùng lại trong các dự án.")
+            StudioButton {
+                objectName: "libraryPageAdd"
+                text: qsTr("Thêm tệp")
+                iconName: "add"
+                leadingIconWithText: true
+                variant: "primary"
+                enabled: !browser.library.state
+                onClicked: browser.addFiles()
+            }
         }
 
         MediaLibraryBrowser {

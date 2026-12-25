@@ -55,8 +55,10 @@ class Backend(QObject):
         return "extra"
 
     @Slot(str, "QVariantMap", str, result=bool)
-    def updateOcrLayer(self, clip_id, region, mode):
-        self.calls.append(("layer", clip_id, dict(region), mode))
+    @Slot(str, "QVariantMap", str, int, result=bool)
+    def updateOcrLayer(self, clip_id, region, mode, time_ms=None):
+        self.calls.append(("layer", clip_id, dict(region), mode) if time_ms is None
+                          else ("point", clip_id, dict(region), mode, time_ms))
         return True
 
 
@@ -98,6 +100,11 @@ ApplicationWindow {{
         }}
         onOcrBlurPreviewed: (clipId, strength) => {{ previewStrength = strength; }}
         property var ocrRegionDraft: ({{x_percent: 15, y_percent: 55, width_percent: 60, height_percent: 15}})
+        property int ocrPointDraftTime: -1
+        property bool ocrComparisonEnabled: true
+        property bool ocrComparing: false
+        signal ocrCompareRequested()
+        onOcrCompareRequested: ocrComparing = !ocrComparing
         property bool editable: true
         property bool taskQueued: false
         property bool maskLayerEnabled: true
@@ -193,6 +200,20 @@ ApplicationWindow {{
         assert inspector.property("committedStrength") > 100
         assert inspector.property("strengthEdits") == 1
         assert inspector.property("previewStrength") == 0
+        button = window.findChild(QQuickItem, "ocrCompareButton")
+        assert button.isVisible()
+        button.clicked.emit()
+        assert inspector.property("ocrComparing")
+        before = len(backend.calls)
+        QQmlExpression(engine.rootContext(), inspector, '''
+            selectedOcrLayer = {clip_id: "extra", mode: "patch", motion_points: [{time_ms: 0}]};
+            ocrRegionDraft = {x_percent: 10, y_percent: 20, width_percent: 40, height_percent: 30};
+            ocrPointDraftTime = 1250;
+        ''').evaluate()
+        assert len(backend.calls) == before
+        panel.applyTreatment()
+        assert backend.calls[-1] == ("point", "extra", {"x_percent": 10, "y_percent": 20,
+                                                        "width_percent": 40, "height_percent": 30}, "patch", 1250)
         if directory := os.getenv("HAIZFLOW_UI_CAPTURE_DIR"):
             QTest.qWait(100)
             Path(directory).mkdir(parents=True, exist_ok=True)
@@ -314,6 +335,53 @@ Window {{
         assert widths() == [0, 2]
         overlay.setProperty("editing", False)
         assert widths() == [0, 0]
+    finally:
+        window.close()
+        window.deleteLater()
+        engine.deleteLater()
+        app.processEvents()
+
+
+def test_animated_mask_outline_interpolates_size_and_can_be_resized():
+    app = QGuiApplication.instance() or QGuiApplication([])
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(f'''import QtQuick
+import "{QML_DIR.as_uri()}"
+Window {{
+    width: 400; height: 300; visible: true
+    OcrLayersOverlay {{
+        id: overlay; objectName: "motionMask"; anchors.fill: parent
+        interactive: true; editing: true; selectedLayerId: "moving"; positionSeconds: 0.5
+        property var lastCommit: null
+        onRegionEdited: (id, region) => lastCommit = region
+        layers: [{{clip_id: "moving", enabled: true, start_ms: 0, duration_ms: 1500,
+            region: {{x_percent: 25, y_percent: 20, width_percent: 20, height_percent: 20}},
+            motion_points: [{{time_ms: 0, x_percent: 25, y_percent: 20, width_percent: 20, height_percent: 20}},
+                            {{time_ms: 1000, x_percent: 25, y_percent: 20, width_percent: 40, height_percent: 40}}]}}]
+    }}
+}}'''.encode(), QUrl())
+    assert component.isReady(), [error.toString() for error in component.errors()]
+    window = component.create()
+    assert window
+    try:
+        QTest.qWait(60)
+        overlay = window.findChild(QQuickItem, "motionMask")
+        box = next(child for layer in overlay.childItems() for canvas in layer.childItems()
+                   for child in canvas.childItems() if child.objectName() == "ocrRegionBox")
+        assert (box.width(), box.height()) == (120, 90)
+        handle = next(child for child in box.childItems() if child.objectName() == "subtitleBoxHandle_1_1")
+        assert handle.isVisible()
+        start = handle.mapToScene(handle.boundingRect().center()).toPoint()
+        target = start + QPoint(40, 30)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, target)
+        draft = overlay.property("lastCommit")
+        assert (draft.toVariant() if hasattr(draft, "toVariant") else draft) is None
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, target)
+        value = overlay.property("lastCommit")
+        assert (value.toVariant() if hasattr(value, "toVariant") else value) == {
+            "x_percent": 25, "y_percent": 20, "width_percent": 40, "height_percent": 40}
     finally:
         window.close()
         window.deleteLater()

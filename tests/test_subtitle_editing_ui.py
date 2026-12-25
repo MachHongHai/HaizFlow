@@ -1097,6 +1097,7 @@ property string clip: ""
 property real seekTime: -1
 property int moves: 0
 property int scrubs: 0
+property string deletedTrack: ""
 SubtitleTimeline {
     id: timeline
     anchors.fill: parent
@@ -1116,7 +1117,7 @@ SubtitleTimeline {
         {track_id: "result", name: "Kết quả", kind: "result", visible: true},
         {track_id: "source-video", name: "Video nguồn", kind: "source_video", visible: true},
         {track_id: "ocr-source", name: "Vùng nhận diện", kind: "ocr", visible: true},
-        {track_id: "manual-audio-a", name: "Nhạc mở đầu", kind: "music", visible: true},
+        {track_id: "manual-audio-a", name: "Nhạc mở đầu", kind: "music", visible: true, locked: true},
         {track_id: "manual-image-i", name: "Ảnh giới thiệu", kind: "overlay", visible: true},
         {track_id: "ocr-mask", name: "Lớp che 1", kind: "ocr", visible: true},
         {track_id: "manual-video-v", name: "Video chèn", kind: "overlay", visible: true},
@@ -1125,6 +1126,7 @@ SubtitleTimeline {
     editorClips: [
         {clip_id: "result-1", track_id: "result", kind: "result", duration_ms: 27000, enabled: true},
         {clip_id: "source-1", track_id: "source-video", kind: "video", duration_ms: 27000, enabled: true},
+        {clip_id: "ocr-primary", track_id: "ocr-source", kind: "ocr", duration_ms: 27000, enabled: true},
         {clip_id: "v", track_id: "manual-video-v", kind: "video", name: "Video chèn", start_ms: 1000,
             duration_ms: 9500, enabled: true},
         {clip_id: "i", track_id: "manual-image-i", kind: "image", name: "Ảnh giới thiệu", start_ms: 2000,
@@ -1142,6 +1144,7 @@ SubtitleTimeline {
     onSeekRequested: seconds => { root.seekTime = seconds; }
     onLayerOrderRequested: () => { root.moves += 1; }
     onScrubStarted: () => { root.scrubs += 1; }
+    onLayerDeleteRequested: id => { root.deletedTrack = id; }
 }
 ''')
 
@@ -1188,6 +1191,26 @@ SubtitleTimeline {
         QTest.qWait(40)
         if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
             self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-timeline.png")))
+
+        delete_action = "timelineDeleteLayerAction"
+        for entry in (video, image, mask, row("manual-audio-a")):
+            action = entry.findChild(QObject, delete_action)
+            self.assertFalse(action.property("collapsed"))
+            self.assertEqual(action.property("enabled"), entry != row("manual-audio-a"))
+        for entry in (source, audio, dialogue, row("ocr-source")):
+            self.assertTrue(entry.findChild(QObject, delete_action).property("collapsed"))
+
+        def click(item):
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint())
+
+        click(item("trackMenuButton", image))
+        QTest.qWait(80)
+        action = image.findChild(QQuickItem, delete_action)
+        self.assertTrue(action.isVisible())
+        click(action)
+        QTest.qWait(30)
+        self.assertEqual(window.property("deletedTrack"), "manual-image-i")
 
         playhead = item("timelinePlayhead")
         playhead_x = playhead.mapToScene(QPointF()).x()

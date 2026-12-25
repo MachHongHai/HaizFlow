@@ -5345,7 +5345,8 @@ class HaizFlowController(QObject):
         return queued
 
     @Slot(str, result="QVariantMap")
-    def manualVoiceConfiguration(self, segment_id: str):
+    @Slot(str, bool, result="QVariantMap")
+    def manualVoiceConfiguration(self, segment_id: str, include_edits: bool = False):
         """Describe the effective voice for one segment without changing state."""
         from haizflow.pipeline.manual_tools import published_voice_record
         from haizflow.services.subtitle_language import compatible_manual_voice
@@ -5361,6 +5362,7 @@ class HaizFlowController(QObject):
         global_provider, global_voice = compatible_manual_voice(language, video.tts_provider, video.tts_voice)
         provider, voice = compatible_manual_voice(language, override.get("provider") or global_provider,
                                                   override.get("voice") or global_voice)
+        published = published_voice_record(video, validate=False)
         return {
             "provider": provider,
             "voice": voice,
@@ -5369,8 +5371,23 @@ class HaizFlowController(QObject):
             "speakerMode": str(video.speaker_mode or "single"),
             "segmentOverride": bool(override),
             "segmentId": segment_key,
-            "hasPublishedVoice": bool(published_voice_record(video, validate=False)),
+            "hasPublishedVoice": bool(published),
+            **({"editedSegmentIds": self._manual_edited_voice_ids(video, published)} if include_edits else {}),
         }
+
+    def _manual_edited_voice_ids(self, video, record):
+        from haizflow.pipeline.manual_tools import published_voice_source_segments
+        from haizflow.services.manual_voice_scope import edited_ids
+
+        document = self._manual_editor_document.document_object
+        if (not document or document.video_id != video.video_id or self._manual_subtitles.video_id != video.video_id
+                or not any(clip.track_id == "voice" and not clip.enabled and clip.metadata.get("state") == "stale"
+                           for clip in document.clips)):
+            return []
+        published = published_voice_source_segments(video, record, validate=False) if record else []
+        outputs = (record or {}).get("resolved_outputs") or {}
+        return edited_ids(document, self._manual_subtitles.segments, published,
+                          {index for index in range(1, len(published) + 1) if outputs.get(f"clip_{index}")})
 
     @Slot(str, result=bool)
     def restartManualTool(self, tool_id):
@@ -5779,7 +5796,8 @@ class HaizFlowController(QObject):
         return self.addOcrLayer(mode, start_ms, live_blur=True)
 
     @Slot(str, "QVariantMap", str, result=bool)
-    def updateOcrLayer(self, clip_id, region, mode):
+    @Slot(str, "QVariantMap", str, int, result=bool)
+    def updateOcrLayer(self, clip_id, region, mode, point_time_ms=None):
         from haizflow.services.ocr_regions import normalize_region
 
         video = self._editor_video()
@@ -5794,6 +5812,12 @@ class HaizFlowController(QObject):
             clip = editor_documents.clip_by_id(document, clip_id)
             if (clip and clip.kind == "ocr" and not clip.metadata.get("primary_ocr")
                     and not self._editor_track_locked(document, clip.track_id)):
+                if point_time_ms is not None:
+                    if (clip.start_ms <= point_time_ms < clip.start_ms + clip.duration_ms
+                            and manual_automation.points(clip)):
+                        manual_automation.set_point(clip, point_time_ms, normalized)
+                        clip.metadata["removal_mode"] = mode
+                    return
                 clip.metadata = {**clip.metadata, "region": normalized, "removal_mode": mode, "pending": False}
                 clip.enabled = True
 
@@ -6865,7 +6889,8 @@ class HaizFlowController(QObject):
         return changed
 
     @Slot("QVariantList", bool, result=bool)
-    def removeClips(self, clip_ids, ripple: bool = False) -> bool:
+    @Slot("QVariantList", bool, bool, result=bool)
+    def removeClips(self, clip_ids, ripple: bool = False, include_linked: bool = True) -> bool:
         selected = {str(value) for value in (clip_ids or []) if str(value or "")}
         current = self._manual_editor_document.document_object
         if not selected or ripple or current is None:
@@ -6894,7 +6919,9 @@ class HaizFlowController(QObject):
 
         def remove(document):
             targets = [clip for clip in document.clips if clip.clip_id in selected]
-            targets = manual_timeline.linked_selection(document, targets)
+            # Row-header deletion is scoped to that layer, even on legacy linked clips.
+            if include_linked:
+                targets = manual_timeline.linked_selection(document, targets)
             if not targets or any(self._editor_track_locked(document, clip.track_id) for clip in targets):
                 return
             if any(clip.track_id in {"source-video", "overlays"} for clip in targets):
@@ -7034,6 +7061,7 @@ class HaizFlowController(QObject):
             second.metadata["segment_payload"] = {
                 "segment_id": second_segment_id, "revision": 0,
             }
+            original_text = subtitle.name
             subtitle.name = first_text
             subtitle.duration_ms = split_at - subtitle.start_ms
             subtitle.source_out_ms = subtitle.duration_ms
@@ -7046,8 +7074,7 @@ class HaizFlowController(QObject):
                 voice.name = first_text
                 voice.duration_ms = subtitle.duration_ms
                 voice.source_out_ms = voice.duration_ms
-                voice.enabled = False
-                voice.metadata.update(state="stale", text_revision=0)
+                editor_documents.invalidate_edited_voice(voice, original_text, first_text, 0)
             document.clips.extend([
                 second,
                 EditorClip(
@@ -7060,7 +7087,8 @@ class HaizFlowController(QObject):
                     duration_ms=second.duration_ms,
                     source_out_ms=second.duration_ms,
                     enabled=False,
-                    metadata={"state": "stale", "text_revision": 0},
+                    metadata={"state": "stale", "text_revision": 0,
+                              **({"voice_text_edited": True} if voice and voice.metadata.get("voice_text_edited") else {})},
                 ),
             ])
 
@@ -7081,6 +7109,7 @@ class HaizFlowController(QObject):
             if index < 0 or index + 1 >= len(subtitles):
                 return
             current, following = subtitles[index], subtitles[index + 1]
+            original_text = current.name
             current.name = (current.name.rstrip() + " " + following.name.lstrip()).strip()
             current.duration_ms = max(1, following.start_ms + following.duration_ms - current.start_ms)
             current.source_out_ms = current.duration_ms
@@ -7092,8 +7121,7 @@ class HaizFlowController(QObject):
                     clip.name = current.name
                     clip.duration_ms = current.duration_ms
                     clip.source_out_ms = clip.duration_ms
-                    clip.enabled = False
-                    clip.metadata.update(state="stale", text_revision=0)
+                    editor_documents.invalidate_edited_voice(clip, original_text, current.name, 0)
             document.clips = [clip for clip in document.clips if clip.clip_id not in removed_ids]
 
         return self._apply_editor_mutation("merge_subtitle", merge)
@@ -7662,10 +7690,7 @@ class HaizFlowController(QObject):
                 )
                 if voice is not None:
                     voice.name = updated
-                    voice.enabled = False
-                    voice.asset_id = ""
-                    voice.metadata["state"] = "stale"
-                    voice.metadata["text_revision"] = payload["revision"]
+                    editor_documents.invalidate_edited_voice(voice, source, updated, payload["revision"])
                 changed_count += 1
                 if not replace_all:
                     break

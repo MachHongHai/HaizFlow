@@ -15,8 +15,11 @@ from urllib.parse import urlsplit
 
 CATALOG_ROOT = "https://raw.githubusercontent.com/MachHongHai/HaizFlow/main/catalog/"
 CATALOG_URL = CATALOG_ROOT + "tiktok-shop.json"
+DIRECTORY_URL = CATALOG_ROOT + "tiktok-products.json"
 MAX_PRODUCTS = 6
+MAX_DIRECTORY_PRODUCTS = 40
 MAX_JSON = 24 * 1024
+MAX_DIRECTORY_JSON = 144 * 1024
 MAX_PHOTO = 192 * 1024
 MAX_CACHE_AGE = 24 * 60 * 60
 _PHOTO_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp)\Z")
@@ -26,6 +29,10 @@ _LINK_PATHS = {
     "shop.tiktok.com": r"/view/product/[0-9]+/?",
     "www.tiktok.com": r"/(?:t/[A-Za-z0-9_-]+|shop/p/(?:[A-Za-z0-9_%.-]+/)?[0-9]+)/?",
 }
+
+
+class _CatalogNotFound(OSError):
+    pass
 
 
 def valid_product_link(value: object) -> bool:
@@ -54,17 +61,19 @@ def _plain(value: object, limit: int, *, required: bool = False) -> str:
     return result
 
 
-def validate_catalog(value: object) -> dict:
+def validate_catalog(value: object, *, directory: bool = False) -> dict:
+    version = 2 if directory else 1
+    maximum = MAX_DIRECTORY_PRODUCTS if directory else MAX_PRODUCTS
     if (
         not isinstance(value, dict)
         or set(value) != {"version", "enabled", "products"}
         or type(value["version"]) is not int
-        or value["version"] != 1
+        or value["version"] != version
         or type(value["enabled"]) is not bool
         or not isinstance(value["products"], list)
-        or len(value["products"]) > MAX_PRODUCTS
+        or len(value["products"]) > maximum
     ):
-        raise ValueError("Danh sách không đúng định dạng hoặc có quá 6 sản phẩm.")
+        raise ValueError(f"Danh sách không đúng định dạng hoặc có quá {maximum} sản phẩm.")
 
     products = []
     seen = set()
@@ -90,7 +99,7 @@ def validate_catalog(value: object) -> dict:
             products.append({"name": name, "description": description, "url": link, "image": image})
         except ValueError as exc:
             raise ValueError(f"Sản phẩm {number}: {exc}") from exc
-    return {"version": 1, "enabled": value["enabled"], "products": products}
+    return {"version": version, "enabled": value["enabled"], "products": products}
 
 
 def _unique_pairs(pairs: list[tuple[str, object]]) -> dict:
@@ -107,10 +116,10 @@ def _decode_json(data: bytes) -> object:
         raise ValueError("Danh sách không đọc được.") from exc
 
 
-def parse_catalog(data: bytes) -> dict:
-    if len(data) > MAX_JSON:
+def parse_catalog(data: bytes, *, directory: bool = False) -> dict:
+    if len(data) > (MAX_DIRECTORY_JSON if directory else MAX_JSON):
         raise ValueError("Danh sách quá lớn.")
-    return validate_catalog(_decode_json(data))
+    return validate_catalog(_decode_json(data), directory=directory)
 
 
 def atomic_write(path: Path, data: bytes) -> None:
@@ -127,11 +136,12 @@ def atomic_write(path: Path, data: bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def cached_catalog(path: Path, *, now: float) -> dict | None:
+def cached_catalog(path: Path, *, now: float, directory: bool = False) -> dict | None:
+    limit = (MAX_DIRECTORY_JSON if directory else MAX_JSON) + 1024
     try:
         with path.open("rb") as file:
-            data = file.read(MAX_JSON + 1024 + 1)
-        if len(data) > MAX_JSON + 1024:
+            data = file.read(limit + 1)
+        if len(data) > limit:
             return None
         cache = _decode_json(data)
         if not isinstance(cache, dict):
@@ -143,7 +153,7 @@ def cached_catalog(path: Path, *, now: float) -> dict | None:
             or not 0 <= now - timestamp <= MAX_CACHE_AGE
         ):
             return None
-        return validate_catalog(cache.get("catalog"))
+        return validate_catalog(cache.get("catalog"), directory=directory)
     except (OSError, ValueError, OverflowError):
         return None
 
@@ -175,17 +185,30 @@ def download(url: str, limit: int, deadline: float) -> bytes:
                 data.extend(chunk)
     except HTTPError as exc:
         exc.close()
+        if exc.code == 404:
+            raise _CatalogNotFound("Catalog not found") from exc
         raise OSError("Catalog request failed") from exc
     except HTTPException as exc:
         raise OSError("Catalog request failed") from exc
     raise ValueError("Catalog response too large")
 
 
-def load_catalog(cache_path: Path, deadline: float) -> dict | None:
+def load_catalog(cache_path: Path, deadline: float, *, directory: bool = False) -> dict | None:
+    url, limit = (DIRECTORY_URL, MAX_DIRECTORY_JSON) if directory else (CATALOG_URL, MAX_JSON)
     try:
-        catalog = parse_catalog(download(CATALOG_URL, MAX_JSON, deadline))
+        catalog = parse_catalog(download(url, limit, deadline), directory=directory)
+    except _CatalogNotFound:
+        cached = cached_catalog(cache_path, now=time.time(), directory=directory)
+        if cached is not None or not directory:
+            return cached
+        # Before the first directory publication, show the public legacy selection
+        # rather than treating an unpublished directory as a network error.
+        try:
+            return parse_catalog(download(CATALOG_URL, MAX_JSON, deadline))
+        except (OSError, ValueError):
+            return None
     except (OSError, ValueError):
-        return cached_catalog(cache_path, now=time.time())
+        return cached_catalog(cache_path, now=time.time(), directory=directory)
 
     try:
         data = json.dumps({"fetched_at": time.time(), "catalog": catalog}, ensure_ascii=False)

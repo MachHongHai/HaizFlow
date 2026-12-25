@@ -77,6 +77,8 @@ Chọn giọng trước khi bấm **Tạo giọng**. Có thể nghe mẫu trư�
 
 Trong Thủ công, chọn phạm vi **Toàn bộ**, **Câu này** hoặc chọn một số câu trên timeline. **Câu này** theo câu đang chọn/vị trí đang xem; kiểm tra câu được đánh dấu trước khi chạy. Chỉ các câu trong phạm vi đó được tạo lại, những đoạn giọng còn hợp lệ khác được giữ nguyên.
 
+Nếu đã sửa lời của một câu từng có giọng, **Chọn câu đã sửa** trong cửa sổ Tạo giọng sẽ chọn sẵn các câu cần cập nhật. Có thể bỏ chọn từng câu rồi mới bấm **Tạo giọng**. Di chuyển thời gian của câu mà không đổi lời không đưa câu đó vào danh sách này.
+
 VieNeu dành cho tiếng Việt. Nếu câu còn ký tự không được hỗ trợ, chẳng hạn chữ Hán sót trong SRT nhập vào, hãy sửa phụ đề hoặc chọn model giọng khác phù hợp. Chỉ đổi nhãn ngôn ngữ không làm thay đổi nội dung câu.
 
 - **Giọng dựng sẵn:** dùng cùng một giọng cho các câu đã chọn.
@@ -150,15 +152,15 @@ Trong **Thủ công**, vào **Nguồn** để nhập hoặc thay video. Dự án
 
 Mở **… → Chất lượng xem trước…** nếu cần phát nhẹ hơn. Nhận dạng và xuất vẫn dùng video nguồn đầy đủ chất lượng.
 
-Timeline hiển thị video nguồn, phụ đề, giọng đọc và các lớp bổ sung. Bấm **Vùng phụ đề** để đến hàng tương ứng. Dùng **Vào / Ra** hoặc phím **I / O** để đánh dấu vùng. Bấm nút phát lặp hoặc mở menu **…** cạnh đó để xóa dấu, xuất vùng hay bỏ vùng khi xuất. Bấm thời gian bên phải để đi tới mốc cụ thể, hoặc bấm phần trăm zoom để thu vừa timeline.
+Timeline hiển thị video nguồn, phụ đề, giọng đọc và các lớp bổ sung. Bấm **Che phụ đề** để đến hàng tương ứng. Dùng **Vào / Ra** hoặc phím **I / O** để đánh dấu vùng. Bấm nút phát lặp hoặc mở menu **…** cạnh đó để xóa dấu, xuất vùng hay bỏ vùng khi xuất. Bấm thời gian bên phải để đi tới mốc cụ thể, hoặc bấm phần trăm zoom để thu vừa timeline.
 
 Nếu thiếu tệp ảnh, video chèn hoặc âm thanh, nhấp phải vào đoạn đó trên timeline rồi chọn **Tìm lại tệp…**.
 
 - **Mốc ghi chú:** Nhấn **M** hoặc bấm biểu tượng cờ để đặt tên cho mốc. Bấm cờ để tua tới đó, nhấp phải để sửa/xóa. Cờ không phải điểm chuyển động và không hiện trong video xuất.
 - **Tách tiếng video nguồn:** Với dự án một nguồn, nhấp phải video trên timeline → **Tách âm thanh**. Hàng mới giữ tiếng đang dùng ở đoạn đó và chỉnh được độc lập; đoạn hình không phát lại tiếng nhúng. Dữ liệu nhận dạng, phụ đề và giọng lồng không đổi. Lệnh không dùng được nếu hàng Âm thanh nguồn bị khóa, có fade hoặc không phủ hết đoạn chọn.
 - **Âm thanh thêm:** Trong **Thủ công → Âm thanh**, bấm **+** để thêm từ tệp, Thư viện hoặc liên kết tại đầu phát. Nếu chọn video từ tệp hoặc Thư viện, app chỉ chèn phần tiếng. Rê chuột lên loa đầu hàng để mở thanh âm lượng nếu có; bấm loa để tắt tiếng hàng. Muốn chỉnh riêng một đoạn, nhấp phải đoạn đó. Loa trên thanh công cụ timeline chỉ tắt tiếng xem trước.
-- **Vùng phụ đề** gom vùng nhận diện tự động và các vùng bạn thêm. Chọn **Giữ nguyên** cho vùng tự động nếu không muốn che hình. Để thêm vùng, chọn **+ → Thêm vùng phụ đề → Làm mờ** hoặc **Vá nền**; kéo mép trên timeline để chỉnh thời gian áp dụng. Với **Làm mờ**, kéo thanh **Độ mờ**; 100% là mức cũ. Thanh kéo đưa khung xem tới hiệu ứng ở **Kết quả** và tự lưu khi thả. Hiệu ứng xem trực tiếp cập nhật trong lúc kéo; nếu cần dựng lại preview, app cập nhật sau khi thả. Với **Vá nền**, đặt khung rồi bấm **Áp dụng**.
-- **Điểm âm lượng và điểm vùng che:** Chọn đoạn âm thanh chèn, bấm hình thoi, tua sang mốc khác trong đoạn rồi chỉnh âm lượng ở bảng **Âm thanh** hoặc thanh chỉnh nhanh của đoạn. Với vùng che, chỉnh kích thước trước (bấm **Áp dụng** nếu là Vá nền), đặt điểm đầu rồi tua sang mốc khác và kéo khung. Vùng động giữ nguyên kích thước; preview cập nhật khi thả. Kéo hình thoi trên đoạn để đổi mốc hoặc nhấp phải để xóa.
+- **Che phụ đề** gom vùng nhận diện tự động và các vùng bạn thêm. Chọn **Giữ nguyên** cho vùng tự động nếu không muốn che hình. Để thêm vùng, chọn **+ → Thêm vùng phụ đề → Làm mờ** hoặc **Vá nền**; kéo mép trên timeline để chỉnh thời gian áp dụng. Với **Làm mờ**, kéo thanh **Độ mờ**; 100% là mức cũ. Thanh kéo đưa khung xem tới hiệu ứng ở **Kết quả** và tự lưu khi thả. Hiệu ứng xem trực tiếp cập nhật trong lúc kéo; nếu cần dựng lại preview, app cập nhật sau khi thả. Với **Vá nền**, đặt khung rồi bấm **Áp dụng**.
+- **Điểm âm lượng và điểm vùng che:** Chọn đoạn âm thanh chèn, bấm hình thoi, tua sang mốc khác trong đoạn rồi chỉnh âm lượng ở bảng **Âm thanh** hoặc thanh chỉnh nhanh của đoạn. Với lớp che thêm, đặt điểm đầu rồi tua sang mốc khác và kéo hoặc đổi kích thước khung. Làm mờ lưu điểm khi thả; với Vá nền, bấm **Áp dụng** để lưu điểm tại mốc đang chỉnh. Bấm **So sánh trước / sau** để xem Nguồn và Kết quả tại cùng mốc. Kéo hình thoi để đổi mốc hoặc nhấp phải để xóa.
 
 Nếu chỉ cần âm thanh, chọn **Bản phối âm thanh · WAV** trong cửa sổ Xuất của dự án Thủ công. Tệp dùng phạm vi xuất, âm lượng và tốc độ đã chọn, không cần dựng video.
 

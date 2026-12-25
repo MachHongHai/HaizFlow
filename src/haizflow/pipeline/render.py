@@ -1457,7 +1457,7 @@ def _original_subtitle_removal_prefix(
     return _subtitle_blur_prefix(region, source_width, source_height, enable_expression, strength=strength)
 
 
-def _moving_mask_axis(points, field, length, extent, start):
+def _moving_mask_pixels(points, field, length, start, *, clock="t"):
     def position(point):
         # Use the same coordinate snap for cropping and overlaying in 4:2:0.
         return length * float(point[field]) / 100
@@ -1468,12 +1468,100 @@ def _moving_mask_axis(points, field, length, extent, start):
         if t1 <= t0:
             continue
         a, b = position(left), position(right)
-        expr = f"if(lt(t,{t1:.6f}),{a:.8f}+({b-a:.8f})*max(0,t-({t0:.6f}))/{t1-t0:.6f},{expr})"
+        expr = (f"if(lt({clock},{t1:.6f}),{a:.8f}+({b-a:.8f})*max(0,{clock}-({t0:.6f}))"
+                f"/{t1-t0:.6f},{expr})")
+    return expr
+
+
+def _moving_mask_axis(points, field, length, extent, start):
+    expr = _moving_mask_pixels(points, field, length, start)
     limit = (length - extent) // 2 * 2
     return f"2*floor(clip(({expr}),0,{limit})/2+0.5)"
 
 
+def _resizing_mask_prefix(layer, width, height, start, enable, mode):
+    """Filter a fixed-size tile and animate its exact inner rectangle per frame.
+
+    Crop/overlay pads must not reconfigure their dimensions mid-stream. Only
+    the grayscale alpha mask varies; both preview chunks and export use the
+    same geometry, normalized to even pixels for 4:2:0.
+    """
+    points, maximum = layer["motion_points"], layer["motion_size"]
+    width, height = width // 2 * 2, height // 2 * 2
+    mw, mh = (max(2, min(length, math.floor(length * maximum[axis] / 200 + 0.5) * 2))
+              for length, axis in ((width, "width_percent"), (height, "height_percent")))
+
+    def size(field, length):
+        return f"clip(2*floor(({_moving_mask_pixels(points, field, length, start)})/2+0.5),2,{length})"
+
+    def position(field, length, limit):
+        return f"clip(2*floor(({_moving_mask_pixels(points, field, length, start)})/2+0.5),0,{length}-({limit}))"
+
+    w, h = size("width_percent", width), size("height_percent", height)
+    x, y = position("x_percent", width, w), position("y_percent", height, h)
+    strength = normalized_blur_strength(layer.get("blur_strength"))
+    # Changing a later keyframe's size must not change the blur strength of
+    # earlier frames. Use the unanimated region as the strength reference.
+    reference_w, reference_h = (max(2, round(length * layer["region"][key] / 200) * 2)
+                                for length, key in ((width, "width_percent"), (height, "height_percent")))
+    pad = _subtitle_blur_padding(min(reference_w, reference_h), strength)
+    sw, sh = min(width, mw + 2 * pad), min(height, mh + 2 * pad)
+    sx, sy = f"clip(({x})-{pad},0,{width-sw})", f"clip(({y})-{pad},0,{height-sh})"
+
+    def alpha_axis(pixel, dimension, *, patch):
+        # A rectangular feather is min(horizontal, vertical). Evaluate the
+        # motion on two thin strips instead of per pixel of the whole tile.
+        feather = "max(2,min(8,min(ld(0),ld(1))*0.06))" if patch else "max(2,min(16,min(ld(0),ld(1))*0.08))"
+        weight = "ld(4)" if patch else "0.94+0.06*ld(4)"
+        expr = (f"st(0,{w});st(1,{h});st(2,{pixel});st(3,min(ld(2),ld({dimension})-1-ld(2)));"
+                f"if(gte(ld(3),0),st(4,min(1,ld(3)/({feather})));255*({weight}),0)")
+        return re.sub(r"\bt\b", "T", expr)
+
+    def alpha_tile(label, tw, th, dx, dy, enabled, *, patch=False):
+        horizontal = alpha_axis(dx, 0, patch=patch)
+        vertical = alpha_axis(dy, 1, patch=patch)
+        on = _filter_enable(enabled)
+        return (f"[{label}_mask_input]format=gray,split[{label}_rows][{label}_columns];"
+                f"[{label}_rows]crop=w={tw}:h=2:x=0:y=0,geq=lum='{horizontal}'{on},"
+                f"scale=w={tw}:h={th}:flags=neighbor[{label}_h];"
+                f"[{label}_columns]crop=w=2:h={th}:x=0:y=0,geq=lum='{vertical}'{on},"
+                f"scale=w={tw}:h={th}:flags=neighbor[{label}_v];"
+                f"[{label}_h][{label}_v]blend=all_mode=darken[{label}_mask];")
+
+    def blur_tile(source, enabled):
+        blur = _subtitle_blur_filter(reference_w, reference_h, strength, enable=enabled)
+        return (f"{source}crop=w={sw}:h={sh}:x='{sx}':y='{sy}',split=2[soft_pixels][soft_mask_input];"
+                f"[soft_pixels]{blur},format=yuv420p[blur_pixels];"
+                + alpha_tile("soft", sw, sh, f"X-(({x})-({sx}))", f"Y-(({y})-({sy}))", enabled)
+                + "[blur_pixels][soft_mask]alphamerge[soft];")
+
+    if str(mode).strip().lower() in {"patch", "inpaint"}:
+        gap = f"2*ceil(clip(({h})*0.08,2,12)/2)"
+        below = f"({height}-({h})-({y}))"
+        has_patch = f"gte(max(({y}),{below}),({h})+({gap}))"
+        patch_y = f"clip(if(gte(({y}),{below}),({y})-({h})-({gap}),({y})+({h})+({gap})),0,{height})"
+        patch_on, blur_on = f"({enable})*({has_patch})", f"({enable})*not({has_patch})"
+        # Extra canvas is outside the sampled rectangle and gets zero alpha.
+        patch_tile = (f"[patch_input]pad={width+mw}:{height+mh}:0:0,crop=w={mw}:h={mh}:x='{x}':y='{patch_y}',"
+                      "split=2[patch_color_input][patch_mask_input];[patch_color_input]format=yuv420p[patch_pixels];"
+                      + alpha_tile("patch", mw, mh, "X", "Y", patch_on, patch=True)
+                      + "[patch_pixels][patch_mask]alphamerge[patch];")
+        max_gap = 2 * math.ceil(max(2, min(12, mh * .08)) / 2)
+        if (height - mh) / 2 >= mh + max_gap:
+            return ("[0:v]split=2[base][patch_input];" + patch_tile
+                    + f"[base][patch]overlay=x='{x}':y='{y}':enable='{patch_on}'[source_without_original];")
+        return ("[0:v]split=3[base][patch_input][fallback];" + patch_tile
+                + blur_tile("[fallback]", blur_on)
+                + f"[base][patch]overlay=x='{x}':y='{y}':enable='{patch_on}'[patched];"
+                f"[patched][soft]overlay=x='{sx}':y='{sy}':enable='{blur_on}'[source_without_original];")
+
+    return ("[0:v]split=2[base][blur_input];" + blur_tile("[blur_input]", enable)
+            + f"[base][soft]overlay=x='{sx}':y='{sy}':enable='{enable}'[source_without_original];")
+
+
 def _moving_mask_prefix(layer, width, height, start, enable, mode):
+    if layer.get("motion_size"):
+        return _resizing_mask_prefix(layer, width, height, start, enable, mode)
     region = layer["region"]
     w = max(2, min(width // 2 * 2, round(width * region["width_percent"] / 200) * 2))
     h = max(2, min(height // 2 * 2, round(height * region["height_percent"] / 200) * 2))

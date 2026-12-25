@@ -8,12 +8,14 @@ import "EditorTimecode.js" as EditorTimecode
 
 Rectangle {
     id: root
+    objectName: "libraryPreview"
 
     property var media: ({})
     property string mediaDescription: ""
     property bool mediaEnabled: true
     property bool preload: false
     property bool playbackFailed: false
+    property alias headerActions: actions.data
     readonly property bool playable: media.kind === "video" || media.kind === "audio"
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
     readonly property int positionMs: Math.round(player.position)
@@ -48,20 +50,34 @@ Rectangle {
         spacing: Theme.space8
         RowLayout {
             Layout.fillWidth: true
-            Text {
+            Layout.preferredHeight: 42
+            spacing: Theme.space8
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: qsTr("Xem trước")
-                color: Theme.text
-                font.family: Theme.fontFamily
-                font.pixelSize: TypeScale.section
-                font.weight: Font.DemiBold
+                Layout.minimumWidth: 0
+                spacing: 2
+                Text {
+                    objectName: "libraryPreviewTitle"
+                    Layout.fillWidth: true
+                    text: root.media.id ? String(root.media.name || "") : qsTr("Xem trước")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: TypeScale.section
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: root.mediaDescription
+                    elide: Text.ElideRight
+                    color: Theme.textMuted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: TypeScale.label
+                }
             }
-            Text {
-                text: root.mediaDescription
-                color: Theme.textMuted
-                font.family: Theme.fontFamily
-                font.pixelSize: TypeScale.label
-            }
+            RowLayout { id: actions }
         }
 
         Rectangle {
@@ -96,14 +112,13 @@ Rectangle {
                 spacing: Theme.space8
                 Rectangle {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 68
-                    Layout.preferredHeight: 68
-                    radius: 34
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 44
+                    radius: Theme.radius
                     color: Theme.surfaceMuted
-                    border.color: Theme.outlineStrong
                     FluentIcon {
                         anchors.centerIn: parent
-                        iconSize: 30
+                        iconSize: Theme.iconLarge
                         name: !root.media.id ? "folder" : root.media.kind === "audio" ? "volume" : root.media.kind === "image" ? "image" : "video"
                         iconColor: Theme.textMuted
                     }
@@ -116,18 +131,6 @@ Rectangle {
                     font.pixelSize: TypeScale.label
                 }
             }
-        }
-
-        Text {
-            Layout.fillWidth: true
-            visible: !!root.media.id
-            text: String(root.media.name || "")
-            textFormat: Text.PlainText
-            elide: Text.ElideMiddle
-            color: Theme.text
-            font.family: Theme.fontFamily
-            font.pixelSize: TypeScale.control
-            font.weight: Font.DemiBold
         }
 
         MediaPlayer {

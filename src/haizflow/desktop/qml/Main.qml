@@ -41,6 +41,7 @@ ApplicationWindow {
     readonly property string routeLibrary: "media-library"
     property string currentRoute: routeHome
     property var startupShopCatalog: null
+    property var shopDirectory: null
     property string workspaceReturnRoute: routeHome
     property var routeHistory: [routeHome]
     property int routeHistoryIndex: 0
@@ -68,7 +69,7 @@ ApplicationWindow {
     readonly property bool routeCanGoBack: routeHistoryIndex > 0
     readonly property bool routeCanGoForward: routeHistoryIndex < routeHistory.length - 1
     readonly property bool projectWorkspaceVisible: currentRoute === routeSingleWorkspace || currentRoute === routeManualWorkspace || currentRoute === routeBatchWorkspace || currentRoute === routeBatchVideo || currentRoute === routeDownloadWorkspace || currentRoute === routePublishWorkspace
-    readonly property bool otherDialogVisible: settingsLeaveDialog.visible || lazyDialogVisible(projectSetupDialogLoader) || lazyDialogVisible(urlImportDialogLoader) || lazyDialogVisible(downloadProjectSourceDialogLoader) || lazyDialogVisible(batchSettingsDialogLoader) || lazyDialogVisible(translationReviewDialogLoader) || lazyDialogVisible(aboutDialogLoader) || lazyDialogVisible(copyrightDialogLoader) || appAlertDialog.visible || modelSetupOverlayLoader.active
+    readonly property bool otherDialogVisible: settingsLeaveDialog.visible || productShopLoader.active || lazyDialogVisible(projectSetupDialogLoader) || lazyDialogVisible(urlImportDialogLoader) || lazyDialogVisible(downloadProjectSourceDialogLoader) || lazyDialogVisible(batchSettingsDialogLoader) || lazyDialogVisible(translationReviewDialogLoader) || lazyDialogVisible(aboutDialogLoader) || lazyDialogVisible(copyrightDialogLoader) || appAlertDialog.visible || modelSetupOverlayLoader.active
     readonly property bool globalNavigationBlocked: otherDialogVisible || startupShopOffer.dialogVisible
     readonly property bool downloadCanGoBack: routeHost.downloadCanGoBack
     readonly property bool downloadCanGoForward: routeHost.downloadCanGoForward
@@ -302,6 +303,18 @@ ApplicationWindow {
         catalog: root.startupShopCatalog
         startupPage: root.currentRoute === root.routeHome
         canOpen: root.active && !root.otherDialogVisible && !appConfirmationDialog.visible
+        onDirectoryRequested: if (!root.globalNavigationBlocked) productShopLoader.invoke("open", [])
+    }
+
+    LazyDialogLoader {
+        id: productShopLoader
+        sourceComponent: ProductShopDialog {
+            catalog: root.shopDirectory
+            onClosed: {
+                productShopLoader.release();
+                appMenuBar.focusProductsButton();
+            }
+        }
     }
 
     LazyDialogLoader {
@@ -554,6 +567,7 @@ ApplicationWindow {
             canGoBack: root.canNavigateBack
             canGoForward: root.canNavigateForward
             editAvailable: root.editScopeAvailable
+            productsActive: productShopLoader.active
             canUndo: AppController.canUndoEdit
             canRedo: AppController.canRedoEdit
             onBackRequested: root.navigateBack()
@@ -582,6 +596,7 @@ ApplicationWindow {
                 projectSetupDialogLoader.invoke("openForType", ["publish"]);
             }
             onSettingsRequested: root.navigate(root.routeSettings)
+            onProductsRequested: if (!root.globalNavigationBlocked) productShopLoader.invoke("open", [])
             onApiKeysRequested: root.navigate(root.routeApiKeys)
             onPackagesRequested: root.navigate(root.routePackages)
             onMcpRequested: root.navigate(root.routeMcp)

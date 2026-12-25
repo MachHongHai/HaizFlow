@@ -190,8 +190,37 @@ def test_save_only_can_keep_silent_video_but_project_import_stays_strict():
     strict = video_download._download_format_selector("Instagram")
     save_only = video_download._download_format_selector("Instagram", require_audio=False)
     assert save_only.startswith(strict + "/")
-    assert strict.endswith("bestaudio[acodec!=none]")
-    assert save_only.endswith("/bestvideo[vcodec!=none]")
+    assert strict.endswith("/best*[vcodec!=?none][acodec!=?none]")
+    assert save_only.endswith("/best*[vcodec!=?none]")
+
+
+def test_single_mp4_with_unspecified_codecs_is_selected_but_audio_only_is_not():
+    from yt_dlp import YoutubeDL
+
+    streams = [{"format_id": "public-mp4", "ext": "mp4", "height": 480}]
+    audio_only = [{"format_id": "audio-only", "ext": "m4a", "vcodec": "none", "acodec": "aac"}]
+    video_only = [{"format_id": "silent", "ext": "mp4", "vcodec": "h264", "acodec": "none", "height": 480}]
+    with YoutubeDL({"quiet": True}) as downloader:
+        strict = downloader.build_format_selector(video_download._download_format_selector("Streamable"))
+        save_only = downloader.build_format_selector(video_download._download_format_selector("Streamable", require_audio=False))
+
+        def selected(select, formats):
+            return [row["format_id"] for row in select({"formats": formats, "has_merged_format": False,
+                                                       "incomplete_formats": False})]
+
+        assert selected(strict, streams) == ["public-mp4"]
+        assert selected(save_only, streams) == ["public-mp4"]
+        assert selected(strict, audio_only) == selected(save_only, audio_only) == []
+        assert selected(strict, video_only) == []
+        assert selected(save_only, video_only) == ["silent"]
+
+
+@pytest.mark.parametrize("message", ["Your IP address is blocked from accessing this post",
+                                     "Request is blocked by server (412), please wait and try later."])
+def test_explicit_platform_denial_is_reported_and_not_retried(message):
+    error = RuntimeError(message)
+    assert not video_download._is_retryable_download_error(error, "TikTok")
+    assert "giới hạn truy cập" in video_download._friendly_error(error)
 
 
 def test_facebook_channel_uses_page_reader_and_hydrates_before_reporting_ready():

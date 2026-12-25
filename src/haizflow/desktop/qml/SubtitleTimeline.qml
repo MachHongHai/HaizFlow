@@ -414,6 +414,13 @@ Rectangle {
         return track.kind === "ocr" && track.track_id !== "ocr-source";
     }
 
+    function deletableLayerClips(track) {
+        const id = String(track.track_id || "");
+        if (!(/^manual-(image|video|audio)-/.test(id) || addedMaskLayer(track) || id === "titles" || id === "music"))
+            return [];
+        return clipsByTrack[id] || [];
+    }
+
     function layerRows(predicate) {
         return extraTracks.filter(track => predicate(track) && trackLayout.positions[track.track_id] !== undefined)
             .map(track => ({id: String(track.track_id), y: trackLayout.positions[track.track_id], locked: Boolean(track.locked)}));
@@ -453,7 +460,7 @@ Rectangle {
         case "visual": return qsTr("Hình & chữ");
         case "dialogue": return qsTr("Lời thoại");
         case "audio": return qsTr("Âm thanh");
-        case "mask": return qsTr("Vùng phụ đề");
+        case "mask": return qsTr("Che phụ đề");
         default: return "";
         }
     }
@@ -1155,7 +1162,8 @@ Rectangle {
                                 : layerTrack.trackId === "result" ? "play"
                                 : kind === "music" || kind === "source_audio" ? "audio"
                                 : kind === "ocr" ? "hide" : "image"
-                            removableLayer: kind === "ocr" && layerTrack.trackId !== "ocr-source"
+                            removableLayer: root.quickActions && root.deletableLayerClips(layerTrack.modelData).length > 0
+                            layerDeleteEnabled: root.mediaCommandsEnabled
                             showLayerGrip: layerTrack.stackOrder >= 0
                                 && (!layerTrack.trackId.startsWith("manual-audio-") || layerTrack.stackRows.length > 1)
                             layerDragging: root.draggedLayerId === layerTrack.trackId
@@ -1514,6 +1522,7 @@ Rectangle {
                                         AppMenuItem {
                                             text: qsTr("Xóa lớp")
                                             iconGlyph: IconCatalog.glyph("delete")
+                                            enabled: root.mediaCommandsEnabled && !layerTrack.modelData.locked
                                             onTriggered: root.layerDeleteRequested(layerTrack.trackId)
                                         }
                                     }

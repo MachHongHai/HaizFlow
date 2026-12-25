@@ -15,20 +15,23 @@ APP = None
 class Host(QObject):
     selectedVideoChanged = Signal()
     selectedVideoId = Property(str, lambda _: "scope-video", constant=True)
+    selectedVideoSourceKey = Property(str, lambda _: "scope-video:0", constant=True)
     manualVoiceLanguage = Property(str, lambda _: "vi", constant=True)
     audioPreviewSource = Property(str, lambda _: "", constant=True)
     audioPreviewState = Property(str, lambda _: "idle", constant=True)
     ttsProvider = Property(str, lambda _: "edge", constant=True)
     ttsVoice = Property(str, lambda _: "vi-VN-HoaiMyNeural", constant=True)
     ttsProviderOptions = Property("QVariantList", lambda _: [{"provider": "edge", "label": "Edge TTS"}], constant=True)
-    manualSubtitleModel = Property("QVariantMap", lambda _: {"segments": [
+    manualSubtitleModel = Property("QVariantMap", lambda _: {"revision": 0, "segments": [
         {"segment_id": f"cue-{i}", "text": f"Cảm ơn mẹ, con đã hiểu rồi. Câu {i + 1}.",
          "start": i * 3.5, "end": i * 3.5 + 2.75}
         for i in range(25)]}, constant=True)
 
     @Slot(str, result="QVariantMap")
-    def manualVoiceConfiguration(self, segment_id):
-        return {"segmentId": segment_id, "hasPublishedVoice": True}
+    @Slot(str, bool, result="QVariantMap")
+    def manualVoiceConfiguration(self, segment_id, include_edits=False):
+        return {"segmentId": segment_id, "hasPublishedVoice": True,
+                "editedSegmentIds": ["cue-0", "cue-2"] if include_edits else []}
 
     @Slot(str, result="QVariantList")
     def manualVoiceOptionsForProvider(self, _provider):
@@ -40,7 +43,7 @@ class Host(QObject):
 
 
 @pytest.mark.parametrize("width,height", [(1440, 900), (760, 720)])
-@pytest.mark.parametrize("voice_scope", ["selection", "segment"])
+@pytest.mark.parametrize("voice_scope", ["selection", "segment", "edited"])
 def test_scope_dialog_footer_and_confirmation(width, height, voice_scope):
     global APP
     APP = QGuiApplication.instance() or QGuiApplication([])
@@ -65,12 +68,23 @@ def test_scope_dialog_footer_and_confirmation(width, height, voice_scope):
     dialog.confirmed.connect(lambda *args: confirmations.append(args))
     try:
         dialog.openForVoice(True, {"globalProvider": "edge", "globalVoice": "vi-VN-HoaiMyNeural",
-            "speakerMode": "single", "segmentId": "cue-4", "singleSentence": voice_scope == "segment"})
+            "speakerMode": "single", "segmentId": "cue-4", "singleSentence": voice_scope == "segment",
+            "editedSegmentIds": ["cue-0", "cue-2", "deleted-cue"] if voice_scope == "edited" else []})
         QTest.qWait(180)
         scope = dialog.findChild(QQuickItem, "manualVoiceScopePicker")
         assert scope.property("scope") == ("segment" if voice_scope == "segment" else "all")
-        scope.setProperty("scope", voice_scope)
-        scope.setProperty("selectedIds", ["cue-0", "cue-2"])
+        if voice_scope == "edited":
+            shortcut = dialog.findChild(QQuickItem, "manualVoiceSelectEdited")
+            assert shortcut.isVisible()
+            shortcut.clicked.emit()
+            assert not confirmations
+            assert scope.property("scope") == "selection"
+            ids = scope.property("selectedIds")
+            assert list(ids.toVariant() if hasattr(ids, "toVariant") else ids) == ["cue-0", "cue-2"]
+            scope.toggle("cue-2")
+        else:
+            scope.setProperty("scope", voice_scope)
+            scope.setProperty("selectedIds", ["cue-0", "cue-2"])
         if voice_scope == "segment":
             assert scope.findChild(QQuickItem, "manualVoiceCurrentCueText").property("text").endswith("Câu 5.")
             assert scope.findChild(QQuickItem, "manualVoiceCurrentCueTime").property("text") == "05  00:14.000 — 00:16.750"
@@ -85,12 +99,12 @@ def test_scope_dialog_footer_and_confirmation(width, height, voice_scope):
         button.clicked.emit()
         QTest.qWait(160)
         assert len(confirmations) == 1
-        assert confirmations[0][2] == voice_scope
+        assert confirmations[0][2] == ("selection" if voice_scope == "edited" else voice_scope)
         assert confirmations[0][3] == "cue-4"
         ids = confirmations[0][5]
         if hasattr(ids, "toVariant"):
             ids = ids.toVariant()
-        assert list(ids) == (["cue-4"] if voice_scope == "segment" else ["cue-0", "cue-2"])
+        assert list(ids) == ({"edited": ["cue-0"], "segment": ["cue-4"], "selection": ["cue-0", "cue-2"]}[voice_scope])
         assert not warnings, warnings
     finally:
         dialog.close()

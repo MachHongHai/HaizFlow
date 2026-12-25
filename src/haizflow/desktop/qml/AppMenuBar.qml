@@ -14,6 +14,7 @@ Rectangle {
     signal newDownloadProjectRequested
     signal newPublishProjectRequested
     signal settingsRequested
+    signal productsRequested
     signal apiKeysRequested
     signal packagesRequested
     signal mcpRequested
@@ -30,6 +31,8 @@ Rectangle {
     property bool editAvailable: false
     property bool canUndo: false
     property bool canRedo: false
+    property bool productsActive: false
+    function focusProductsButton() { productsButton.forceActiveFocus(Qt.OtherFocusReason); }
     property var updateController: AppController
     property bool helpWasOpenOnPress: false
 
@@ -111,6 +114,14 @@ Rectangle {
             text: qsTr("Cài đặt")
             onPressed: menuWasOpenOnPress = settingsMenu.visible
             onClicked: root.toggleMenu(settingsMenu, settingsButton, menuWasOpenOnPress)
+        }
+
+        TopBarMenuButton {
+            id: productsButton
+            objectName: "productsNavigationButton"
+            text: qsTr("Sản phẩm")
+            selected: root.productsActive
+            onClicked: root.productsRequested()
         }
 
         Item {

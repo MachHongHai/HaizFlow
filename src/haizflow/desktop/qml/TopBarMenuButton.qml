@@ -6,6 +6,7 @@ Button {
     id: root
 
     property bool menuWasOpenOnPress: false
+    property bool selected: false
 
     implicitHeight: 28
     leftPadding: 10
@@ -18,7 +19,7 @@ Button {
     contentItem: Text {
         text: root.text
         color: root.enabled
-            ? (root.hovered || root.down ? Theme.text : Theme.textMuted)
+            ? (root.hovered || root.down || root.selected ? Theme.text : Theme.textMuted)
             : Theme.textDisabled
         font.family: Theme.fontFamily
         font.pixelSize: Theme.caption
@@ -30,7 +31,7 @@ Button {
     background: Rectangle {
         radius: Theme.radiusSmall
         color: root.down ? Theme.windowCaptionPressed
-            : root.hovered || root.visualFocus ? Theme.windowCaptionHover : "transparent"
+            : root.hovered || root.visualFocus || root.selected ? Theme.windowCaptionHover : "transparent"
         border.width: 0
     }
 }

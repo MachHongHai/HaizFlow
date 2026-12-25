@@ -188,6 +188,7 @@ Module {
         Method { name: "addOcrLayer"; type: "string" }
         Method { name: "addManualMaskLayer"; type: "string"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "mode"; type: "string" } Parameter { name: "startMs"; type: "int" } }
         Method { name: "updateOcrLayer"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "region"; type: "QVariantMap" } Parameter { name: "mode"; type: "string" } }
+        Method { name: "updateOcrLayer"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "region"; type: "QVariantMap" } Parameter { name: "mode"; type: "string" } Parameter { name: "pointTimeMs"; type: "int" } }
         Method { name: "setOcrBlurStrength"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } Parameter { name: "strength"; type: "int" } }
         Method { name: "setOcrLayerRange"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "startMs"; type: "int" } Parameter { name: "endMs"; type: "int" } }
         Signal { name: "sourceReplacementRequested"; Parameter { name: "videoId"; type: "string" } }
@@ -213,6 +214,7 @@ Module {
         Method { name: "trimClip"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "edge"; type: "string" } Parameter { name: "timeMs"; type: "int" } }
         Method { name: "moveClip"; type: "bool"; Parameter { name: "clipId"; type: "string" } Parameter { name: "startMs"; type: "int" } Parameter { name: "trackId"; type: "string" } }
         Method { name: "removeClips"; type: "bool"; Parameter { name: "clipIds"; type: "QVariantList" } Parameter { name: "ripple"; type: "bool" } }
+        Method { name: "removeClips"; type: "bool"; Parameter { name: "clipIds"; type: "QVariantList" } Parameter { name: "ripple"; type: "bool" } Parameter { name: "includeLinked"; type: "bool" } }
         Method { name: "addOverlay"; type: "string"; Parameter { name: "kind"; type: "string" } Parameter { name: "source"; type: "string" } Parameter { name: "startMs"; type: "int" } }
         Method { name: "addOverlayFromAsset"; type: "string"; Parameter { name: "assetId"; type: "string" } Parameter { name: "startMs"; type: "int" } }
         Method { name: "addSubtitleSegment"; type: "string"; Parameter { name: "timeMs"; type: "int" } }
@@ -2221,6 +2223,12 @@ Module {
             name: "manualVoiceConfiguration"
             type: "QVariantMap"
             Parameter { name: "segment_id"; type: "QString" }
+        }
+        Method {
+            name: "manualVoiceConfiguration"
+            type: "QVariantMap"
+            Parameter { name: "segment_id"; type: "QString" }
+            Parameter { name: "include_edits"; type: "bool" }
         }
         Method {
             name: "configureAndRunManualVoice"

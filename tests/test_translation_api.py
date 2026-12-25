@@ -351,17 +351,25 @@ def test_data_collection_models_require_explicit_scoped_consent_before_sending(s
 
 
 @pytest.mark.parametrize("body_error", [False, True])
-def test_data_policy_404_is_not_misreported_as_a_retired_model_or_retried(store, monkeypatch, body_error):
-    body = {"error": {"code": 404, "message": "No endpoints found matching your data policy. PRIVATE",
+@pytest.mark.parametrize("status", [404, 503])
+def test_data_policy_error_is_not_misreported_as_a_retired_model_or_retried(store, monkeypatch, body_error, status):
+    body = {"error": {"code": status, "message": "No endpoints found matching your data policy. PRIVATE",
                       "metadata": {"raw": "PRIVATE"}}}
     choice = "api:" + connections.add("openrouter", "Free", "private", "vendor/new:free")
     send = Mock(return_value=body) if body_error else Mock(side_effect=error.HTTPError(
-        "https://private", 404, "PRIVATE", {}, io.BytesIO(json.dumps(body).encode())))
+        "https://private", status, "PRIVATE", {}, io.BytesIO(json.dumps(body).encode())))
     monkeypatch.setattr(api, "_json_request", send)
     with pytest.raises(RuntimeError, match="quyền thu thập dữ liệu") as caught:
         api.translate_texts(["Hello."], model=choice, source_language="en", target_language="vi", video_id="")
     assert "PRIVATE" not in str(caught.value) and "không có endpoint" not in str(caught.value)
+    assert "cấp quyền" not in str(caught.value)  # No consent button for this model.
     assert send.call_count == 1 and send.call_args.args[2]["provider"]["data_collection"] == "deny"
+
+
+def test_known_data_policy_model_points_to_its_existing_consent_choice():
+    message = api._model_error(404, {"provider": "openrouter", "model": "particle-ai/particle-1:free"},
+                               answer={"error": {"message": "No endpoints found matching your data policy"}})
+    assert "lựa chọn cấp quyền" in message
 
 
 def test_r1_batching_keeps_context_and_leaves_room_for_visible_translation(store, monkeypatch):

@@ -145,6 +145,7 @@ def main(*, smoke_test: bool = False) -> None:
 
     controller = None
     shop_catalog = None
+    shop_directory = None
     engine = None
     native_icon_handles: tuple[int, ...] = ()
     activation_pending = False
@@ -179,14 +180,19 @@ def main(*, smoke_test: bool = False) -> None:
         engine.addImportPath(str(qml_dir))
         if not smoke_test:
             from haizflow.core.paths import cache_dir, is_frozen, project_root
-            from haizflow.desktop.tiktok_shop_controller import TikTokShopController, local_preview_catalog
-
-            shop_catalog = TikTokShopController(
-                cache_dir() / "tiktok-shop" / "catalog.json",
-                app,
-                preview_catalog=local_preview_catalog(project_root(), frozen=is_frozen()),
+            from haizflow.desktop.tiktok_shop_controller import (
+                TikTokShopController, local_preview_catalog, local_preview_directory,
             )
-            engine.setInitialProperties({"startupShopCatalog": shop_catalog})
+
+            shop_preview = local_preview_catalog(project_root(), frozen=is_frozen())
+            shop_cache = cache_dir() / "tiktok-shop"
+            shop_catalog = TikTokShopController(
+                shop_cache / "catalog.json", app, preview_catalog=shop_preview,
+            )
+            shop_directory = TikTokShopController(
+                shop_cache / "directory.json", app, preview_catalog=local_preview_directory(shop_preview), directory=True,
+            )
+            engine.setInitialProperties({"startupShopCatalog": shop_catalog, "shopDirectory": shop_directory})
         engine.load(str(qml_dir / "Main.qml"))
         if not engine.rootObjects():
             detail = "\n".join(qml_errors[-8:]) or "Qt could not create the main window."
@@ -261,6 +267,8 @@ def main(*, smoke_test: bool = False) -> None:
     finally:
         if shop_catalog is not None:
             shop_catalog.stop_refresh()
+        if shop_directory is not None:
+            shop_directory.stop_refresh()
         if controller is not None:
             controller.shutdown()
         if coordinator is not None:

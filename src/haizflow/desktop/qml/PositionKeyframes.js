@@ -24,14 +24,14 @@ function valueAt(points, field, localMs, fallback) {
     if (!points || !points.length)
         return fallback;
     if (localMs <= points[0].time_ms)
-        return Number(points[0][field]);
+        return Number(points[0][field] ?? fallback);
     for (let i = 1; i < points.length; ++i) {
         const a = points[i - 1], b = points[i];
         if (b.time_ms >= localMs)
-            return Number(a[field]) + (Number(b[field]) - Number(a[field]))
+            return Number(a[field] ?? fallback) + (Number(b[field] ?? fallback) - Number(a[field] ?? fallback))
                 * (localMs - a.time_ms) / Math.max(1, b.time_ms - a.time_ms);
     }
-    return Number(points[points.length - 1][field]);
+    return Number(points[points.length - 1][field] ?? fallback);
 }
 
 function volumeAt(clip, absoluteMs) {
@@ -44,10 +44,10 @@ function maskRegionAt(layer, absoluteMs) {
     if (!layer.motion_points || !layer.motion_points.length)
         return region;
     const local = absoluteMs - Number(layer.start_ms || 0);
-    return Object.assign({}, region, {
-        x_percent: valueAt(layer.motion_points, "x_percent", local, region.x_percent),
-        y_percent: valueAt(layer.motion_points, "y_percent", local, region.y_percent)
-    });
+    const geometry = {};
+    for (const field of ["x_percent", "y_percent", "width_percent", "height_percent"])
+        geometry[field] = valueAt(layer.motion_points, field, local, region[field]);
+    return geometry;
 }
 
 function near(points, localMs) {
