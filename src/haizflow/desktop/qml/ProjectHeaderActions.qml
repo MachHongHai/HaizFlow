@@ -14,6 +14,10 @@ RowLayout {
     property bool videoFolderEnabled: true
     property bool showTechnicalLog: false
     property bool technicalLogEnabled: true
+    property bool showRerun: false
+    property bool rerunEnabled: false
+    property string videoKey: ""
+    property string menuVideoKey: ""
     property bool setupVisible: false
     property bool setupEnabled: true
     property bool showPreviousMainSubtitles: false
@@ -27,6 +31,7 @@ RowLayout {
     signal inputVideoRequested()
     signal videoFolderRequested()
     signal technicalLogRequested()
+    signal rerunRequested()
     signal setupRequested()
     signal previousMainSubtitlesRequested()
     signal previewQualityRequested()
@@ -60,7 +65,10 @@ RowLayout {
             y: parent.height + Theme.space4
             padding: Theme.space4
             closePolicy: Popup.CloseOnEscape | Popup.CloseOnReleaseOutside
-            onAboutToShow: root.menuProjectKey = root.projectKey
+            onAboutToShow: {
+                root.menuProjectKey = root.projectKey
+                root.menuVideoKey = root.videoKey
+            }
 
             background: Rectangle {
                 radius: Theme.radiusSmall
@@ -90,6 +98,17 @@ RowLayout {
                 iconGlyph: "\uE8B7"
                 enabled: root.projectFolderEnabled
                 onTriggered: root.projectFolderRequested()
+            }
+
+            AppMenuItem {
+                objectName: "autoRerunAction"
+                text: qsTr("Xử lý lại")
+                collapsed: !root.showRerun
+                enabled: root.rerunEnabled
+                onTriggered: {
+                    if (root.menuProjectKey === root.projectKey && root.menuVideoKey === root.videoKey)
+                        root.rerunRequested()
+                }
             }
 
             AppMenuItem {

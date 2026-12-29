@@ -177,7 +177,6 @@ Rectangle {
             Layout.maximumWidth: implicitWidth
             enabled: root.outputFormatEditable
             outputFormat: root.outputFormat
-            popup.width: Math.max(frameCombo.width, 220)
             onEdited: function(value) { root.outputFormatEdited(value); }
         }
         OutputSpeedButton {

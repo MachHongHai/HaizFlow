@@ -139,8 +139,9 @@ AppDialog {
             textFormat: Text.PlainText
         }
 
-        StudioIconButton {
-            iconName: root.previewPlaying ? "pause" : "play"
+        PreviewActionButton {
+            actionKind: "playback"
+            active: root.previewPlaying
             toolTipText: root.previewPlaying ? qsTr("Tạm dừng") : qsTr("Nghe thử")
             enabled: AppController.batchCount > 0
                 && AppController.audioPreviewState !== "preparing"

@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import unicodedata
 from math import ceil, floor
 from pathlib import Path
 
@@ -57,6 +59,89 @@ def _wrap_lines(draw: ImageDraw.ImageDraw, text: str, font, maximum_width: float
     return result or [""]
 
 
+_NUMBERED_TITLE = re.compile(r"(phần|tập|chương|part|episode|chapter)\s+([0-9]{1,5})(?![0-9])([\s:–—.\-].*)?", re.I)
+
+
+def _portrait_lines(draw, text, font, width):
+    """Break uninterrupted words too, without losing accents or content."""
+    lines = []
+    for line in _wrap_lines(draw, unicodedata.normalize("NFC", text), font, width):
+        chunk = ""
+        for letter in line:
+            if chunk and not unicodedata.combining(letter) and draw.textlength(chunk + letter, font=font) > width:
+                lines.append(chunk)
+                chunk = ""
+            chunk += letter
+        lines.append(chunk)
+    return "\n".join(lines)
+
+
+def _paint_portrait_card(text, style, width, height, design, font_path):
+    font_size = max(6, round(style.font_size))
+    frame_width = max(36, round(min(font_size * 2.55, width * .79)))
+    frame_height = round(frame_width * 1.46)
+    color = _rgba(style.text_color)
+    first, _, rest = str(text).strip().partition("\n")
+    numbered = _NUMBERED_TITLE.fullmatch(first.strip())
+    spacing = max(1, font_size // 18)
+    margin = max(2, font_size // 24)
+    image = Image.new("RGBA", (frame_width + 2 * margin, frame_height + 2 * margin))
+    draw = ImageDraw.Draw(image)
+
+    def font(size):
+        return ImageFont.truetype(str(font_path), max(6, round(size)))
+
+    def fit(value, start, room_width, room_height):
+        size = max(6, round(start))
+        face = font(size)
+        laid_out = _portrait_lines(draw, value, face, room_width)
+        bounds = draw.multiline_textbbox((0, 0), laid_out, font=face, spacing=spacing, align=style.alignment)
+        while size > 6 and (bounds[3] - bounds[1] > room_height or bounds[2] - bounds[0] > room_width):
+            size = max(6, size * 9 // 10)
+            face = font(size)
+            laid_out = _portrait_lines(draw, value, face, room_width)
+            bounds = draw.multiline_textbbox((0, 0), laid_out, font=face, spacing=spacing, align=style.alignment)
+        return (laid_out, face, bounds)
+
+    def place(spec, cy, ink, *, align="center"):
+        value, face, (left, top, right, bottom) = spec
+        box_x = (frame_width - right + left) / 2
+        if align == "left":
+            box_x = frame_width * .14
+        elif align == "right":
+            box_x = frame_width * .86 - right + left
+        draw.multiline_text((margin + box_x - left, margin + cy - (top + bottom) / 2), value,
+                            font=face, spacing=spacing, align=align, fill=ink)
+
+    if style.background_opacity_percent:
+        draw_card(image, design, (margin, margin, margin + frame_width, margin + frame_height),
+                  fill=_rgba(style.background_color, style.background_opacity_percent),
+                  opacity=style.background_opacity_percent, radius=max(0, round(style.background_radius)),
+                  padding=max(10, frame_width // 12))
+    rw = frame_width * .72
+    if numbered:
+        label, number, suffix = numbered.groups()
+        caption = "\n".join(part for part in ((suffix or "").lstrip(" :–—.-"), rest.strip()) if part)
+        label = label.upper()
+        place(fit(label, font_size * .37, rw, frame_height * .13), frame_height * .29, color)
+        # Keep a long number on one line; reduce its size instead of stacking digits.
+        digits = font(font_size * 1.24)
+        digits_width = draw.textlength(number, font=digits)
+        if digits_width > rw:
+            digits = font(digits.size * rw / digits_width * .97)
+        bounds = draw.textbbox((0, 0), number, font=digits)
+        place((number, digits, bounds), frame_height * (.54 if caption else .57), color)
+        if caption:
+            place(fit(caption, font_size * .44, rw, frame_height * .18), frame_height * .79, color,
+                  align=style.alignment)
+    else:
+        value = text.upper() if style.uppercase else text
+        place(fit(value, font_size * .84, rw, frame_height * .66), frame_height * .5, color,
+              align=style.alignment)
+    image.thumbnail((max(1, round(width * .94)), max(1, round(height * .84))), Image.Resampling.LANCZOS)
+    return image
+
+
 def paint_text_overlay(text: str, style: EditorTextStyle, reference_width: int,
                        reference_height: int, design: str = "") -> Image.Image:
     decorated = design in INTRO_TEMPLATES
@@ -65,6 +150,8 @@ def paint_text_overlay(text: str, style: EditorTextStyle, reference_width: int,
         style.font_weight >= 600,
         style.italic,
     )
+    if decorated and INTRO_TEMPLATES[design].get("group") == "tall":
+        return _paint_portrait_card(text, style, reference_width, reference_height, design, font_path)
     font = ImageFont.truetype(str(font_path), max(6, round(style.font_size)))
     scratch = Image.new("RGBA", (1, 1))
     draw = ImageDraw.Draw(scratch)

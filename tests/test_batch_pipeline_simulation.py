@@ -374,6 +374,60 @@ def test_batch_review_waits_for_approval_without_retranslating(simulation):
     assert simulation.calls[identifier, "translation"] == 1
 
 
+@pytest.mark.parametrize("kind", ["single", "batch"])
+def test_review_does_not_block_queue_and_srt_uses_render_clock(simulation, kind):
+    import srt
+    from haizflow.desktop.project_commands_controller import ProjectCommandsController
+    from haizflow.services.subtitle_export import auto_subtitles
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from haizflow.services import batch_feedback, batch_settings
+
+    mode = batch_settings.config_for({"workflowMode": "review"}).mode
+    identifier = simulation.create(project_type=kind, mode=mode, output_speed=2)
+    next_video = simulation.create()
+    idle = threading.Event()
+    queue = SerialProcessingQueue(simulation.run, on_idle=idle.set)
+    try:
+        assert queue.enqueue(identifier)
+        assert queue.enqueue(next_video)
+        assert idle.wait(40)
+    finally:
+        assert queue.shutdown(timeout_seconds=10)
+
+    waiting = video_store.get_video(identifier)
+    assert waiting.status == "awaiting_review"
+    assert simulation.calls[identifier, "voice"] == 0
+    assert_complete(next_video)
+    assert batch_feedback.results([waiting, video_store.get_video(next_video)])["awaitingReview"] == 1
+    source, translated, rendered = auto_subtitles(waiting)
+    assert source and translated and not rendered
+    draft = list(srt.parse(translated))
+    edits = [{"start": cue.start.total_seconds(), "end": cue.end.total_seconds(),
+              "text": "Đã duyệt" if idx == 0 else cue.content} for idx, cue in enumerate(draft)]
+    host = SimpleNamespace(_selected_video_id=identifier, _show_app_alert=Mock(),
+                           _enqueue_video=Mock(), selectedVideoChanged=Mock())
+    assert ProjectCommandsController(host).approve_translation_review(json.dumps(edits))
+    host._enqueue_video.assert_called_once_with(identifier)
+    done = simulation.run(identifier)
+    assert done.status == "done", done.error
+    assert simulation.calls[identifier, "translation"] == 1
+    original, result, rendered = auto_subtitles(done)
+    assert rendered and original == source
+    expected = list(srt.parse(Path(done.files["srt_output"]).read_text(encoding="utf-8")))
+    actual = list(srt.parse(result))
+    assert "Đã duyệt" in actual[0].content
+    assert [(cue.start.total_seconds(), cue.end.total_seconds()) for cue in actual] == pytest.approx(
+        [(cue.start.total_seconds() / 2, cue.end.total_seconds() / 2) for cue in expected], abs=.001)
+    changed = done.model_copy(update={"target_language": "ja"})
+    assert auto_subtitles(changed) == ("", "", False)
+    if kind == "batch":
+        changed = done.model_copy(update={"mode": "A"})
+        assert video_export.render_path(changed) == video_export.render_path(done)
+        assert auto_subtitles(changed) == (original, result, True)
+
+
 @pytest.mark.parametrize("mode", ["blur", "patch"])
 def test_batch_cover_uses_detected_region_in_real_renderer(simulation, mode):
     identifier = simulation.create(remove_original_subtitles=True, original_subtitle_removal_mode=mode)

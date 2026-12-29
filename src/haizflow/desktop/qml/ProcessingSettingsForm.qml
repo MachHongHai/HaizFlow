@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
 
@@ -6,12 +7,37 @@ GridLayout {
     id: root
 
     property bool editable: true
+    property bool musicEditable: editable
+    property bool extractingMusic: false
+    property bool compactWorkspace: false
+    property string workspaceOwner: ""
+    property string openSection: ""
+    onWorkspaceOwnerChanged: openSection = ""
+    readonly property string coverMode: removeOriginalSubtitles ? subtitleRemovalMode : "keep"
+    readonly property string musicName: backgroundMusicPath.split(/[\\/]/).pop() || ""
+    signal coverModeEdited(string mode)
+
+    function toggleSection(section) {
+        openSection = openSection === section ? "" : section
+    }
+
+    function optionLabel(options, key, value, fallback) {
+        for (let i = 0; i < options.length; ++i) {
+            if (options[i][key] === value)
+                return options[i].label || fallback
+        }
+        return fallback
+    }
     property string outputFormat: "keep_ratio"
     signal outputFormatEdited(string value)
     signal outputSpeedEdited(real value)
     property bool cpuOnly: false
     property bool hasSource: false
     property bool showCloneAction: false
+    property bool showReviewOption: false
+    property bool reviewEnabled: false
+    property bool reviewEditable: editable
+    signal reviewEdited(bool enabled)
     property bool showMusicPlaybackSettings: true
     property real availableHeight: 0
     readonly property real voiceSpacing: Math.max(Theme.space8, Math.min(Theme.space20,
@@ -71,32 +97,50 @@ GridLayout {
     signal backgroundMusicLibraryChosen(string path)
     signal backgroundMusicLinkRequested()
     signal backgroundMusicClearRequested()
+    signal backgroundMusicCancelRequested()
     signal backgroundMusicLoopEdited(bool value)
     signal audioDuckingEdited(bool value)
     signal audioDuckingReductionEdited(int value)
     signal watermarkKindEdited(string value)
     signal watermarkRequested()
 
-    columns: width >= 650 ? 2 : 1
+    columns: !compactWorkspace && width >= 650 ? 2 : 1
     columnSpacing: Theme.space20
-    rowSpacing: Theme.space16
+    rowSpacing: compactWorkspace ? 0 : Theme.space16
+
+    AutoSettingsHeader {
+        objectName: "autoVoiceSettingsHeader"
+        Layout.fillWidth: true
+        visible: root.compactWorkspace
+        text: qsTr("Dịch & giọng")
+        symbol: "\uE8C1"
+        expanded: root.openSection === "voice"
+        summary: qsTr("%1 · %2")
+            .arg(root.optionLabel(root.targetLanguageOptions, "code", root.targetLanguage, qsTr("Ngôn ngữ đích")))
+            .arg(root.speakerMode === "multiple" ? qsTr("Nhiều người nói")
+                : root.optionLabel(root.ttsVoiceOptions, "voice", root.ttsVoice, qsTr("Giọng mặc định")))
+        onClicked: root.toggleSection("voice")
+    }
 
     Item {
+        visible: !root.compactWorkspace || root.openSection === "voice"
         Layout.fillWidth: true
         Layout.fillHeight: root.columns === 2
         Layout.alignment: Qt.AlignTop
-        implicitHeight: voiceColumn.implicitHeight
+        implicitHeight: voiceColumn.implicitHeight + (root.compactWorkspace ? 2 * Theme.space12 : 0)
 
         ColumnLayout {
             id: voiceColumn
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.leftMargin: Theme.space4
-            anchors.rightMargin: Theme.space4
+            anchors.leftMargin: root.compactWorkspace ? Theme.space12 : Theme.space4
+            anchors.rightMargin: root.compactWorkspace ? Theme.space12 : Theme.space4
+            anchors.topMargin: root.compactWorkspace ? Theme.space12 : 0
             spacing: root.voiceSpacing
 
             Text {
+                visible: !root.compactWorkspace
                 text: qsTr("Ngôn ngữ và giọng")
                 color: Theme.text
                 font.pixelSize: Theme.body
@@ -104,10 +148,16 @@ GridLayout {
                 textFormat: Text.PlainText
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
+            Rectangle {
+                visible: !root.compactWorkspace
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: Theme.divider
+            }
 
             Text {
                 Layout.fillWidth: true
+                visible: !root.compactWorkspace
                 text: AppController.processingDevice === "gpu"
                 ? qsTr("Chế độ GPU: có thể chọn model GPU hoặc CPU.")
                     : qsTr("Chế độ CPU: model GPU chưa khả dụng. Đổi bộ xử lý trong Cài đặt → Chung để sử dụng GPU.")
@@ -176,6 +226,16 @@ GridLayout {
                 onSelected: function(code) { root.targetLanguageEdited(code) }
             }
 
+            StudioCheckBox {
+                objectName: "autoReviewBeforeVoice"
+                Layout.fillWidth: true
+                visible: root.showReviewOption
+                enabled: root.reviewEditable
+                checked: root.reviewEnabled
+                text: qsTr("Duyệt phụ đề trước khi tạo giọng")
+                onToggled: root.reviewEdited(checked)
+            }
+
             SettingLabel {
                 Layout.fillWidth: true
                 text: qsTr("Công cụ giọng đọc")
@@ -236,201 +296,346 @@ GridLayout {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.leftMargin: Theme.space4
-            anchors.rightMargin: Theme.space4
-            spacing: root.mediaSpacing
+            anchors.leftMargin: root.compactWorkspace ? 0 : Theme.space4
+            anchors.rightMargin: root.compactWorkspace ? 0 : Theme.space4
+            spacing: root.compactWorkspace ? 0 : root.mediaSpacing
 
-            Text {
-                text: qsTr("Hình ảnh và âm thanh")
-                color: Theme.text
-                font.pixelSize: Theme.body
-                font.weight: Font.DemiBold
-                textFormat: Text.PlainText
+            AutoSettingsHeader {
+                objectName: "autoVisualSettingsHeader"
+                Layout.fillWidth: true
+                visible: root.compactWorkspace
+                text: qsTr("Phụ đề & hình ảnh")
+                symbol: "\uE91B"
+                expanded: root.openSection === "visual"
+                summary: root.coverMode === "keep" ? qsTr("Giữ phụ đề gốc")
+                    : root.coverMode === "blur" ? qsTr("Làm mờ phụ đề gốc") : qsTr("Vá nền phụ đề gốc")
+                onClicked: root.toggleSection("visual")
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
-
-            OutputFrameSettings {
+            ColumnLayout {
+                id: visualBody
                 Layout.fillWidth: true
-                compact: true
-                editable: root.editable
-                outputFormat: root.outputFormat
-                showSpeed: true
-                outputSpeed: root.outputSpeed
-                onSpeedEdited: function(value) { root.outputSpeedEdited(value); }
-                onEdited: function(value) { root.outputFormatEdited(value); }
-            }
+                Layout.margins: root.compactWorkspace ? Theme.space12 : 0
+                visible: !root.compactWorkspace || root.openSection === "visual"
+                spacing: root.compactWorkspace ? Theme.space12 : root.mediaSpacing
 
-            RowLayout {
-                Layout.fillWidth: true
+                Text {
+                    visible: !root.compactWorkspace
+                    text: qsTr("Hình ảnh và âm thanh")
+                    color: Theme.text
+                    font.pixelSize: Theme.body
+                    font.weight: Font.DemiBold
+                    textFormat: Text.PlainText
+                }
+
+                Rectangle {
+                    visible: !root.compactWorkspace
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: Theme.divider
+                }
+
+                ColumnLayout {
+                    id: legacyOutput
+                    visible: !root.compactWorkspace
+                    Layout.fillWidth: true
+                }
+                OutputFrameSettings {
+                    parent: root.compactWorkspace ? compactOutput : legacyOutput
+                    Layout.fillWidth: true
+                    compact: !root.compactWorkspace
+                    editable: root.editable
+                    outputFormat: root.outputFormat
+                    showSpeed: true
+                    outputSpeed: root.outputSpeed
+                    onSpeedEdited: function(value) { root.outputSpeedEdited(value); }
+                    onEdited: function(value) { root.outputFormatEdited(value); }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !root.compactWorkspace
+                    SettingLabel {
+                        Layout.fillWidth: true
+                        text: qsTr("Phụ đề gốc")
+                    }
+                    StudioButton {
+                        objectName: root.compactWorkspace ? "" : "sourceCoverButton"
+                        text: qsTr("Chỉnh vùng che")
+                        enabled: root.editable && root.hasSource && root.removeOriginalSubtitles
+                        onClicked: root.sourceCoverRequested()
+                    }
+                    StudioButton {
+                        text: qsTr("Chỉnh phụ đề")
+                        enabled: root.editable && root.hasSource
+                        onClicked: root.subtitleLayoutRequested()
+                    }
+                }
+                SegmentedControl {
+                    Layout.fillWidth: true
+                    visible: !root.compactWorkspace
+                    Layout.preferredHeight: 38
+                    enabled: root.editable
+                    currentValue: root.removeOriginalSubtitles ? "remove" : "keep"
+                    options: [
+                        { "label": qsTr("Che phụ đề gốc"), "value": "remove" },
+                        { "label": qsTr("Giữ nguyên video gốc"), "value": "keep" }
+                    ]
+                    onActivated: function(value) { root.removeOriginalSubtitlesEdited(value === "remove") }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !root.compactWorkspace && root.removeOriginalSubtitles
+                    spacing: Theme.space8
+                    SettingLabel {
+                        text: qsTr("Cách xóa")
+                        helpText: qsTr("Làm mờ làm nhòe chữ được nhận diện. Vá nền dùng vùng ảnh sạch lân cận để lấp chữ.")
+                    }
+                    SegmentedControl {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        enabled: root.editable
+                        currentValue: root.subtitleRemovalMode
+                        options: [
+                            { "label": qsTr("Làm mờ"), "value": "blur" },
+                            { "label": qsTr("Vá nền lân cận"), "value": "patch" }
+                        ]
+                        onActivated: function(value) { root.subtitleRemovalModeEdited(value) }
+                    }
+                }
+
                 SettingLabel {
                     Layout.fillWidth: true
-                    text: qsTr("Phụ đề gốc")
+                    visible: root.compactWorkspace
+                    text: qsTr("Che phụ đề gốc")
+                }
+                Loader {
+                    Layout.fillWidth: true
+                    visible: root.compactWorkspace
+                    active: root.compactWorkspace && root.openSection === "visual"
+                    sourceComponent: SubtitleCoverPicker {
+                        enabled: root.editable
+                        currentMode: root.coverMode
+                        onModeSelected: mode => {
+                            if (mode !== root.coverMode)
+                                root.coverModeEdited(mode)
+                        }
+                    }
                 }
                 StudioButton {
-                    objectName: "sourceCoverButton"
+                    objectName: root.compactWorkspace ? "sourceCoverButton" : ""
+                    Layout.fillWidth: true
+                    visible: root.compactWorkspace && root.removeOriginalSubtitles
+                    enabled: root.editable && root.hasSource
                     text: qsTr("Chỉnh vùng che")
-                    enabled: root.editable && root.hasSource && root.removeOriginalSubtitles
                     onClicked: root.sourceCoverRequested()
                 }
-                StudioButton {
-                    text: qsTr("Chỉnh phụ đề")
-                    enabled: root.editable && root.hasSource
-                    onClicked: root.subtitleLayoutRequested()
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.compactWorkspace
+                    SettingLabel {
+                        Layout.fillWidth: true
+                        text: qsTr("Phụ đề mới")
+                    }
+                    StudioButton {
+                        text: qsTr("Chỉnh kiểu chữ")
+                        enabled: root.editable && root.hasSource
+                        onClicked: root.subtitleLayoutRequested()
+                    }
+                }
+                ColumnLayout {
+                    id: compactOutput
+                    visible: root.compactWorkspace
+                    Layout.fillWidth: true
                 }
             }
-            SegmentedControl {
+
+            Rectangle {
+                visible: !root.compactWorkspace
                 Layout.fillWidth: true
-                Layout.preferredHeight: 38
-                enabled: root.editable
-                currentValue: root.removeOriginalSubtitles ? "remove" : "keep"
-                options: [
-                    { "label": qsTr("Che phụ đề gốc"), "value": "remove" },
-                    { "label": qsTr("Giữ nguyên video gốc"), "value": "keep" }
-                ]
-                onActivated: function(value) { root.removeOriginalSubtitlesEdited(value === "remove") }
+                Layout.preferredHeight: 1
+                color: Theme.divider
             }
 
-            RowLayout {
+            AutoSettingsHeader {
+                objectName: "autoAudioSettingsHeader"
                 Layout.fillWidth: true
-                visible: root.removeOriginalSubtitles
-                spacing: Theme.space8
+                visible: root.compactWorkspace
+                text: qsTr("Âm thanh")
+                symbol: "\uE767"
+                expanded: root.openSection === "audio"
+                summary: root.musicName.length > 0
+                    ? qsTr("%1 · Có nhạc nền").arg(root.enableAudioSeparation ? qsTr("Tách giọng") : qsTr("Giữ âm thanh gốc"))
+                    : root.enableAudioSeparation ? qsTr("Tách giọng") : qsTr("Giữ âm thanh gốc")
+                onClicked: root.toggleSection("audio")
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.margins: root.compactWorkspace ? Theme.space12 : 0
+                visible: !root.compactWorkspace || root.openSection === "audio"
+                spacing: root.compactWorkspace ? Theme.space12 : root.mediaSpacing
                 SettingLabel {
-                    text: qsTr("Cách xóa")
-                    helpText: qsTr("Làm mờ làm nhòe chữ được nhận diện. Vá nền dùng vùng ảnh sạch lân cận để lấp chữ.")
-                }
-                SegmentedControl {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 38
-                    enabled: root.editable
-                    currentValue: root.subtitleRemovalMode
-                    options: [
-                        { "label": qsTr("Làm mờ"), "value": "blur" },
-                        { "label": qsTr("Vá nền lân cận"), "value": "patch" }
-                    ]
-                    onActivated: function(value) { root.subtitleRemovalModeEdited(value) }
+                    text: qsTr("Nguồn âm thanh")
                 }
-            }
-
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
-
-            SettingLabel {
-                Layout.fillWidth: true
-                text: qsTr("Nguồn âm thanh")
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.space8
-                SegmentedControl {
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 38
-                    enabled: root.editable
-                    currentValue: root.enableAudioSeparation ? "separated" : "original"
-                    options: [
-                        { "label": qsTr("Giữ âm thanh gốc"), "value": "original" },
-                        { "label": qsTr("Tách giọng"), "value": "separated" }
-                    ]
-                    onActivated: function(value) { root.audioSeparationEdited(value === "separated") }
+                    spacing: Theme.space8
+                    SegmentedControl {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        enabled: root.editable
+                        currentValue: root.enableAudioSeparation ? "separated" : "original"
+                        options: [
+                            { "label": qsTr("Giữ âm thanh gốc"), "value": "original" },
+                            { "label": qsTr("Tách giọng"), "value": "separated" }
+                        ]
+                        onActivated: function(value) { root.audioSeparationEdited(value === "separated") }
+                    }
+                    StudioButton {
+                        visible: !root.compactWorkspace
+                        text: qsTr("Âm lượng")
+                        variant: "secondary"
+                        compact: true
+                        enabled: root.editable
+                        onClicked: root.audioMixRequested()
+                    }
                 }
                 StudioButton {
-                    text: qsTr("Âm lượng")
-                    variant: "secondary"
-                    compact: true
-                    enabled: root.editable
+                    Layout.fillWidth: true
+                    visible: root.compactWorkspace
+                    text: qsTr("Chỉnh âm lượng")
+                    iconName: "volume"
+                    leadingIconWithText: true
+                    enabled: root.editable && root.hasSource
                     onClicked: root.audioMixRequested()
                 }
-            }
-            Text {
-                Layout.fillWidth: true
-                visible: root.cpuOnly && root.enableAudioSeparation
-                text: qsTr("Tách âm sẽ chậm hơn khi chạy bằng CPU")
-                color: Theme.warning
-                font.pixelSize: Theme.label
-                wrapMode: Text.WordWrap
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.space8
-                SettingLabel {
-                    Layout.fillWidth: true
-                    text: qsTr("Nhạc nền")
-                }
-                StudioButton { text: qsTr("Tệp"); enabled: root.editable; onClicked: root.backgroundMusicFileRequested() }
-                MediaLibraryButton { usage: "audio"; enabled: root.editable; onMediaChosen: path => root.backgroundMusicLibraryChosen(path) }
-                StudioButton { text: qsTr("Liên kết"); enabled: root.editable; onClicked: root.backgroundMusicLinkRequested() }
-                StudioIconButton {
-                    visible: root.backgroundMusicPath.length > 0
-                    iconName: "delete"
-                    toolTipText: qsTr("Bỏ nhạc nền")
-                    enabled: root.editable
-                    onClicked: root.backgroundMusicClearRequested()
-                }
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: root.backgroundMusicPath.length > 0 ? root.backgroundMusicPath : qsTr("Chưa có nhạc nền")
-                color: root.backgroundMusicPath.length > 0 ? Theme.text : Theme.textMuted
-                font.pixelSize: Theme.label
-                elide: Text.ElideMiddle
-            }
-
-            MusicPlaybackSettings {
-                Layout.fillWidth: true
-                compact: root.availableHeight < 580
-                visible: root.showMusicPlaybackSettings
-                editable: root.editable
-                hasMusic: root.backgroundMusicPath.length > 0
-                loopMusic: root.backgroundMusicLoop
-                ducking: root.audioDuckingEnabled
-                reductionDb: root.audioDuckingReductionDb
-                onLoopEdited: function(value) { root.backgroundMusicLoopEdited(value) }
-                onDuckingEdited: function(value) { root.audioDuckingEdited(value) }
-                onReductionEdited: function(value) { root.audioDuckingReductionEdited(value) }
-                onMusicRequired: AppController.appAlertRequested(qsTr("Nhạc nền"), qsTr("Hãy nhập nhạc nền trước."), "info")
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                SettingLabel {
-                    Layout.fillWidth: true
-                    text: qsTr("Watermark")
-                }
-                StudioButton {
-                    objectName: "autoWatermarkEditButton"
-                    text: qsTr("Chỉnh sửa")
-                    enabled: root.editable
-                    onClicked: root.watermarkRequested()
-                }
-            }
-            SegmentedControl {
-                Layout.fillWidth: true
-                enabled: root.editable
-                currentValue: root.watermarkKind
-                options: [
-                    { "label": qsTr("Chữ"), "value": "text" },
-                    { "label": qsTr("Ảnh"), "value": "image" },
-                    { "label": qsTr("Video"), "value": "video" }
-                ]
-                onActivated: function(value) { root.watermarkKindEdited(value) }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.space8
                 Text {
                     Layout.fillWidth: true
-                    text: root.watermarkKind === "image"
-                        ? (root.watermarkImagePath.length > 0 ? qsTr("Ảnh watermark") : qsTr("Chưa chọn ảnh"))
-                        : root.watermarkKind === "video"
-                            ? (root.watermarkVideoPath.length > 0 ? qsTr("Video watermark") : qsTr("Chưa chọn video"))
-                            : (root.watermarkText.length > 0 ? root.watermarkText : qsTr("Không có watermark"))
-                    color: (root.watermarkKind === "image" && root.watermarkImagePath.length > 0)
-                        || (root.watermarkKind === "video" && root.watermarkVideoPath.length > 0)
-                        || (root.watermarkKind === "text" && root.watermarkText.length > 0)
-                        ? Theme.text : Theme.textMuted
+                    visible: root.cpuOnly && root.enableAudioSeparation
+                    text: qsTr("Tách âm sẽ chậm hơn khi chạy bằng CPU")
+                    color: Theme.warning
                     font.pixelSize: Theme.label
-                    elide: Text.ElideRight
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.space8
+                    SettingLabel {
+                        Layout.fillWidth: true
+                        text: qsTr("Nhạc nền")
+                    }
+                    StudioButton { visible: !root.compactWorkspace; text: qsTr("Tệp"); enabled: root.editable; onClicked: root.backgroundMusicFileRequested() }
+                    MediaLibraryButton { visible: !root.compactWorkspace; usage: "audio"; enabled: root.editable; onMediaChosen: path => root.backgroundMusicLibraryChosen(path) }
+                    StudioButton { visible: !root.compactWorkspace; text: qsTr("Liên kết"); enabled: root.editable; onClicked: root.backgroundMusicLinkRequested() }
+                    AutoMusicButton {
+                        visible: root.compactWorkspace
+                        enabled: root.musicEditable
+                        hasMusic: root.musicName.length > 0
+                        ownerKey: root.workspaceOwner
+                        onFileRequested: root.backgroundMusicFileRequested()
+                        onLibraryChosen: path => root.backgroundMusicLibraryChosen(path)
+                        onLinkRequested: root.backgroundMusicLinkRequested()
+                    }
+                    StudioIconButton {
+                        visible: root.backgroundMusicPath.length > 0
+                        iconName: "delete"
+                        toolTipText: qsTr("Bỏ nhạc nền")
+                        enabled: root.musicEditable
+                        onClicked: root.backgroundMusicClearRequested()
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.extractingMusic
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Đang lấy âm thanh từ video…")
+                        color: Theme.textMuted
+                        font.pixelSize: Theme.caption
+                        wrapMode: Text.Wrap
+                    }
+                    StudioButton {
+                        text: qsTr("Hủy")
+                        onClicked: root.backgroundMusicCancelRequested()
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: !root.compactWorkspace || root.musicName.length > 0
+                    text: root.backgroundMusicPath.length > 0
+                        ? (root.compactWorkspace ? root.musicName : root.backgroundMusicPath) : qsTr("Chưa có nhạc nền")
+                    color: root.backgroundMusicPath.length > 0 ? Theme.text : Theme.textMuted
+                    font.pixelSize: Theme.label
+                    elide: Text.ElideMiddle
+                }
+
+                MusicPlaybackSettings {
+                    Layout.fillWidth: true
+                    compact: root.availableHeight < 580
+                    visible: root.showMusicPlaybackSettings && (!root.compactWorkspace || root.musicName.length > 0)
+                    editable: root.editable
+                    hasMusic: root.backgroundMusicPath.length > 0
+                    loopMusic: root.backgroundMusicLoop
+                    ducking: root.audioDuckingEnabled
+                    reductionDb: root.audioDuckingReductionDb
+                    onLoopEdited: function(value) { root.backgroundMusicLoopEdited(value) }
+                    onDuckingEdited: function(value) { root.audioDuckingEdited(value) }
+                    onReductionEdited: function(value) { root.audioDuckingReductionEdited(value) }
+                    onMusicRequired: AppController.appAlertRequested(qsTr("Nhạc nền"), qsTr("Hãy nhập nhạc nền trước."), "info")
+                }
+            }
+
+            ColumnLayout {
+                parent: root.compactWorkspace ? visualBody : mediaColumn
+                Layout.fillWidth: true
+                spacing: root.mediaSpacing
+                RowLayout {
+                    Layout.fillWidth: true
+                    SettingLabel {
+                        Layout.fillWidth: true
+                        text: qsTr("Watermark")
+                    }
+                    StudioButton {
+                        objectName: "autoWatermarkEditButton"
+                        text: qsTr("Chỉnh sửa")
+                        enabled: root.editable
+                        onClicked: root.watermarkRequested()
+                    }
+                }
+                SegmentedControl {
+                    Layout.fillWidth: true
+                    enabled: root.editable
+                    currentValue: root.watermarkKind
+                    options: [
+                        { "label": qsTr("Chữ"), "value": "text" },
+                        { "label": qsTr("Ảnh"), "value": "image" },
+                        { "label": qsTr("Video"), "value": "video" }
+                    ]
+                    onActivated: function(value) { root.watermarkKindEdited(value) }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.space8
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.watermarkKind === "image"
+                            ? (root.watermarkImagePath.length > 0 ? qsTr("Ảnh watermark") : qsTr("Chưa chọn ảnh"))
+                            : root.watermarkKind === "video"
+                                ? (root.watermarkVideoPath.length > 0 ? qsTr("Video watermark") : qsTr("Chưa chọn video"))
+                                : (root.watermarkText.length > 0 ? root.watermarkText : qsTr("Không có watermark"))
+                        color: (root.watermarkKind === "image" && root.watermarkImagePath.length > 0)
+                            || (root.watermarkKind === "video" && root.watermarkVideoPath.length > 0)
+                            || (root.watermarkKind === "text" && root.watermarkText.length > 0)
+                            ? Theme.text : Theme.textMuted
+                        font.pixelSize: Theme.label
+                        elide: Text.ElideRight
+                    }
                 }
             }
         }

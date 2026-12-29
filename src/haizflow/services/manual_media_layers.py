@@ -63,6 +63,14 @@ def has_audio(clip) -> bool:
         clip.metadata.get("has_audio", False) and not clip.metadata.get("audio_detached")))
 
 
+def extract_audio_stream(source, destination, cancel, *, timeout=600):
+    """Extract the first audio stream to a local lossless file, with no picture."""
+    _run_media([_binary("ffmpeg"), "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+                "-format_whitelist", ",".join(sorted(VIDEO_CONTAINERS)),
+                "-i", str(source), "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-c:a", "flac",
+                "-abort_on", "empty_output_stream", "-f", "flac", str(destination)], cancel, timeout=timeout)
+
+
 def _extract_editor_audio(video_id, source, duration, cancel):
     asset_id = editor_documents.new_id("asset")
     directory = Path(video_store.get_video_dir(video_id)) / "input" / "editor_assets"
@@ -70,9 +78,7 @@ def _extract_editor_audio(video_id, source, duration, cancel):
     destination = directory / f"{asset_id}.flac"
     temporary = destination.with_suffix(".part")
     try:
-        _run_media([_binary("ffmpeg"), "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
-                    "-i", str(source), "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-c:a", "flac",
-                    "-f", "flac", str(temporary)], cancel, timeout=max(30, min(600, duration / 2)))
+        extract_audio_stream(source, temporary, cancel, timeout=max(30, min(600, duration / 2)))
         actual_duration = float(_run_media([_binary("ffprobe"), "-v", "error", "-protocol_whitelist", "file",
             "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(temporary)], cancel))
         if not math.isfinite(actual_duration) or actual_duration < MIN_DURATION / 1000:
@@ -124,7 +130,7 @@ def add_audio(document, asset, start_ms):
     length = min(duration - start, asset.duration_ms)
     track_id = AUDIO_PREFIX + uuid4().hex
     document.assets.append(asset)
-    order = max((track.order for track in layers), default=59) + 1
+    order = max(59, max((track.order for track in audio_stack(document)), default=59)) + 1
     document.tracks.append(EditorTrack(track_id=track_id, kind="music", name=asset.name, order=order))
     document.clips.append(EditorClip(clip_id=track_id, asset_id=asset.asset_id, track_id=track_id,
         kind="audio", name=asset.name, start_ms=start, duration_ms=length, source_out_ms=length,
@@ -132,9 +138,15 @@ def add_audio(document, asset, start_ms):
     return track_id
 
 
+def audio_stack(document):
+    occupied = {clip.track_id for clip in document.clips if clip.kind == "audio"}
+    return sorted((track for track in document.tracks if track.track_id in occupied
+                   and (track.track_id.startswith(AUDIO_PREFIX) or track.track_id in {"source-audio", "music"})),
+                  key=lambda track: (track.order, track.track_id))
+
+
 def move_audio_track(document, track_id, anchor_id, before):
-    rows = sorted((track for track in document.tracks if track.track_id.startswith(AUDIO_PREFIX)),
-                  key=lambda track: track.order)
+    rows = audio_stack(document)
     indices = {track.track_id: index for index, track in enumerate(rows)}
     if track_id == anchor_id or track_id not in indices or anchor_id not in indices:
         return
@@ -142,10 +154,10 @@ def move_audio_track(document, track_id, anchor_id, before):
     destination = anchor + int(not before) - int(source < anchor)
     if source == destination or any(row.locked for row in rows[min(source, destination):max(source, destination) + 1]):
         return
-    first = rows[0].order
+    orders = sorted(row.order for row in rows)
     rows.insert(destination, rows.pop(source))
-    for index, row in enumerate(rows):
-        row.order = first + index
+    for row, position in zip(rows, orders, strict=True):
+        row.order = position
 
 
 def audio_layers(document):

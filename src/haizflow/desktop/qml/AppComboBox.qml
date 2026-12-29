@@ -10,6 +10,7 @@ ComboBox {
 
     property string logoRole: ""
     property var logoModel: []
+    property Component popupHeader: null
     implicitHeight: UiMetrics.controlHeight
     leftPadding: 12
     rightPadding: 38
@@ -110,6 +111,7 @@ ComboBox {
 
             clip: true
             model: root.delegateModel
+            header: root.popupHeader
             // Include count in the binding so replacing an async model also
             // clamps/restores keyboard highlight and scroll position.
             currentIndex: root.highlightedIndex

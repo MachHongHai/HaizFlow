@@ -14,6 +14,7 @@ FloatingToolDialog {
     toolSubtitle: qsTr("Cài đặt mặc định cho mọi video trong dự án")
 
     property string baselineSettings: ""
+    property bool draftReviewBeforeVoice: false
     property string draftTargetLanguage: "vi"
     property string draftSpeechRecognitionModel: "small"
     property string draftTranslationModel: "auto"
@@ -127,6 +128,7 @@ FloatingToolDialog {
 
     function loadDraft() {
         const settings = AppController.batchSettings()
+        draftReviewBeforeVoice = settings.workflowMode === "review";
         openedProjectKey = AppController.projectKey;
         previewSources = AppController.batchPreviewSources();
         const selected = previewSources.findIndex(item => item.videoId === AppController.selectedVideoId);
@@ -190,8 +192,8 @@ FloatingToolDialog {
 
     function currentDraft() {
         return {
-            "workflowMode": "A",
             "targetLanguage": draftTargetLanguage,
+            "workflowMode": draftReviewBeforeVoice ? "review" : "A",
             "speechRecognitionModel": draftSpeechRecognitionModel,
             "translationModel": draftTranslationModel,
             "translationReasoningEffort": draftTranslationReasoningEffort,
@@ -354,6 +356,9 @@ FloatingToolDialog {
                 hasSource: root.previewSources.length > 0
                 showCloneAction: true
                 showMusicPlaybackSettings: true
+                showReviewOption: true
+                reviewEnabled: root.draftReviewBeforeVoice
+                onReviewEdited: enabled => root.draftReviewBeforeVoice = enabled
                 speechRecognitionModel: root.draftSpeechRecognitionModel
                 translationModel: root.draftTranslationModel
                 translationReasoningEffort: root.draftTranslationReasoningEffort

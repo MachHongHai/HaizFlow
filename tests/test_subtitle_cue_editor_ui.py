@@ -520,6 +520,64 @@ SubtitleEditorWorkspace {
             QTest.qWait(40)
             window.grabWindow().save(str(Path(preview) / "subtitle-auto-workspace.png"))
 
+    def test_full_review_dialog_with_sample_timing_and_footer(self):
+        self.engine.rootContext().setContextProperty(
+            "reviewExamplePoster", QUrl.fromLocalFile(str(QML_DIR / "illustrations/output-frame-keep_ratio.jpg")))
+        review_backend = QQmlComponent(self.engine)
+        review_backend.setData('''import QtQuick
+QtObject {
+    property string projectType: "single"
+    property string selectedVideoId: "review-sample"
+    property string selectedFileName: "Video mẫu.mp4"
+    property url selectedInputSource: ""
+    property url videoThumbnailSource: reviewExamplePoster
+    property var reviewPreviewMedia: ({})
+    property var manualEditorDocumentModel: ({})
+    property string editorPreviewAudioSource: ""
+    property string editorPreviewSource: ""
+    property real editorPreviewStart: 0
+    property real editorPreviewDuration: 0
+    property real editorPreviewProgress: 0
+    property bool editorPreviewBusy: false
+    property string editorPreviewStage: "ready"
+    signal editorPreviewChanged()
+    signal selectedVideoChanged()
+    function requestEditorPreview(segments, position) {}
+    function releaseEditorPreview() {}
+    function saveTranslationReviewDraft(segments) {}
+    property var reviewSegments: [
+        { start: 0.05, end: 2.45, text: "Hôm nay mình muốn kể một câu chuyện." },
+        { start: 2.5, end: 5.4, text: "Mọi chuyện bắt đầu vào một buổi sáng." },
+        { start: 5.55, end: 8.7, text: "Lúc đó, mình chưa biết phải bắt đầu từ đâu." },
+        { start: 8.8, end: 11.9, text: "Rồi mình quyết định thử một cách khác." },
+        { start: 12, end: 14.4, text: "Cứ làm từng chút một." },
+        { start: 14.5, end: 18.1, text: "Điều đó đã thay đổi mọi thứ." },
+        { start: 18.3, end: 21.8, text: "Đây là những gì mình học được." }
+    ]
+}
+'''.encode(), QUrl())
+        self.assertTrue(review_backend.isReady(), [err.toString() for err in review_backend.errors()])
+        self.review_backend = review_backend.create()
+        self.engine.rootContext().setContextProperty("AppController", self.review_backend)
+        window = self.create_window('''
+TranslationReviewDialog { id: review; Component.onCompleted: open() }
+''', width=1440, height=900)
+        QTest.qWait(220)
+        for width, height in ((1120, 720), (1440, 900)):
+            window.resize(width, height)
+            QTest.qWait(80)
+            editor = self.child("autoSubtitleTextInput")
+            cue_list = self.child("subtitleCueView")
+            zoom = self.child("timelineZoomInButton")
+            self.assertGreater(editor.height(), 70)
+            self.assertGreater(cue_list.height(), 50)
+            self.assertLess(zoom.mapToScene(QPointF(0, zoom.height())).y(), height)
+        self.assertEqual(editor.property("text"), "Hôm nay mình muốn kể một câu chuyện.")
+        if preview := os.environ.get("HAIZFLOW_UI_PREVIEWS"):
+            self.assertTrue(window.grabWindow().save(str(Path(preview) / "duyet-phu-de-dev.png")))
+        self.evaluate("review.close()")
+        QTest.qWait(180)
+
 
 def test_subtitle_cue_editor_in_isolated_process():
     result = subprocess.run([sys.executable, str(Path(__file__).resolve())],

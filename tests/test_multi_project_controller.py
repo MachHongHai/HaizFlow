@@ -512,10 +512,11 @@ class MultiProjectControllerTests(unittest.TestCase):
 
     def test_start_batch_preserves_each_video_saved_settings(self):
         first = SimpleNamespace(video_id="video-vi", status="pending", target_language="vi")
-        second = SimpleNamespace(video_id="video-en", status="pending", target_language="en")
-        videos = {first.video_id: first, second.video_id: second}
+        second = SimpleNamespace(video_id="video-en", status="pending", target_language="en", mode="review")
+        waiting = SimpleNamespace(video_id="video-review", status="awaiting_review", target_language="vi", mode="review")
+        videos = {video.video_id: video for video in (first, second, waiting)}
         host = SimpleNamespace(
-            _batch_video_ids=[first.video_id, second.video_id],
+            _batch_video_ids=list(videos),
             _batch_running=False,
             _batch_stop_requested=False,
             _enqueue_videos=Mock(return_value=2),
@@ -524,6 +525,7 @@ class MultiProjectControllerTests(unittest.TestCase):
         commands = ProjectCommandsController(host)
 
         with (
+            patch.object(ProjectCommandsController, "_resources_ready_for_videos", return_value=True),
             patch(
                 "haizflow.desktop.project_commands_controller.video_store.get_video",
                 side_effect=lambda video_id: videos.get(video_id),
@@ -536,6 +538,8 @@ class MultiProjectControllerTests(unittest.TestCase):
         update_video.assert_not_called()
         self.assertEqual(first.target_language, "vi")
         self.assertEqual(second.target_language, "en")
+        self.assertEqual(second.mode, "review")
+        self.assertEqual(waiting.status, "awaiting_review")
         self.assertTrue(host._batch_running)
 
     def test_auto_process_export_validates_settings_owner_before_mutating(self):
@@ -864,7 +868,8 @@ class MultiProjectControllerTests(unittest.TestCase):
         self.assertIn("root.visible && root.previewReady", batch_audio_dialog)
         self.assertIn("AppController.audioPreviewOriginalSource.length > 0", batch_audio_dialog)
         self.assertIn("readonly property bool previewPlaying", batch_audio_dialog)
-        self.assertIn('iconName: root.previewPlaying ? "pause" : "play"', batch_audio_dialog)
+        self.assertIn('actionKind: "playback"', batch_audio_dialog)
+        self.assertIn('active: root.previewPlaying', batch_audio_dialog)
 
         dubbing_setup = (ROOT / "src" / "haizflow" / "desktop" / "qml" / "DubbingSetupPanel.qml").read_text(
             encoding="utf-8"

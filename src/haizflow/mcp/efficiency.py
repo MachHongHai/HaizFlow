@@ -18,7 +18,7 @@ COMMAND_AREAS = {
     "editor": {"editor", "undo", "redo", "clip_properties", "track_properties", "source_cover", "text_style",
                "clip_trim", "clip_move", "clip_remove", "result_split", "background_music", "background_music_clear",
                "watermark_asset", "visual_context", "subtitle_layout_apply", "editor_layers",
-               "layer_add", "layer_order", "layer_point", "mask_add", "mask_update", "mask_range", "mask_strength",
+               "layer_add", "layer_order", "layer_effects", "layer_point", "mask_add", "mask_update", "mask_range", "mask_strength",
                "title_templates", "title_save"},
     "voice": {"voice_reference", "voice_reference_clear", "voice_configuration", "voice_run"},
 }

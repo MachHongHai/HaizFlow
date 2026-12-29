@@ -2035,7 +2035,10 @@ def render_video(
         filters.append(crop_filter)
     from haizflow.pipeline.sequence_compiler import source_video_filter
 
-    source_graph, source_label = source_video_filter(editor_document)
+    # A range export has already materialized its source edits and seeks into
+    # that picture; only the overlay stack still needs the sequence clock.
+    editor_window = editor_document is not None and subtitle_timeline_offset_seconds is not None
+    source_graph, source_label = source_video_filter(None if editor_window else editor_document)
     if source_graph and (source_start_seconds or source_duration_seconds is not None):
         raise ValueError("Fused editor export requires the complete sequence clock.")
     complete_source_duration = (editor_document.sequence.duration_ms / 1000
@@ -2079,6 +2082,19 @@ def render_video(
             level="WARNING",
             component="RENDER",
         )
+    from haizflow.pipeline.sequence_compiler import _active_overlays, apply_overlays
+    from haizflow.services.manual_images import _visual_stack, deferred_visual_stages
+
+    overlay_clips = _active_overlays(editor_document)
+    if editor_window:
+        overlay_clips = [clip for clip in overlay_clips if clip.start_ms / 1000 < watermark_clock_offset + source_duration
+                         and (clip.start_ms + clip.duration_ms) / 1000 > watermark_clock_offset]
+    stage_subtitles, watermark_late = deferred_visual_stages(editor_document, overlay_clips)
+    stage_watermark = bool((watermark_filter or use_media_watermark) and (watermark_late or stage_subtitles))
+    stack_order = [row.track_id for row in _visual_stack(editor_document)] if editor_document is not None else []
+    if stage_watermark and "overlays" not in stack_order:
+        stack_order.insert(0, "overlays")
+    subtitle_stage_filter = "null" if stage_subtitles else ass_filter
     if output_format == "blur_background_9_16":
         prefix = ",".join(filters)
         input_label = "[0:v]"
@@ -2091,36 +2107,35 @@ def render_video(
             f"{removal_prefix}{source};[base]scale=270:480:force_original_aspect_ratio=increase,"
             f"crop=270:480,setsar=1,boxblur=4:3,scale=1080:1920[bg];"
             f"[fg]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-            f"setsar=1[front];[bg][front]overlay=(W-w)/2:(H-h)/2:shortest=1,{ass_filter}"
-            f"{',' + watermark_filter if watermark_filter else ''}[outv]"
+            f"setsar=1[front];[bg][front]overlay=(W-w)/2:(H-h)/2:shortest=1,{subtitle_stage_filter}"
+            f"{',' + watermark_filter if watermark_filter and not stage_watermark else ''}[outv]"
         )
     else:
         if output_format == "tiktok_9_16_crop":
             filters.extend(["scale=1080:1920:force_original_aspect_ratio=increase", "crop=1080:1920", "setsar=1"])
-        filters.append(ass_filter)
-        if watermark_filter:
+        filters.append(subtitle_stage_filter)
+        if watermark_filter and not stage_watermark:
             filters.append(watermark_filter)
         if removal_prefix:
             vf_filter = f"{removal_prefix}[source_without_original]{','.join(filters)}[outv]"
         else:
             vf_filter = ",".join(filters)
 
-    if use_media_watermark:
+    def watermark_stage(base, out):
+        if not use_media_watermark:
+            return f"[{base}]{watermark_filter}[{out}]"
+        return (_image_watermark_filter(
+            "[2:v]", subtitle_width, subtitle_height,
+            time_offset_seconds=watermark_clock_offset, scale_percent=watermark_scale_percent,
+            opacity_percent=watermark_opacity_percent, moving=watermark_moving, position=watermark_position,
+        ).replace("[basev]", f"[{base}]").replace("[outv]", f"[{out}]"))
+
+    if use_media_watermark and not stage_watermark:
         if vf_filter.endswith("[outv]"):
             vf_filter = f"{vf_filter[:-6]}[basev]"
         else:
             vf_filter = f"[0:v]{vf_filter}[basev]"
-        image_filter = _image_watermark_filter(
-            "[2:v]",
-            subtitle_width,
-            subtitle_height,
-            time_offset_seconds=watermark_clock_offset,
-            scale_percent=watermark_scale_percent,
-            opacity_percent=watermark_opacity_percent,
-            moving=watermark_moving,
-            position=watermark_position,
-        )
-        vf_filter = f"{vf_filter};{image_filter}"
+        vf_filter = f"{vf_filter};{watermark_stage('basev', 'outv')}"
 
     if working_scale:
         if vf_filter.endswith("[outv]"):
@@ -2136,30 +2151,60 @@ def render_video(
 
     overlay_inputs = []
     overlay_audio = ""
-    if editor_document is not None:
-        from haizflow.pipeline.sequence_compiler import _active_overlays, apply_overlays
-        if _active_overlays(editor_document):
-            plan = apply_overlays(video_path, output_path, editor_document, process_key,
-                                  overlay_canvas=(subtitle_width, subtitle_height), _return_graph=True)
-            if isinstance(plan, dict):
-                import re
-                first_overlay_input = 3 if use_media_watermark else 2
-
-                def remap(match):
-                    index, stream = int(match.group(1)), match.group(2)
-                    if index == 0:
-                        return "[render_base]" if stream == "v" else "[1:a]"
-                    return f"[{index + first_overlay_input - 1}:{stream}]"
-
-                if vf_filter.endswith("[outv]"):
-                    vf_filter = vf_filter[:-6] + "[render_base]"
+    stage_filters = {
+        **({"subtitles": lambda base, out: f"[{base}]{ass_filter}[{out}]"} if stage_subtitles else {}),
+        **({"overlays": watermark_stage} if stage_watermark else {}),
+    }
+    stage_order = [(track, stage_filters[track]) for track in stack_order if track in stage_filters]
+    if overlay_clips:
+        def on_overlay_clock(stage, name):
+            # Inside the overlay graph PTS is absolute. Return to window
+            # PTS just around the watermark so motion and media seek are
+            # identical to the pre-stack renderer.
+            def compose(base, out):
+                if not editor_window or not watermark_clock_offset:
+                    graph = stage(base, out)
                 else:
-                    vf_filter = f"[0:v]{vf_filter}[render_base]"
-                overlay_graph = re.sub(r"\[(\d+):([av])\]", remap, ";".join(plan["filters"]))
-                vf_filter += ";" + overlay_graph + f";[{plan['video']}]null[outv]"
-                overlay_inputs = plan["inputs"]
-                if plan["audio"] == "[aout]":
-                    overlay_audio = "[aout]"
+                    offset = f"{watermark_clock_offset:.6f}/TB"
+                    relative, rendered = f"{name}_relative", f"{name}_rendered"
+                    graph = (f"[{base}]setpts=PTS-{offset}[{relative}];"
+                             + stage(relative, rendered) + f";[{rendered}]setpts=PTS+{offset}[{out}]")
+                return graph.replace("[2:v]", "[wm_media_input]")
+            return compose
+
+        plan = apply_overlays(video_path, output_path, editor_document, process_key,
+                              overlay_canvas=(subtitle_width, subtitle_height), _return_graph=True,
+                              timeline_offset_seconds=watermark_clock_offset if editor_window else None,
+                              _window_duration=source_duration if editor_window else None,
+                              _visual_stages=[(name, on_overlay_clock(stage, name)) for name, stage in stage_order],
+                              _stack_order=stack_order)
+        if isinstance(plan, dict):
+            import re
+            first_overlay_input = 3 if use_media_watermark else 2
+
+            def remap(match):
+                index, stream = int(match.group(1)), match.group(2)
+                if index == 0:
+                    return "[render_base]" if stream == "v" else "[1:a]"
+                return f"[{index + first_overlay_input - 1}:{stream}]"
+
+            if vf_filter.endswith("[outv]"):
+                vf_filter = vf_filter[:-6] + "[render_base]"
+            else:
+                vf_filter = f"[0:v]{vf_filter}[render_base]"
+            overlay_graph = re.sub(r"\[(\d+):([av])\]", remap, ";".join(plan["filters"]))
+            overlay_graph = overlay_graph.replace("[wm_media_input]", "[2:v]")
+            vf_filter += ";" + overlay_graph + f";[{plan['video']}]null[outv]"
+            overlay_inputs = plan["inputs"]
+            if plan["audio"] == "[aout]":
+                overlay_audio = "[aout]"
+    elif stage_order:
+        base = "staged_base"
+        vf_filter = (vf_filter[:-6] if vf_filter.endswith("[outv]") else f"[0:v]{vf_filter}") + f"[{base}]"
+        for index, (name, compose) in enumerate(stage_order):
+            out = "outv" if index == len(stage_order) - 1 else f"staged_{name}"
+            vf_filter += ";" + compose(base, out)
+            base = out
 
     # Keep every overlay/caption on the original clock, then transform the
     # completed pixels in this same pass instead of re-encoding an MP4.
@@ -2227,7 +2272,8 @@ def render_video(
                 cmd_prefix.extend(["-ss", f"{watermark_clock_offset:.6f}"])
             cmd_prefix.extend(["-i", rel_watermark_media])
     cmd_prefix.extend(overlay_inputs)
-    if use_media_watermark or removal_prefix or output_format == "blur_background_9_16" or source_graph or overlay_inputs:
+    if (use_media_watermark or removal_prefix or output_format == "blur_background_9_16"
+            or source_graph or overlay_inputs or stage_order):
         cmd_prefix.extend(["-filter_complex", vf_filter, "-map", "[outv]"])
     else:
         cmd_prefix.extend(["-map", "0:v:0", "-vf", vf_filter])

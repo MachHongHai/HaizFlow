@@ -56,6 +56,7 @@ QtObject {
         case "volume": return "\uE767"
         case "muted": return "\uE74F"
         case "fullscreen": return "\uE740"
+        case "exitFullscreen": return "\uE73F"
         case "edit": return "\uE70F"
         case "show": return "\uE890"
         case "hide": return "\uED1A"

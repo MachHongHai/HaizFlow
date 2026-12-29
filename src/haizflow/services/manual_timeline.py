@@ -1,5 +1,6 @@
 """Non-destructive commands for independently inserted timeline media."""
 
+from haizflow.core.title_entrance import is_title_track
 from haizflow.schemas.editor import EditorMarker
 from haizflow.services import editor_documents, manual_automation, manual_position
 
@@ -89,9 +90,8 @@ def trim_linked(document, clip, edge, position):
 
 
 def lockable_track(track_id):
-    return track_id in DIALOGUE_ROWS or track_id in {"titles", "music"} or track_id.startswith(
-        ("manual-image-", "manual-video-", "manual-audio-")) or (
-        track_id.startswith("ocr-") and track_id != "ocr-source")
+    return track_id in DIALOGUE_ROWS or is_title_track(track_id) or track_id in {"music", "source-audio", "overlays"} or track_id.startswith(
+        ("manual-image-", "manual-video-", "manual-audio-", "ocr-"))
 
 
 def relink(document, asset_id, replacement, has_audio):

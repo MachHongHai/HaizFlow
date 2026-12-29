@@ -338,6 +338,17 @@ class ProjectCommandsController:
         return bool(editing and saving or getattr(host, "isProcessing", False) or getattr(queue, "has_work", False)
                     or getattr(host, "videoExportBusy", False) or getattr(host, "mediaImportBusy", False))
 
+    def _srt_export_busy(self, video) -> bool:
+        if getattr(video, "project_type", None) != "batch":
+            return self._srt_busy()
+        host = self._host
+        queued = getattr(getattr(host, "_processing_queue", None), "contains", None)
+        exporting = getattr(getattr(host, "_video_exports", None), "active_for_video", None)
+        return bool(getattr(video, "status", "") == "processing"
+                    or callable(queued) and queued(video.video_id)
+                    or callable(exporting) and exporting(video.video_id)
+                    or getattr(host, "mediaImportBusy", False))
+
     def _srt_duration(self, video):
         model = getattr(self._host, "_manual_editor_document", None)
         document = model.document_object if model and model.video_id == video.video_id else None
@@ -470,20 +481,25 @@ class ProjectCommandsController:
         return True
 
     def srt_export_settings(self) -> dict:
-        if self._srt_busy():
-            return {}
         host = self._host
+        if getattr(host, "_project_type", None) != "batch" and self._srt_busy():
+            return {}
         video = host._selected_video()
-        if not video:
+        if not video or self._srt_export_busy(video):
             return {}
         from haizflow.services import subtitle_export
 
         model = getattr(host, "_manual_editor_document", None)
         document = model.document_object if model and model.video_id == video.video_id else None
-        result = bool(subtitle_export.compose_document_srt(document))
+        is_auto = getattr(video, "project_type", "manual") in {"single", "batch"}
+        result = bool(subtitle_export.compose_document_srt(document)) if not is_auto else False
+        rendered = False
         try:
-            original = bool(subtitle_export.compose_source_srt(video, document))
-        except (OSError, ValueError, TypeError) as exc:
+            if not is_auto:
+                original = bool(subtitle_export.compose_source_srt(video, document))
+            else:
+                original, result, rendered = subtitle_export.auto_subtitles(video)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
             original = False
             if not result:
                 host.appAlertRequested.emit("Không thể đọc SRT", str(exc), "warning")
@@ -491,22 +507,23 @@ class ProjectCommandsController:
         if not original and not result:
             host.appAlertRequested.emit("Chưa có phụ đề để xuất", "Nhập SRT hoặc chạy Nhận dạng & dịch trước.", "warning")
             return {}
-        return {"videoId": video.video_id, "source": original, "result": result}
+        return {"videoId": video.video_id, "source": bool(original), "result": bool(result),
+                "batch": getattr(video, "project_type", None) == "batch",
+                "sourceClock": bool(is_auto and result and not rendered)}
 
     def export_selected_srt(self, kind: str = "result", video_id: str = "") -> bool:
         from haizflow.services import desktop_settings, subtitle_export
-        from haizflow.services.video_export import export_filename, project_display_name
+        from haizflow.services.video_export import batch_filename, export_filename, project_display_name
 
         host = self._host
         text = lambda vi, en: vi if host._settings_language == "vi" else en
-        queue = getattr(host, "_processing_queue", None)
-        if (getattr(host, "isProcessing", False) or getattr(queue, "has_work", False)
-                or getattr(host, "videoExportBusy", False) or getattr(host, "mediaImportBusy", False)):
+        blocked = getattr(host, "_project_type", None) != "batch" and self._srt_busy()
+        video = None if blocked else host._selected_video()
+        if blocked or video and self._srt_export_busy(video):
             host.appAlertRequested.emit(text("Đang xử lý", "Processing in progress"),
                 text("Chờ tác vụ hoàn tất trước khi xuất SRT.", "Wait for processing to finish before exporting SRT."),
                 "warning")
             return False
-        video = host._selected_video()
         if not video or video_id and video.video_id != video_id or kind not in {"source", "result", "both"}:
             return False
         model = getattr(host, "_manual_editor_document", None)
@@ -517,14 +534,18 @@ class ProjectCommandsController:
         overrides = ({item["segment_id"]: item["text"] for item in subtitle_model.segments
                       if subtitle_model._states.get(item["segment_id"]) in {"saving", "error"}}
                      if subtitle_model is not None and video and subtitle_model.video_id == video.video_id else {})
-        content = subtitle_export.compose_document_srt(document, overrides)
+        is_auto = getattr(video, "project_type", "manual") in {"single", "batch"}
+        content = subtitle_export.compose_document_srt(document, overrides) if not is_auto else ""
         original = ""
-        if kind in {"source", "both"}:
-            try:
+        try:
+            if is_auto:
+                original, content, _ = subtitle_export.auto_subtitles(
+                    video, include_source=kind in {"source", "both"}, include_result=kind != "source")
+            elif kind in {"source", "both"}:
                 original = subtitle_export.compose_source_srt(video, document)
-            except (OSError, ValueError, TypeError) as exc:
-                host.appAlertRequested.emit(text("Không thể đọc SRT gốc", "Cannot read source SRT"), str(exc), "warning")
-                return False
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            host.appAlertRequested.emit(text("Không thể đọc phụ đề", "Cannot read subtitles"), str(exc), "warning")
+            return False
         if kind == "source":
             content = original
         if not content or kind == "both" and not original:
@@ -535,14 +556,16 @@ class ProjectCommandsController:
             )
             return False
         directory = desktop_settings.load_settings().get("last_export_directory") or native_media_dialog_directory()
-        filename = Path(export_filename(project_display_name(video))).with_suffix(".srt")
+        name = batch_filename(video) if getattr(video, "project_type", None) == "batch" else export_filename(project_display_name(video))
+        filename = Path(name).with_suffix(".srt")
         path, _ = QFileDialog.getSaveFileName(
             None, text("Xuất SRT", "Export SRT"), str(Path(directory) / filename),
             "SubRip (*.srt)", "", QFileDialog.Option.DontConfirmOverwrite,
         )
         if not path:
             return False
-        if self._srt_busy() or getattr(host._selected_video(), "video_id", "") != video.video_id:
+        selected = host._selected_video()
+        if getattr(selected, "video_id", "") != video.video_id or self._srt_export_busy(selected):
             return False
         try:
             target = subtitle_export.validate_srt_destination(path)
@@ -555,13 +578,22 @@ class ProjectCommandsController:
                 QMessageBox.StandardButton.No,
             ) != QMessageBox.StandardButton.Yes:
                 return False
-            if self._srt_busy():
+            selected = host._selected_video()
+            if getattr(selected, "video_id", "") != video.video_id or self._srt_export_busy(selected):
                 return False
+            if is_auto:
+                latest_original, latest_result, _ = subtitle_export.auto_subtitles(
+                    selected, include_source=kind in {"source", "both"}, include_result=kind != "source")
+                latest_content = latest_original if kind == "source" else latest_result
+                if (original, content) != (latest_original, latest_content):
+                    host.appAlertRequested.emit(text("Phụ đề đã thay đổi", "Subtitles changed"),
+                        text("Mở lại Xuất SRT để lấy bản mới nhất.", "Reopen Export SRT to save the latest version."), "info")
+                    return False
             if kind == "both":
                 subtitle_export.save_srt_pair(original, content, target)
             else:
                 subtitle_export.save_srt(content, target)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
             host.appAlertRequested.emit(
                 text("Không thể xuất SRT", "SRT export failed"),
                 text("Chọn thư mục ngoài dữ liệu dự án, có quyền ghi và đóng tệp đang mở. ",
@@ -782,6 +814,7 @@ class ProjectCommandsController:
             if config:
                 config_values = config.model_dump(mode="json")
                 initial.update({key: config_values[field] for key, field in batch_settings.FIELDS.items()})
+                initial["workflowMode"] = "A"
                 initial.update({key: "" for key in batch_settings.ASSETS})
         values = batch_settings.stable_values(str(getattr(host, "_selected_project_key", "") or ""), initial, videos,
             normalize=lambda item: _batch_values_for_device(item, str(getattr(host, "_settings_processing_device", "cpu")),
@@ -893,7 +926,7 @@ class ProjectCommandsController:
         target_language = str(target_language or "vi")
         tts_provider = host._normalized_tts_provider(target_language, tts_provider)
         return {
-            "workflowMode": "A",
+            "workflowMode": "review" if workflow_mode == "review" else "A",
             "targetLanguage": target_language,
             "speechRecognitionModel": str(speech_recognition_model or "small"),
             "translationModel": str(translation_model or "auto"),
@@ -983,7 +1016,7 @@ class ProjectCommandsController:
                 else ()
             )
             return (
-                "A",
+                "review" if getattr(video, "mode", "A") == "review" else "A",
                 str(video.target_language or "vi"),
                 str(getattr(video, "speech_recognition_model", "small") or "small"),
                 str(getattr(video, "translation_model", "auto") or "auto"),
@@ -1070,17 +1103,21 @@ class ProjectCommandsController:
             str(normalized.get("translationModel") or "auto"),
             str(getattr(host, "_settings_processing_device", "cpu")),
             total_vram_bytes=getattr(getattr(host, "_hardware_capabilities", None), "total_vram_bytes", None))
-        selected = [video for video in videos if replace_overrides or not batch_settings.differences(
-            _batch_values_for_device(batch_settings.values_for(video),
-                                     str(getattr(host, "_settings_processing_device", "cpu")),
-                                     total_vram_bytes=getattr(getattr(host, "_hardware_capabilities", None), "total_vram_bytes", None)),
-                                     batch_settings.values_for_video(old_values, video))]
+        device = str(getattr(host, "_settings_processing_device", "cpu"))
+        total_vram = getattr(getattr(host, "_hardware_capabilities", None), "total_vram_bytes", None)
+        selected = [video for video in videos if getattr(video, "status", "") != "awaiting_review" and (
+            replace_overrides or not batch_settings.differences(
+                _batch_values_for_device(batch_settings.values_for(video), device, total_vram_bytes=total_vram),
+                batch_settings.values_for_video(old_values, video),
+            )
+        )]
         before = {}
         before_state = {}
         changed_ids = []
         after = {}
         try:
             config = batch_settings.config_for(normalized)
+            normalized["workflowMode"] = config.mode
             from haizflow.core.model_choices import gpu_choice_blocked
 
             if gpu_choice_blocked(str(getattr(host, "_settings_processing_device", "cpu")),
@@ -1101,18 +1138,20 @@ class ProjectCommandsController:
             before = {video.video_id: host._capture_video_asset_snapshot(video, preserve=True) for video in selected}
             before_state = {
                 video.video_id: {field: getattr(video, field) for field in
-                                ("status", "progress", "step", "resume_step", "error") if hasattr(video, field)}
+                                ("status", "progress", "step", "resume_step", "error", "review_approved") if hasattr(video, field)}
                 for video in selected
             }
             for video in selected:
                 actual = batch_settings.values_for(video)
                 effective = batch_settings.values_for_video(normalized, video)
                 video_config = batch_settings.config_for(effective)
-                changed = bool(batch_settings.differences(actual, effective))
+                changed = set(batch_settings.differences(actual, effective))
                 if not changed:
                     continue
                 changed_ids.append(video.video_id)
                 fields = {field: getattr(video_config, field) for field in batch_settings.FIELDS.values()}
+                if "workflowMode" in changed:
+                    fields["review_approved"] = False
                 fields.update(subtitle_style=video_config.subtitle_style, subtitle_layout_override=video_config.subtitle_layout_override,
                               source_language="auto", translator_provider=config.translator_provider)
                 video_store.update_video(video.video_id, **fields)
@@ -1122,7 +1161,7 @@ class ProjectCommandsController:
                                     ("watermarkVideoPath", set_desktop_watermark_video)):
                     if batch_settings.asset_identity(actual.get(key)) != batch_settings.asset_identity(normalized[key]):
                         setter(video_store.get_video(video.video_id), normalized[key])
-                if changed and video.status == "done":
+                if changed - {"workflowMode"} and video.status == "done":
                     video_store.update_video(video.video_id, status="pending", progress=0, error=None,
                                              step="ready", resume_step=video.resume_step or "starting")
             after = {video.video_id: host._capture_video_asset_snapshot(video_store.get_video(video.video_id), preserve=True)
@@ -1820,7 +1859,8 @@ class ProjectCommandsController:
         editable_states = {"awaiting_review", "manual_ready", "done"}
         if not continue_processing:
             editable_states.add("paused")
-        if not video or video.status not in editable_states:
+        contains = getattr(getattr(host, "_processing_queue", None), "contains", None)
+        if not video or video.status not in editable_states or callable(contains) and contains(video.video_id):
             return False
         previous_segments: list[dict] = []
         try:
@@ -1915,8 +1955,11 @@ class ProjectCommandsController:
             host.refreshVideos()
             host.selectedVideoChanged.emit()
             return True
-        translation_checkpoint = checkpoints.get("translation")
-        checkpoints = {"translation": translation_checkpoint} if translation_checkpoint else {}
+        # Review replaces only downstream work; the original transcript and
+        # its source identity still belong to this translation.
+        checkpoints = {name: checkpoints[name] for name in (
+            "translation", "recognition", "recognition_language", "source_observation",
+        ) if checkpoints.get(name)}
         elapsed_updates = {}
         if video.status == "done":
             # A post-processing subtitle correction is a new downstream pass,

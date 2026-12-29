@@ -169,6 +169,14 @@ ApplicationWindow {{ width: 900; height: 700; visible: true
         item.setProperty("selectedIds", ["done"])
         item.setProperty("scope", "selection")
         assert item.property("targetIds") == ["done"]
+        item.setProperty("preserveReview", True)
+        item.setProperty("videos", [dict(videoId="done", name="A", status="done"),
+                                    dict(videoId="waiting", name="B", status="awaiting_review"),
+                                    dict(videoId="new", name="C", status="pending")])
+        item.setProperty("selectedIds", ["waiting", "new"])
+        assert item.property("targetIds").toVariant() == ["new"]
+        item.setProperty("scope", "all")
+        assert item.property("targetIds").toVariant() == ["done", "new"]
     finally:
         window.close()
         window.deleteLater()
@@ -176,6 +184,32 @@ ApplicationWindow {{ width: 900; height: 700; visible: true
         engine.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
         app.processEvents()
+
+
+def test_waiting_review_cannot_be_restarted_by_batch_and_does_not_block_other_exports(app, monkeypatch):
+    host = export_host()
+    videos = {key: SimpleNamespace(video_id=key, project_type="batch", project_key="batch", progress=70,
+              error="", step="review_translation" if key == "first" else "done",
+              status="awaiting_review" if key == "first" else "done") for key in host._batch_video_ids}
+    monkeypatch.setattr(video_store, "get_video", videos.get)
+    restart = Mock()
+    monkeypatch.setattr(video_store, "prepare_video_restart", restart)
+    monkeypatch.setattr("haizflow.desktop.video_export_controller.current_render", lambda *_args, **_kwargs: True)
+    exporter = VideoExportController(host)
+    exporter.timer.stop()
+    try:
+        assert not exporter.start_batch_to("batch", ["first"], "source", "unused")
+        restart.assert_not_called()
+        host._enqueue_videos.assert_not_called()
+        first, second = [dict(videoId=key, status="rendering", progress=0, path=key + ".mp4", process=True)
+                         for key in host._batch_video_ids]
+        exporter.jobs = [first, second]
+        exporter.launch = Mock()
+        exporter.poll()
+        assert first["status"] == "awaiting_review"
+        exporter.launch.assert_called_once_with([second])
+    finally:
+        exporter.shutdown()
 
 
 def test_batch_conflicts_only_count_existing_files_for_scoped_videos(app, tmp_path, monkeypatch):

@@ -16,6 +16,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QmlNamedElement, QmlSingleton
 
 from haizflow.config import RUNTIME_DATA_DIR
+from haizflow.core import title_entrance
 from haizflow.core.translation_models import is_api_model, is_cloud_model, translation_provider
 from haizflow.core.events import subscribe_log, unsubscribe_log
 from haizflow.core.hardware import (
@@ -2199,12 +2200,8 @@ class HaizFlowController(QObject):
     def removeOriginalSubtitles(self, value):
         normalized = bool(value)
         changed = self._remove_original_subtitles != normalized
-        # Choosing cover resets Auto to its OCR-derived placement. The user
-        # can then drag or resize the translated subtitle explicitly.
         if changed:
             self._remove_original_subtitles = normalized
-            if normalized and getattr(self, "_project_type", "single") != "manual":
-                self._subtitle_layout_override = False
             self.subtitleSettingsChanged.emit()
 
     @Property(str, notify=subtitleSettingsChanged)
@@ -2233,7 +2230,8 @@ class HaizFlowController(QObject):
         style = self._subtitle_style.model_dump()
         style[key] = normalized
         self._subtitle_style = SubtitleStyle(**style)
-        self._subtitle_layout_override = True
+        if key in {"font_size", "position_x_percent", "position_y_percent", "box_width_percent", "box_height_percent"}:
+            self._subtitle_layout_override = True
         self.subtitleSettingsChanged.emit()
 
     @Property(int, notify=subtitleSettingsChanged)
@@ -2250,7 +2248,6 @@ class HaizFlowController(QObject):
         style = self._subtitle_style.model_dump()
         style[key] = value
         self._subtitle_style = SubtitleStyle(**style)
-        self._subtitle_layout_override = True
         self.subtitleSettingsChanged.emit()
 
     @Property(str, notify=subtitleSettingsChanged)
@@ -2545,6 +2542,10 @@ class HaizFlowController(QObject):
     @Property(bool, notify=backgroundMusicImportChanged)
     def backgroundMusicImportBusy(self):
         return self._background_music_import_busy
+
+    @Property(str, notify=backgroundMusicImportChanged)
+    def backgroundMusicExtractionVideoId(self):
+        return self._project_import.music_extraction_video_id
 
     @Property(str, notify=backgroundMusicImportChanged)
     def backgroundMusicImportStatus(self):
@@ -3159,6 +3160,11 @@ class HaizFlowController(QObject):
     def selectedSrtPath(self):
         video = self._selected_video()
         return self._resolve_video_file(video, ("srt_output", "subtitle_output"), ("temp", "vi.srt"))
+
+    @Property(bool, notify=selectedVideoChanged)
+    def selectedAutoSrtAvailable(self):
+        video = self._selected_video()
+        return bool(video and video.project_type in {"single", "batch"} and video.checkpoints.get("translation"))
 
     @Property(str, notify=selectedVideoChanged)
     def selectedVoicePath(self):
@@ -3908,7 +3914,7 @@ class HaizFlowController(QObject):
 
     @Slot(str, result=bool)
     def setLibraryBackgroundMusic(self, path):
-        if not self._selected_video_id or self.videoExportBusy:
+        if not self._selected_video_id or self.selectedVideoExportActive:
             return False
         return HaizFlowController._project_import_for(self).set_background_music(path)
 
@@ -4369,11 +4375,12 @@ class HaizFlowController(QObject):
         identity = source_cover.source_key(video)
         if not identity:
             return {}
+        detected_region, no_stable_region = source_cover.scan_preview(video, video_store.get_video_dir(requested))
         return {"videoId": requested, "projectKey": video.project_key, "sourceKey": identity,
                 "videoSource": QUrl.fromLocalFile(os.path.abspath(video.files["video_input"])).toString(),
                 "thumbnailSource": thumbnail_source(video.files.get("thumbnail") or ""),
                 "videoWidth": video.video_width, "videoHeight": video.video_height,
-                "detectedRegion": source_cover.detected_region(video, video_store.get_video_dir(requested))}
+                "detectedRegion": detected_region, "noStableRegion": no_stable_region}
 
     @Slot(str, str, str, "QVariantMap", result=bool)
     def saveSourceCoverRegion(self, video_id, project_key, source_key, region):
@@ -6341,7 +6348,7 @@ class HaizFlowController(QObject):
             video = self._editor_video()
             if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
                 return False
-        if current_clip.kind == "ocr" or current_clip.track_id == "titles":
+        if current_clip.kind == "ocr" or title_entrance.is_title(current_clip):
             video = self._editor_video()
             if not video or self._processing_queue.contains(video.video_id):
                 return False
@@ -6386,7 +6393,7 @@ class HaizFlowController(QObject):
                 position_limit = 0 if edge == "left" else 86_400_000
             asset = editor_documents.asset_by_id(document, clip.asset_id) if clip.asset_id else None
             asset_duration = int(getattr(asset, "duration_ms", 0) or 0)
-            timed_layer = clip.kind == "ocr" or clip.track_id == "titles" or manual_images.is_image_clip(clip)
+            timed_layer = clip.kind == "ocr" or title_entrance.is_title(clip) or manual_images.is_image_clip(clip)
             if edge == "left":
                 earliest = max(position_limit, 0 if timed_layer else clip.start_ms - clip.source_in_ms)
                 next_start = max(earliest, min(position, old_end - 80))
@@ -6432,7 +6439,7 @@ class HaizFlowController(QObject):
             video = self._editor_video()
             if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
                 return False
-        if current_clip.kind == "ocr" or current_clip.track_id == "titles":
+        if current_clip.kind == "ocr" or title_entrance.is_title(current_clip):
             video = self._editor_video()
             if not video or self._processing_queue.contains(video.video_id):
                 return False
@@ -6459,7 +6466,7 @@ class HaizFlowController(QObject):
                     clip.track_id = target_track
             clip.start_ms = (
                 min(target_start, max(0, document.sequence.duration_ms - clip.duration_ms))
-                if (clip.kind == "ocr" or clip.track_id == "titles" or manual_images.is_visual_clip(clip)
+                if (clip.kind == "ocr" or title_entrance.is_title(clip) or manual_images.is_visual_clip(clip)
                     or manual_media_layers.is_media_clip(clip)) else target_start
             )
             if clip.track_id == "source-audio":
@@ -6704,6 +6711,23 @@ class HaizFlowController(QObject):
         return self._apply_editor_mutation("image_transform", update,
             merge_key=f"image-transform:{clip_id}:{','.join(sorted(values))}")
 
+    @Slot(str, str, str, "QVariantMap", result=bool)
+    def updateManualLayerEffects(self, video_id, source_key, clip_id, patch):
+        values = dict(patch or {})
+        if not values or set(values) - title_entrance.LayerEffects.model_fields.keys():
+            return False
+        if not self._manual_visual_owner(video_id, source_key):
+            return False
+
+        def update(document):
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if title_entrance.supports_effects(clip) and not self._editor_track_locked(document, clip.track_id):
+                effects = title_entrance.LayerEffects.model_validate({
+                    **title_entrance.profile(clip).model_dump(), **values})
+                title_entrance.store(clip, effects)
+
+        return self._apply_editor_mutation("layer_effects", update)
+
     @Slot(str, str, str, int, "QVariantMap", bool, result=bool)
     def editManualPosition(self, video_id, source_key, clip_id, time_ms, patch, force_point):
         if not self._manual_visual_owner(video_id, source_key):
@@ -6813,10 +6837,11 @@ class HaizFlowController(QObject):
             return {}
         data = {"videoId": video.video_id, "sourceKey": self._video_source_key(video),
                 "durationMs": document.sequence.duration_ms,
+                "titleEntranceOffsets": {key: list(value) for key, value in title_entrance.OFFSETS.items()},
                 "introTemplates": manual_titles.template_catalog(getattr(self, "_settings_language", "vi") == "vi")}
         if clip_id:
             clip = editor_documents.clip_by_id(document, clip_id)
-            if not clip or clip.track_id != manual_titles.TRACK:
+            if not title_entrance.is_title(clip):
                 return {}
             data.update(manual_titles.title_payload(document, clip).model_dump())
         return data
@@ -6853,6 +6878,27 @@ class HaizFlowController(QObject):
             if clip and manual_titles.title_payload(current, clip).model_dump() == data:
                 return owner
         return ""
+
+    @Slot(str, str, str, "QVariantMap", result=bool)
+    def updateManualTitle(self, video_id, source_key, clip_id, patch):
+        from haizflow.services import manual_titles
+
+        if not patch or not clip_id or not self._manual_visual_owner(video_id, source_key):
+            return False
+        if set(patch) - manual_titles.Title.model_fields.keys():
+            return False
+        accepted = False
+
+        def commit(document):
+            nonlocal accepted
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if not title_entrance.is_title(clip):
+                return
+            before = manual_titles.title_payload(document, clip).model_dump()
+            manual_titles.put_title(document, {**before, **patch}, clip_id)
+            accepted = before == manual_titles.title_payload(document, clip).model_dump()
+
+        return self._apply_editor_mutation("edit_title", commit) or accepted
 
     @Slot(str, int, result=bool)
     def splitResultClip(self, clip_id, time_ms):
@@ -6907,7 +6953,7 @@ class HaizFlowController(QObject):
             return False
         if any(clip.metadata.get("primary_ocr") for clip in selected_clips):
             return False
-        if any(clip.track_id == "titles" or manual_images.is_visual_clip(clip)
+        if any(title_entrance.is_title(clip) or manual_images.is_visual_clip(clip)
                or manual_media_layers.is_media_clip(clip) for clip in selected_clips):
             video = self._editor_video()
             if not video or not self._manual_visual_owner(video.video_id, self._video_source_key(video)):
@@ -6929,7 +6975,7 @@ class HaizFlowController(QObject):
             removed_ids = {clip.clip_id for clip in targets}
             document.clips = [clip for clip in document.clips if clip.clip_id not in removed_ids]
             removable_tracks = {clip.track_id for clip in targets
-                                if clip.kind == "ocr" or manual_images.is_visual_clip(clip)
+                                if clip.kind == "ocr" or manual_images.is_transform_clip(clip)
                                 or manual_media_layers.is_media_clip(clip)}
             occupied = {clip.track_id for clip in document.clips}
             document.tracks = [track for track in document.tracks
@@ -8242,6 +8288,8 @@ class HaizFlowController(QObject):
         for name in cls._EDITABLE_VIDEO_SETTING_FIELDS:
             value = getattr(video, name)
             snapshot[name] = value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+        if getattr(video, "project_type", None) in {"single", "batch"}:
+            snapshot["mode"] = getattr(video, "mode", "A")
         return snapshot
 
     @staticmethod
@@ -8506,7 +8554,7 @@ class HaizFlowController(QObject):
         if str(self._selected_project_key or "") != str(project_key or ""):
             return False
         videos = [video_store.get_video(video_id) for video_id in snapshots]
-        if any(not video or self._processing_queue.contains(video.video_id) for video in videos):
+        if any(not video or video.status == "awaiting_review" or self._processing_queue.contains(video.video_id) for video in videos):
             return False
         for video in videos:
             self._apply_config_to_video(
@@ -8543,7 +8591,7 @@ class HaizFlowController(QObject):
         if str(self._selected_project_key or "") != str(project_key or ""):
             return False
         videos = [video_store.get_video(video_id) for video_id in snapshots]
-        if any(not video or video.status == "processing" or self._processing_queue.contains(video.video_id)
+        if any(not video or video.status in {"processing", "awaiting_review"} or self._processing_queue.contains(video.video_id)
                for video in videos):
             return False
         before = {}
@@ -8610,9 +8658,7 @@ class HaizFlowController(QObject):
             self._translation_model, self._settings_processing_device,
             total_vram_bytes=getattr(getattr(self, "_hardware_capabilities", None), "total_vram_bytes", None))
         return VideoConfig(
-            # Auto and Batch no longer expose the legacy pre-TTS review mode.
-            # Manual projects provide the explicit, checkpointed editing flow.
-            mode="A",
+            mode="review" if self._project_type in {"single", "batch"} and getattr(self, "_workflow_mode", "A") == "review" else "A",
             source_language="auto",
             target_language=self._target_language,
             speech_recognition_model=self._speech_recognition_model,
@@ -8736,6 +8782,7 @@ class HaizFlowController(QObject):
                         setattr(style, name, value)
                         did_change = True
         if "watermark" in sections:
+            did_change = editor_documents.reconcile_watermark(video, changed) or did_change
             style = next((item for item in changed.styles if item.style_id == "watermark-default"), None)
             if style is not None:
                 patch = {
@@ -8750,31 +8797,6 @@ class HaizFlowController(QObject):
                     if getattr(style, name) != value:
                         setattr(style, name, value)
                         did_change = True
-            clip = next((item for item in changed.clips if item.clip_id == "watermark-1"), None)
-            if clip is not None:
-                values = {
-                    "name": video.watermark_text or clip.name,
-                    "kind": video.watermark_kind,
-                }
-                for name, value in values.items():
-                    if getattr(clip, name) != value:
-                        setattr(clip, name, value)
-                        did_change = True
-                if clip.transform.scale_x_percent != video.watermark_scale_percent:
-                    clip.transform.scale_x_percent = video.watermark_scale_percent
-                    clip.transform.scale_y_percent = video.watermark_scale_percent
-                    did_change = True
-                if clip.transform.opacity_percent != video.watermark_opacity_percent:
-                    clip.transform.opacity_percent = video.watermark_opacity_percent
-                    did_change = True
-                if clip.metadata.get("legacy_motion", True) != video.watermark_moving:
-                    clip.metadata["legacy_motion"] = video.watermark_moving
-                    did_change = True
-                point = getattr(video, "watermark_position", None)
-                position = point.model_dump() if point else None
-                if clip.metadata.get("watermark_position") != position:
-                    clip.metadata["watermark_position"] = position
-                    did_change = True
         if not did_change:
             return
         try:
@@ -8956,6 +8978,8 @@ class HaizFlowController(QObject):
                 changes["step"] = f"manual_{remaining[-1]}" if remaining else "manual_ready"
         if review_approved is not None:
             changes["review_approved"] = review_approved
+        elif getattr(video, "project_type", None) in {"single", "batch"} and config.mode != getattr(video, "mode", "A"):
+            changes["review_approved"] = False
         changes = {name: value for name, value in changes.items()
                    if getattr(video, name, None) != value}
         if not changes:

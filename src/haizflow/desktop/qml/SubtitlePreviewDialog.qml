@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
 
@@ -18,9 +17,11 @@ FloatingToolDialog {
     readonly property string longSampleText: AppController.subtitleSamplePhraseForLanguage(fontLanguage)
     readonly property var sampleFontSpec: AppController.subtitleFontSpecForStyle(longSampleText, fontLanguage, String(draftAppearance.font_family || "Bangers"))
     property bool coverEnabled: false
+    property bool editable: true
     property bool autoAlignToCover: false
     property var coverLayout: ({})
     readonly property bool layoutLocked: coverEnabled && autoAlignToCover
+    readonly property bool hasAutoGeometry: layoutLocked && Number(coverLayout.boxWidthPercent) > 0
     property var previewMedia: AppController.reviewPreviewMedia || ({})
     property url previewSource: AppController.videoThumbnailSource
     readonly property int sourceWidth: Number(previewMedia.videoWidth || 1920)
@@ -144,7 +145,8 @@ FloatingToolDialog {
             objectName: "subtitleAutoCoverCheck"
             Layout.fillWidth: true
             visible: root.coverEnabled
-            text: qsTr("Tự động căn chỉnh phụ đề vào ô che")
+            enabled: root.editable
+            text: qsTr("Tự căn vị trí phụ đề theo vùng che")
             checked: root.autoAlignToCover
             onToggled: root.autoAlignmentEdited(checked)
         }
@@ -189,15 +191,15 @@ FloatingToolDialog {
                     sampleOutlineColor: root.draftAppearance.outline_color || "#000000"
                     sampleBold: Boolean(root.draftAppearance.bold)
                     sampleItalic: Boolean(root.draftAppearance.italic)
-                    fontSize: root.layoutLocked ? Number(root.coverLayout.fontSize || root.draftFontSize) : root.draftFontSize
-                    positionXPercent: root.layoutLocked ? Number(root.coverLayout.positionXPercent !== undefined ? root.coverLayout.positionXPercent : 50) : root.draftPositionX
-                    positionYPercent: root.layoutLocked ? Number(root.coverLayout.positionYPercent !== undefined ? root.coverLayout.positionYPercent : 80) : root.draftPositionY
-                    boxWidthPercent: root.layoutLocked ? Number(root.coverLayout.boxWidthPercent || 72) : root.draftBoxWidth
-                    boxHeightPercent: root.layoutLocked ? Number(root.coverLayout.boxHeightPercent || 12) : root.draftBoxHeight
+                    fontSize: root.hasAutoGeometry ? Number(root.coverLayout.fontSize ?? root.draftFontSize) : root.draftFontSize
+                    positionXPercent: root.hasAutoGeometry ? Number(root.coverLayout.positionXPercent ?? root.draftPositionX) : root.draftPositionX
+                    positionYPercent: root.hasAutoGeometry ? Number(root.coverLayout.positionYPercent ?? root.draftPositionY) : root.draftPositionY
+                    boxWidthPercent: root.hasAutoGeometry ? Number(root.coverLayout.boxWidthPercent) : root.draftBoxWidth
+                    boxHeightPercent: root.hasAutoGeometry ? Number(root.coverLayout.boxHeightPercent ?? root.draftBoxHeight) : root.draftBoxHeight
                     referenceWidthPixels: root.sourceWidth
                     referenceHeightPixels: root.sourceHeight
-                    interactive: true
-                    editing: true
+                    interactive: root.editable
+                    editing: root.editable
                     onLayoutPreviewChanged: function (fontSize, positionX, positionY, boxWidth, boxHeight) {
                         root.draftFontSize = fontSize;
                         root.draftPositionX = positionX;
@@ -218,27 +220,21 @@ FloatingToolDialog {
                 }
             }
 
-            Flickable {
+            FocusScroll {
                 objectName: "subtitleAppearanceScroll"
                 Layout.preferredWidth: 290
                 Layout.minimumWidth: 260
                 Layout.maximumWidth: 310
                 Layout.fillHeight: true
                 contentHeight: appearanceControls.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                flickableDirection: Flickable.VerticalFlick
-                ScrollBar.vertical: ScrollBar {
-                    policy: ScrollBar.AsNeeded
-                }
                 SubtitleAppearanceControls {
                     id: appearanceControls
+                    enabled: root.editable
                     fontLanguage: root.fontLanguage
                     width: parent.width - Theme.space12
                     style: Object.assign({}, root.draftAppearance, {
                         font_size: root.draftFontSize
                     })
-                    enabled: !root.layoutLocked
                     onChangeRequested: function (patch) {
                         root.editAppearance(patch);
                     }
@@ -249,9 +245,9 @@ FloatingToolDialog {
         RowLayout {
             Layout.fillWidth: true
             StudioButton {
-                text: qsTr("Đặt lại")
+                text: qsTr("Đặt lại vị trí")
                 variant: "secondary"
-                enabled: !root.layoutLocked
+                enabled: root.editable && !root.layoutLocked
                 onClicked: {
                     root.draftPositionX = 51;
                     root.draftPositionY = 96;

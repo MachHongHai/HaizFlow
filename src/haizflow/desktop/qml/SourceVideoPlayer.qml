@@ -19,6 +19,9 @@ Item {
     property bool sourceDetached: false
     property real primePosition: 0
     property bool showFullscreen: true
+    property bool primeOnLoad: false
+    property bool primeWithoutThumbnail: false
+    property bool previewMuted: false
     readonly property rect frameRect: inlineFrameReady ? inlineOutput.contentRect
         : Qt.rect((inlineThumbnail.width - inlineThumbnail.paintedWidth) / 2,
                   (inlineThumbnail.height - inlineThumbnail.paintedHeight) / 2,
@@ -29,16 +32,22 @@ Item {
     readonly property bool playing: player.playbackState === MediaPlayer.PlayingState && !priming
 
     function togglePlayback() {
+        const wasPlaying = root.playing;
         primeSafetyTimer.stop();
         priming = false;
-        previewAudio.muted = false;
-        if (player.playbackState === MediaPlayer.PlayingState) {
+        if (wasPlaying) {
             player.pause();
             return;
         }
         if (player.mediaStatus === MediaPlayer.EndOfMedia)
             player.position = 0;
         player.play();
+    }
+
+    function stopPlayback() {
+        primeSafetyTimer.stop();
+        priming = false;
+        player.stop();
     }
 
     function beginScrub(positionSeconds) {
@@ -65,7 +74,6 @@ Item {
             return;
         primePosition = player.position;
         priming = true;
-        previewAudio.muted = true;
         player.play();
         primeSafetyTimer.restart();
     }
@@ -76,7 +84,6 @@ Item {
         primeSafetyTimer.stop();
         player.pause();
         player.position = primePosition;
-        previewAudio.muted = false;
         priming = false;
     }
 
@@ -91,6 +98,7 @@ Item {
     }
 
     onSourceChanged: {
+        primeSafetyTimer.stop();
         sourceDetached = false;
         inlineFrameReady = false;
         fullscreenFrameReady = false;
@@ -147,6 +155,11 @@ Item {
             fillMode: Image.PreserveAspectFit
             asynchronous: true
             visible: !root.inlineFrameReady && status === Image.Ready
+            onStatusChanged: {
+                if (status === Image.Error && root.primeWithoutThumbnail && !root.inlineFrameReady
+                        && player.mediaStatus === MediaPlayer.LoadedMedia)
+                    Qt.callLater(root.refreshPausedFrame)
+            }
         }
 
         PreviewTransport {
@@ -158,7 +171,14 @@ Item {
             duration: Math.max(1, Number(player.duration || 0) / 1000)
             playing: root.playing
             showFullscreen: root.showFullscreen
+            showStop: true
+            showAudio: true
+            canSeek: player.seekable
+            canStop: root.hasSource
+            muted: root.previewMuted
             onPlaybackToggled: root.togglePlayback()
+            onStopRequested: root.stopPlayback()
+            onMuteRequested: root.previewMuted = !root.previewMuted
             onScrubStarted: function(position) { root.beginScrub(position); }
             onScrubbed: function(position) { root.updateScrub(position); }
             onScrubFinished: function(position) { root.finishScrub(position); }
@@ -215,7 +235,14 @@ Item {
                 duration: Math.max(1, Number(player.duration || 0) / 1000)
                 playing: root.playing
                 fullscreen: true
+                showStop: true
+                showAudio: true
+                canSeek: player.seekable
+                canStop: root.hasSource
+                muted: root.previewMuted
                 onPlaybackToggled: root.togglePlayback()
+                onStopRequested: root.stopPlayback()
+                onMuteRequested: root.previewMuted = !root.previewMuted
                 onScrubStarted: function(position) { root.beginScrub(position); }
                 onScrubbed: function(position) { root.updateScrub(position); }
                 onScrubFinished: function(position) { root.finishScrub(position); }
@@ -250,6 +277,7 @@ Item {
 
     DefaultAudioOutput {
         id: previewAudio
+        muted: root.previewMuted || root.priming
     }
 
     MediaPlayer {
@@ -259,7 +287,10 @@ Item {
         audioOutput: previewAudio
 
         onMediaStatusChanged: {
-            if (mediaStatus === MediaPlayer.EndOfMedia) {
+            if (mediaStatus === MediaPlayer.LoadedMedia && (root.primeOnLoad || (root.primeWithoutThumbnail
+                    && (inlineThumbnail.status === Image.Error || String(root.thumbnailSource || "").length === 0)))) {
+                Qt.callLater(root.refreshPausedFrame);
+            } else if (mediaStatus === MediaPlayer.EndOfMedia) {
                 player.pause();
                 player.position = 0;
             }

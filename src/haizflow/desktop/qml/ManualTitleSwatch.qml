@@ -15,7 +15,7 @@ Button {
     focusPolicy: Qt.TabFocus
     hoverEnabled: true
     implicitWidth: 104
-    implicitHeight: hasArtwork ? 76 : 54
+    implicitHeight: preset.group === "tall" ? 122 : hasArtwork ? 82 : 54
     padding: Theme.space4
     Accessible.name: preset.label
     Accessible.checkable: true
@@ -42,7 +42,7 @@ Button {
                 anchors.fill: parent
                 anchors.margins: Theme.space4
                 source: root.preset.art || ""
-                sourceSize: Qt.size(360, 160)
+                sourceSize: root.preset.group === "tall" ? Qt.size(300, 300) : Qt.size(360, 160)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 visible: root.hasArtwork
@@ -58,14 +58,27 @@ Button {
                 font.bold: true
             }
         }
-        Text {
+        RowLayout {
             Layout.fillWidth: true
-            text: root.preset.label
-            horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideRight
-            color: root.selected ? Theme.text : Theme.textMuted
-            font.family: Theme.fontFamily
-            font.pixelSize: TypeScale.label
+            spacing: Theme.space4
+            Text {
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.space4
+                text: root.preset.label
+                elide: Text.ElideRight
+                color: root.selected ? Theme.text : Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: TypeScale.label
+                font.weight: root.selected ? Font.DemiBold : Font.Normal
+            }
+            AppIcon {
+                Layout.rightMargin: Theme.space4
+                glyph: IconCatalog.glyph("success")
+                iconColor: Theme.interactive
+                iconSize: 12
+                opacity: root.selected ? 1 : 0
+                Accessible.ignored: true
+            }
         }
     }
 }

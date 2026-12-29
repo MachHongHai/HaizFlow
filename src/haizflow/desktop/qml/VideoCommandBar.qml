@@ -4,20 +4,32 @@ import "."
 
 Rectangle {
     id: root
+    objectName: "autoCommandBar"
 
     signal requestReviewTranslation()
+    signal requestViewResult()
 
-    readonly property bool hasOutput: AppController.hasSelectedOutput
-    readonly property bool hasProject: AppController.hasOpenProject
+    readonly property bool hasOutput: AppController.hasSelectedOutput && !!AppController.selectedOutputSource
     readonly property bool selectedProcessing: AppController.isSelectedVideoProcessing
     readonly property bool selectedQueued: AppController.isSelectedVideoQueued
     readonly property bool selectedActive: root.selectedProcessing || root.selectedQueued
     readonly property bool pausePending: AppController.selectedStatus === "paused" && root.selectedQueued
     readonly property bool selectedExportActive: AppController.selectedVideoExportActive
-    readonly property bool canProcess: AppController.hasSelectedVideo && !root.selectedActive
+    readonly property bool canProcess: AppController.hasSelectedVideo && String(AppController.videoPath || "").length > 0 && !root.selectedActive
         && !root.selectedExportActive
-    readonly property bool canReview: AppController.selectedStatus === "awaiting_review"
-    readonly property string headline: AppController.selectedStatus === "failed"
+    readonly property bool preparingMusic: AppController.hasSelectedVideo
+        && String(AppController.backgroundMusicExtractionVideoId || "") === AppController.selectedVideoId
+    readonly property bool canReview: !root.selectedActive && !root.selectedExportActive
+        && AppController.selectedStatus === "awaiting_review"
+    readonly property bool canResume: !root.selectedActive && !root.selectedExportActive
+        && AppController.selectedStatus === "paused"
+    readonly property bool canViewResult: !root.selectedActive && !root.selectedExportActive
+        && AppController.selectedStatus === "done" && root.hasOutput
+    readonly property bool showRerun: root.canReview || root.canResume || root.canViewResult
+    readonly property bool canStart: root.canProcess && !root.showRerun
+    readonly property string headline: root.preparingMusic
+        ? qsTr("Đang lấy âm thanh từ video…")
+        : AppController.selectedStatus === "failed"
         ? AppController.selectedFailureTitle
         : AppController.selectedStatus === "cancelled"
             ? qsTr("Đã dừng")
@@ -49,7 +61,7 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true
-            text: root.headline
+            text: root.selectedActive ? "" : root.headline
             color: AppController.selectedStatus === "failed" ? Theme.danger : Theme.text
             font.pixelSize: Theme.body
             font.weight: Font.DemiBold
@@ -58,7 +70,7 @@ Rectangle {
         }
 
         Text {
-            visible: AppController.selectedElapsed.length > 0
+            visible: !root.selectedActive && root.width >= 580 && AppController.selectedElapsed.length > 0
             text: qsTr("Thời gian: %1").arg(AppController.selectedElapsed)
             color: Theme.textMuted
             font.pixelSize: Theme.caption
@@ -69,6 +81,7 @@ Rectangle {
             spacing: Theme.space8
 
             StudioButton {
+                objectName: "autoReviewButton"
                 visible: root.canReview
                 text: qsTr("Duyệt phụ đề")
                 iconGlyph: "\uE70F"
@@ -78,32 +91,43 @@ Rectangle {
 
             DeferredActionButton {
                 objectName: "autoResumeButton"
-                visible: AppController.selectedStatus === "paused" && !root.selectedQueued
+                visible: root.canResume
                 readyText: qsTr("Tiếp tục")
                 iconGlyph: "\uE768"
-                variant: "secondary"
-                actionEnabled: !root.selectedActive
-                actionContext: ({videoId: AppController.selectedVideoId})
+                variant: "primary"
+                actionEnabled: root.canResume && !root.preparingMusic
+                actionContext: ({videoId: AppController.selectedVideoId, projectKey: AppController.projectKey})
                 onExecute: context => {
                     if (context && context.videoId === AppController.selectedVideoId
-                            && AppController.selectedStatus === "paused" && !root.selectedQueued)
+                            && context.projectKey === AppController.projectKey && root.canResume && !root.preparingMusic)
                         AppController.resumeSelectedVideo();
                 }
             }
 
             DeferredActionButton {
                 objectName: "autoProcessButton"
-                visible: !root.selectedActive
-                readyText: ["paused", "done", "failed", "cancelled", "awaiting_review"].indexOf(AppController.selectedStatus) >= 0
+                visible: root.canStart
+                readyText: ["done", "failed", "cancelled"].indexOf(AppController.selectedStatus) >= 0
                     ? qsTr("Xử lý lại") : qsTr("Xử lý")
                 iconGlyph: "\uE768"
                 variant: "primary"
-                actionEnabled: root.canProcess
-                actionContext: ({videoId: AppController.selectedVideoId})
+                actionEnabled: root.canStart && !root.preparingMusic
+                actionContext: ({videoId: AppController.selectedVideoId, projectKey: AppController.projectKey})
                 onExecute: context => {
-                    if (context && context.videoId === AppController.selectedVideoId && root.canProcess)
+                    if (context && context.videoId === AppController.selectedVideoId
+                            && context.projectKey === AppController.projectKey && root.canStart && !root.preparingMusic)
                         AppController.requestAutoProcessing();
                 }
+            }
+
+            StudioButton {
+                objectName: "autoViewResultButton"
+                visible: root.canViewResult
+                text: qsTr("Xem kết quả")
+                iconGlyph: "\uE768"
+                leadingIconWithText: true
+                variant: "primary"
+                onClicked: root.requestViewResult()
             }
 
             StudioButton {

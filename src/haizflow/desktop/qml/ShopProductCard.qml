@@ -7,6 +7,7 @@ Rectangle {
 
     required property string name
     required property string description
+    required property string productLink
     property url photoSource
     signal openRequested
     signal actionFocused
@@ -15,7 +16,7 @@ Rectangle {
     color: Theme.surfaceElevated
     border.color: Theme.divider
     border.width: 1
-    implicitHeight: body.implicitHeight + Theme.space24
+    implicitHeight: body.implicitHeight + 2 * Theme.space12
 
     ColumnLayout {
         id: body
@@ -31,7 +32,6 @@ Rectangle {
 
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 76
             spacing: Theme.space4
 
             Text {
@@ -48,6 +48,7 @@ Rectangle {
             }
 
             Text {
+                objectName: "shopProductDescription"
                 Layout.fillWidth: true
                 visible: text.length > 0
                 text: root.description
@@ -59,8 +60,15 @@ Rectangle {
                 maximumLineCount: 3
                 elide: Text.ElideRight
             }
+        }
 
-            Item { Layout.fillHeight: true }
+        Item { Layout.fillHeight: true }
+
+        ShopProductLink {
+            Layout.fillWidth: true
+            productName: root.name
+            link: root.productLink
+            onActionFocused: root.actionFocused()
         }
 
         StudioButton {

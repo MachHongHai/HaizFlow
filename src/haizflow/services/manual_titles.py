@@ -5,8 +5,9 @@ from functools import lru_cache
 from io import BytesIO
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
 
+from haizflow.core import title_entrance
 from haizflow.pipeline.title_cards import INTRO_TEMPLATES
 from haizflow.schemas.editor import EditorClip, EditorTextStyle, EditorTrack, EditorTransform
 from haizflow.services import editor_documents
@@ -37,7 +38,7 @@ def canvas_style(style, width, height):
                                     "background_padding": round(style.background_padding * scale)})
 
 
-class Title(BaseModel):
+class Title(title_entrance.LayerEffects):
     text: str = Field(min_length=1, max_length=160)
     start_ms: int = Field(ge=0)
     end_ms: int = Field(ge=0)
@@ -99,13 +100,15 @@ def draft_preview(values):
 @lru_cache(maxsize=2)
 def template_catalog(vietnamese: bool):
     episode, film = ("Phần 1", "Tên bộ phim") if vietnamese else ("Part 1", "Film title")
-    return [
-        {"key": key, "x": 50, "bold": True, "alignment": "left" if key == "editorial" else "center",
-         **template, "example": (film if key in {"film_open", "editorial"} else episode),
-         "art": draft_preview({"preset": key, "size": template["size"], "color": template["foreground"],
-                               "text": film if key in {"film_open", "editorial"} else episode})}
-        for key, template in INTRO_TEMPLATES.items()
-    ]
+    catalog = []
+    for key, template in INTRO_TEMPLATES.items():
+        example = film if key in {"film_open", "editorial"} else episode
+        alignment = "left" if key == "editorial" else "center"
+        art = draft_preview({"preset": key, "size": template["size"], "color": template["foreground"],
+                             "text": example, "alignment": alignment})
+        catalog.append({"key": key, "group": "chapter", "x": 50, "bold": True, "alignment": alignment,
+                        **template, "example": example, "art": art})
+    return catalog
 
 
 def title_payload(document, clip):
@@ -115,27 +118,67 @@ def title_payload(document, clip):
                  size=round(style.font_size), color=style.text_color, bold=style.font_weight >= 600,
                  preset=clip.metadata.get("title_preset", "plain"), alignment=style.alignment,
                  background_color=style.background_color,
-                 background_opacity=style.background_opacity_percent)
+                 background_opacity=style.background_opacity_percent, **title_entrance.profile(clip).model_dump())
+
+
+def track_name(text):
+    return next((line.strip() for line in text.splitlines() if line.strip()), "Chữ")[:120]
+
+
+def partition_tracks(document):
+    """Open old shared title tracks as separate rows without altering clip IDs."""
+    by_track = {}
+    for clip in document.clips:
+        if title_entrance.is_title(clip):
+            by_track.setdefault(clip.track_id, []).append(clip)
+    if not any(len(clips) > 1 for clips in by_track.values()):
+        return
+    tracks = []
+    offset = 0
+    for track in sorted(document.tracks, key=lambda item: (item.order, item.track_id)):
+        clips = sorted(by_track.get(track.track_id, ()), key=lambda item: (item.start_ms, item.clip_id))
+        track.order += offset
+        tracks.append(track)
+        for index, clip in enumerate(clips[1:], 1):
+            offset += 1
+            clip.track_id = title_entrance.TITLE_TRACK_PREFIX + clip.clip_id
+            tracks.append(track.model_copy(update={"track_id": clip.track_id, "name": track_name(clip.name),
+                                                   "order": track.order + index}))
+    # Equal old order values are legal; preserve their existing sorted stacking
+    # order and guarantee a distinct slot for every split layer.
+    for index in range(1, len(tracks)):
+        tracks[index].order = max(tracks[index].order, tracks[index - 1].order + 1)
+    document.tracks = tracks
 
 
 def put_title(document, data, clip_id=""):
     from haizflow.services import manual_position
 
-    draft = Title.model_validate(data)
+    allowed = [item for item in document.clips if title_entrance.is_title(item)]
+    current = next((item for item in allowed if item.clip_id == clip_id), None)
+    if (clip_id and current is None) or (current is None and len(allowed) >= MAX_TITLES):
+        raise ValueError("The title could not be edited or the title track is full.")
+    prior = title_entrance.profile(current).model_dump() if current else {}
+    draft = Title.model_validate({**prior, **data})
     text = draft.text.strip()
     if (not text or draft.end_ms > document.sequence.duration_ms
             or draft.end_ms - draft.start_ms < MIN_DURATION):
         raise ValueError("Title must fit the current timeline.")
-    allowed = [item for item in document.clips if item.track_id == TRACK and item.kind == "text"]
-    current = next((item for item in allowed if item.clip_id == clip_id), None)
-    if (clip_id and current is None) or (current is None and len(allowed) >= MAX_TITLES):
-        raise ValueError("The title could not be edited or the title track is full.")
-    track = next((item for item in document.tracks if item.track_id == TRACK), None)
+    track = next((item for item in document.tracks if current and item.track_id == current.track_id), None)
     if track and track.locked:
         raise ValueError("The title track is locked.")
-    if track is None:
-        document.tracks.append(EditorTrack(track_id=TRACK, kind="overlay", name="Chữ", order=21))
-    clip = current or EditorClip(clip_id=editor_documents.new_id("title"), kind="text", track_id=TRACK)
+    if current is None:
+        from haizflow.services.manual_images import _visual_stack
+
+        clip_id = editor_documents.new_id("title")
+        track_id = title_entrance.TITLE_TRACK_PREFIX + clip_id
+        order = max(20, max((item.order for item in _visual_stack(document)), default=20)) + 1
+        document.tracks.append(EditorTrack(track_id=track_id, kind="overlay", name=track_name(text), order=order))
+        clip = EditorClip(clip_id=clip_id, kind="text", track_id=track_id)
+    else:
+        clip = current
+        if track and track.name in {"Chữ", track_name(current.name)}:
+            track.name = track_name(text)
     previous = clip.model_copy(deep=True) if current and manual_position.point_times(current) else None
     clip.name, clip.start_ms, clip.duration_ms = text, draft.start_ms, draft.end_ms - draft.start_ms
     if previous and (clip.start_ms != previous.start_ms or clip.duration_ms != previous.duration_ms):
@@ -146,6 +189,7 @@ def put_title(document, data, clip_id=""):
             "position_x_percent": draft.x, "position_y_percent": draft.y})
     clip.style_override = _style_override(draft, text)
     clip.metadata["title_preset"] = draft.preset
+    title_entrance.store(clip, draft)
     if current is None:
         document.clips.append(clip)
     return clip.clip_id

@@ -170,6 +170,67 @@ def _legacy_source_fingerprint(path, generation):
     return fingerprint
 
 
+def _watermark_entries(video, duration_ms):
+    assets, clips = [], []
+    watermark_kind = str(getattr(video, "watermark_kind", "text") or "text")
+    watermark_path = str((video.files or {}).get(f"watermark_{watermark_kind}") or "")
+    watermark_text = str(getattr(video, "watermark_text", "") or "")
+    if watermark_text or watermark_path:
+        asset_id = ""
+        if watermark_path:
+            asset_id = "watermark-media"
+            assets.append(
+                EditorAsset(
+                    asset_id=asset_id,
+                    kind="image" if watermark_kind == "image" else "video",
+                    name=Path(watermark_path).name,
+                    path=watermark_path,
+                    fingerprint=_fingerprint(watermark_path),
+                    duration_ms=duration_ms,
+                )
+            )
+        clips.append(
+            EditorClip(
+                clip_id="watermark-1",
+                track_id="overlays",
+                kind=watermark_kind if watermark_kind in {"text", "image", "video"} else "text",
+                asset_id=asset_id,
+                name=watermark_text or "Watermark",
+                duration_ms=duration_ms,
+                source_out_ms=duration_ms,
+                style_id="watermark-default",
+                transform=EditorTransform(
+                    position_x_percent=50,
+                    position_y_percent=50,
+                    scale_x_percent=float(getattr(video, "watermark_scale_percent", 100)),
+                    scale_y_percent=float(getattr(video, "watermark_scale_percent", 100)),
+                    opacity_percent=float(getattr(video, "watermark_opacity_percent", 46)),
+                ),
+                metadata={"preset": "watermark", "legacy_motion": getattr(video, "watermark_moving", True),
+                          **({"watermark_position": video.watermark_position.model_dump()}
+                             if getattr(video, "watermark_position", None) else {})},
+            )
+        )
+    return assets, clips
+
+
+def reconcile_watermark(video, document) -> bool:
+    assets, clips = _watermark_entries(video, document.sequence.duration_ms)
+    prior_assets = [asset for asset in document.assets if asset.asset_id == "watermark-media"]
+    prior_clips = [clip for clip in document.clips if clip.clip_id == "watermark-1"]
+    changed = False
+    if prior_assets != assets:
+        document.assets = [asset for asset in document.assets if asset.asset_id != "watermark-media"] + assets
+        changed = True
+    if prior_clips != clips:
+        document.clips = [clip for clip in document.clips if clip.clip_id != "watermark-1"] + clips
+        changed = True
+    if clips and not any(track.track_id == "overlays" for track in document.tracks):
+        document.tracks.append(EditorTrack(track_id="overlays", kind="overlay", name="Lớp phủ", order=20))
+        changed = True
+    return changed
+
+
 def build_legacy_document(video) -> EditorDocument:
     segments = _legacy_segments(video)
     duration_ms = _source_duration_ms(video, segments)
@@ -279,45 +340,9 @@ def build_legacy_document(video) -> EditorDocument:
             )
         )
 
-    watermark_kind = str(getattr(video, "watermark_kind", "text") or "text")
-    watermark_path = str((video.files or {}).get(f"watermark_{watermark_kind}") or "")
-    watermark_text = str(getattr(video, "watermark_text", "") or "")
-    if watermark_text or watermark_path:
-        asset_id = ""
-        if watermark_path:
-            asset_id = "watermark-media"
-            assets.append(
-                EditorAsset(
-                    asset_id=asset_id,
-                    kind="image" if watermark_kind == "image" else "video",
-                    name=Path(watermark_path).name,
-                    path=watermark_path,
-                    fingerprint=_fingerprint(watermark_path),
-                    duration_ms=duration_ms,
-                )
-            )
-        clips.append(
-            EditorClip(
-                clip_id="watermark-1",
-                track_id="overlays",
-                kind=watermark_kind if watermark_kind in {"text", "image", "video"} else "text",
-                asset_id=asset_id,
-                name=watermark_text or "Watermark",
-                duration_ms=duration_ms,
-                source_out_ms=duration_ms,
-                style_id="watermark-default",
-                transform=EditorTransform(
-                    position_x_percent=50,
-                    position_y_percent=50,
-                    scale_x_percent=float(getattr(video, "watermark_scale_percent", 100)),
-                    scale_y_percent=float(getattr(video, "watermark_scale_percent", 100)),
-                    opacity_percent=float(getattr(video, "watermark_opacity_percent", 46)),
-                ),
-                metadata={"preset": "watermark", "legacy_motion": getattr(video, "watermark_moving", True),
-                          **({"watermark_position": video.watermark_position.model_dump()}
-                             if getattr(video, "watermark_position", None) else {})},
-            )
-        )
+    watermark_assets, watermark_clips = _watermark_entries(video, duration_ms)
+    assets.extend(watermark_assets)
+    clips.extend(watermark_clips)
 
     return EditorDocument(
         video_id=video.video_id,
@@ -353,6 +378,9 @@ def load(video_id: str) -> EditorDocument | None:
                 return observations[key]
         payload = json.loads(path.read_text(encoding="utf-8"))
         document = EditorDocument.model_validate(payload)
+        from haizflow.services import manual_titles
+
+        manual_titles.partition_tracks(document)
         if observations is not None:
             observations[key] = document
         return document
@@ -579,9 +607,12 @@ def invalidate_edited_voice(clip: EditorClip, previous_text: str, text: str, rev
 
 
 def save(video, document: EditorDocument, *, bump_revision: bool = True) -> EditorDocument:
+    from haizflow.services import manual_titles
+
     if document.video_id != video.video_id:
         raise ValueError("Editor document belongs to another video.")
     stored = document.model_copy(deep=True)
+    manual_titles.partition_tracks(stored)
     stored.schema_version = 4 if stored.sequence.main_source_clips else EDITOR_DOCUMENT_SCHEMA_VERSION
     if bump_revision:
         stored.revision += 1
@@ -620,7 +651,8 @@ def ensure(video) -> EditorDocument:
         reconciled = _reconcile_media_assets(current_video, existing)
         primary_added = ensure_primary(reconciled)
         result_added = ensure_result(reconciled)
-        if primary_added or result_added:
+        watermark_changed = reconcile_watermark(current_video, reconciled)
+        if primary_added or result_added or watermark_changed:
             return save(video, reconciled)
         if reconciled is not existing:
             return save(video, reconciled)

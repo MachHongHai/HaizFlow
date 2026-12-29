@@ -4,11 +4,13 @@
 def results(videos, jobs=()):
     exports = {job["videoId"]: job for job in jobs}
     rows = []
+    awaiting_review = 0
     for video in videos:
         if video is None:
             continue
         job = exports.get(video.video_id)
         status = job["status"] if job else video.status
+        awaiting_review += video.status == "awaiting_review"
         error = str((job.get("error") if job else video.error) or "")
         rows.append({"videoId": video.video_id, "fileName": video.original_filename,
                      "status": status, "error": error, "step": str(video.step or "")})
@@ -16,6 +18,7 @@ def results(videos, jobs=()):
             "succeeded": sum(row["status"] == "done" for row in rows),
             "failed": sum(row["status"] == "failed" for row in rows),
             "cancelled": sum(row["status"] == "cancelled" for row in rows),
+            "awaitingReview": awaiting_review,
             "waiting": sum(row["status"] not in {"done", "failed", "cancelled"} for row in rows)}
 
 

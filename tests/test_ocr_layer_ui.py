@@ -77,7 +77,7 @@ def test_keep_selection_is_applied_even_when_region_commit_refreshes_bindings():
 import QtQuick.Controls.Basic
 import "{QML_DIR.as_uri()}"
 ApplicationWindow {{
-    width: 360; height: 340; visible: true; color: Theme.surface
+    width: 360; height: 390; visible: true; color: Theme.surface
     Component.onCompleted: I18n.language = "vi"
     QtObject {{
         id: testInspector
@@ -121,9 +121,10 @@ ApplicationWindow {{
             ocrLayers = [selectedOcrLayer];
         }}
     }}
+    SectionHeader {{ x: 16; y: 14; width: parent.width - 32; title: "Che phụ đề" }}
     ManualImageToolPanel {{
         id: panel; objectName: "panel"
-        x: 16; y: 16; width: parent.width - 32
+        x: 16; y: 54; width: parent.width - 32
         inspector: testInspector
         controller: ocrBackend
     }}
@@ -143,15 +144,28 @@ ApplicationWindow {{
         QTest.qWait(50)
         selector = window.findChild(QQuickItem, "ocrTreatmentSelector")
         assert selector is not None
+        def visual(item, name):
+            if item.objectName() == name:
+                return item
+            return next((match for child in item.childItems() if (match := visual(child, name)) is not None), None)
+
+        for mode in ("keep", "blur", "patch"):
+            still = visual(selector, f"manualCoverStill_{mode}")
+            assert still is not None and still.property("loaded")
+        if directory := os.getenv("HAIZFLOW_UI_CAPTURE_DIR"):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            assert window.grabWindow().save(str(Path(directory) / "manual-subtitle-cover.png"))
         slider = window.findChild(QQuickItem, "ocrBlurStrengthSlider")
         assert not slider.isVisible()  # Patch never exposes blur strength.
         assert window.findChild(QObject, "addOcrLayerButton") is not None
         assert window.findChild(QObject, "ocrLayerSelector") is not None
-        assert QMetaObject.invokeMethod(selector, "activated", Qt.DirectConnection, Q_ARG(str, "keep"))
+        keep = visual(selector, "manualCoverMode_keep")
+        keep.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Space)
         QTest.qWait(30)
         panel = window.findChild(QObject, "panel")
         assert panel.property("draftTreatment") == "keep", {
-            "value": selector.property("currentValue"),
+            "value": selector.property("currentMode"),
             "enabled": selector.property("enabled"), "width": selector.property("width"),
             "selected": panel.property("clipId"),
         }
@@ -173,7 +187,8 @@ ApplicationWindow {{
         assert backend.calls[before:] == [("add", "patch")]
         assert panel.property("clipId") == "extra"
         assert panel.property("draftTreatment") == "patch"
-        assert QMetaObject.invokeMethod(selector, "activated", Qt.DirectConnection, Q_ARG(str, "blur"))
+        assert visual(selector, "manualCoverMode_keep") is None
+        assert QMetaObject.invokeMethod(selector, "modeSelected", Qt.DirectConnection, Q_ARG(str, "blur"))
         assert panel.property("draftTreatment") == "blur"
         assert window.findChild(QQuickItem, "ocrLayerSelector").property("currentText") == "Làm mờ · Lớp che 1"
         assert QMetaObject.invokeMethod(panel, "applyTreatment", Qt.DirectConnection)

@@ -33,6 +33,7 @@ Rectangle {
     property bool locked: false
     property bool quickActions: false
     property bool quickAudioAvailable: audioTrack || secondaryAudioTrack
+    property bool quickVisibilityAvailable: secondaryAudioTrack
     property bool quickEditable: !locked
     property bool secondaryEditable: quickEditable
     property bool quickVolumeAvailable: false
@@ -41,7 +42,7 @@ Rectangle {
         : kind === "ocr" ? "hide" : kind === "subtitle" || kind === "text" ? "text"
         : kind === "overlay" ? "image" : "video"
     readonly property bool audioTrack: ["voice", "source_audio", "music"].indexOf(kind) >= 0
-    readonly property bool menuAvailable: !legacyReadOnly || audioTrack || secondaryAudioTrack
+    readonly property bool menuAvailable: !legacyReadOnly || canManageTrack || audioTrack || secondaryAudioTrack
     readonly property bool stackedDialogue: (studioStyle || compactStyle) && secondaryAudioTrack
     readonly property bool rowStyle: studioStyle || compactStyle || showLayerGrip
     readonly property bool canDragLayer: layerReorderable && !locked && (canRaiseLayer || canLowerLayer)
@@ -252,13 +253,13 @@ Rectangle {
         }
 
         ColumnLayout {
-            visible: root.quickActions && (root.quickAudioAvailable || root.secondaryAudioTrack)
+            visible: root.quickActions && (root.quickAudioAvailable || root.quickVisibilityAvailable)
             Layout.alignment: Qt.AlignVCenter
             spacing: 0
 
             StudioIconButton {
                 objectName: "trackQuickCaptionVisibility"
-                visible: root.secondaryAudioTrack
+                visible: root.quickVisibilityAvailable
                 enabled: root.quickEditable
                 controlSize: 24
                 iconSize: Theme.iconSmall

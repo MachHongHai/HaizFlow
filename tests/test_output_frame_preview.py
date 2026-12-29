@@ -167,6 +167,22 @@ ApplicationWindow {{
         toolbar.setProperty("outputFormatEditable", True)
         combo.forceActiveFocus()
         QTest.keyClick(window, Qt.Key_Space)
+        QTest.qWait(150)
+        popup = combo.findChild(QObject, "outputFramePopup")
+        assert popup is not None and popup.property("opened")
+
+        def items(item):
+            yield item
+            for child in item.childItems():
+                yield from items(child)
+
+        samples = {item.objectName(): item for item in items(popup.property("contentItem"))
+                   if item.objectName().startswith("outputFrameStill_")}
+        assert len(samples) == 3 and all(item.property("loaded") for item in samples.values())
+        assert samples["outputFrameStill_blur_background_9_16"].property("source").fileName() == (
+            "output-frame-blur_background_9_16.jpg")
+        if capture_dir := os.environ.get("HAIZFLOW_UI_PREVIEWS"):
+            assert window.grabWindow().save(str(Path(capture_dir) / "output-frame-picker.png"))
         QTest.keyClick(window, Qt.Key_Up)
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(30)

@@ -358,7 +358,8 @@ FloatingToolDialog {
                     objectName: "voiceClonePlaybackButton"
                     visible: root.hasSample && !root.recording
                     text: root.samplePlaying ? qsTr("Tạm dừng") : qsTr("Nghe lại")
-                    iconGlyph: root.samplePlaying ? "\uE769" : "\uE768"
+                    iconName: root.samplePlaying ? "pause" : "play"
+                    leadingIconWithText: true
                     onClicked: root.toggleSamplePlayback()
                 }
 

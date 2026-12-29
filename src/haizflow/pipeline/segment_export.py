@@ -178,8 +178,12 @@ def render_segment(video, document, range_ms, output, token, progress):
         if region:
             region = {**region, "timeline_offset_seconds": start / 1000}
         quality = preset_settings(video.export_preset)["crf"]
-        has_overlays = any(clip.start_ms < end and clip.start_ms + clip.duration_ms > start
-                           for clip in _active_overlays(document))
+        from haizflow.services.manual_images import deferred_visual_stages
+
+        active = [clip for clip in _active_overlays(document)
+                  if clip.start_ms < end and clip.start_ms + clip.duration_ms > start]
+        fused_layers = any(deferred_visual_stages(document, active))
+        has_overlays = bool(active) and not fused_layers
         base = directory / "base.mp4"
         manual_tools.render_video(source, str(audio_path), str(subtitles), str(base), video.output_format,
             resolved_subtitle_style(cues, video.subtitle_style), video.crop, video.video_id, region, video.watermark_text,
@@ -197,6 +201,7 @@ def render_segment(video, document, range_ms, output, token, progress):
             watermark_image_path=str(video.files.get("watermark_image") or ""),
             watermark_video_path=str(video.files.get("watermark_video") or ""),
             watermark_position=video.watermark_position.model_dump() if video.watermark_position else None,
+            **({"editor_document": document} if fused_layers else {}),
             progress_callback=lambda value: report(20 + round(65 * value)))
         overlays = directory / "overlays.mp4"
         finished = apply_overlays(str(base), str(overlays), document, process_id, encoding_quality=quality,

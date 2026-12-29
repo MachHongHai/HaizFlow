@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from haizflow.desktop.editor_preview_controller import EditorPreviewController
 from haizflow.desktop.qml_controller import HaizFlowController
@@ -19,6 +20,24 @@ from haizflow.services.ocr_regions import source_frame_in_output
 from haizflow.utils.ffmpeg import _binary, get_video_dimensions, get_video_duration, get_media_stream_types
 
 QML_DIR = Path(__file__).parents[1] / "src/haizflow/desktop/qml"
+
+
+def test_stock_framing_examples_show_original_landscape_and_two_distinct_portraits():
+    images = {}
+    for mode in ("keep_ratio", "blur_background_9_16", "tiktok_9_16_crop"):
+        with Image.open(QML_DIR / "illustrations" / f"output-frame-{mode}.jpg") as image:
+            images[mode] = np.array(image.convert("RGB"))
+    original, blurred, filled = images.values()
+    assert original.shape[1] > original.shape[0]
+    assert blurred.shape == filled.shape
+    assert blurred.shape[1] * 16 == blurred.shape[0] * 9
+    assert np.mean(np.abs(blurred.astype(float) - filled.astype(float))) > 15
+    # The landscape inset retains sharp detail while the enlarged background
+    # above it is visibly blurred.
+    luminance = blurred.astype(float).mean(axis=2)
+    split = luminance.shape[0] // 4
+    assert np.abs(np.diff(luminance[split * 2:split * 3], axis=1)).mean() > 2 * (
+        np.abs(np.diff(luminance[:split], axis=1)).mean())
 
 
 @pytest.mark.parametrize("mode", ["keep_ratio", "blur_background_9_16", "tiktok_9_16_crop"])
@@ -101,7 +120,7 @@ def test_format_changes_visual_signature_but_not_preview_audio():
 
 
 def _check_frame_settings_qml():
-    from PySide6.QtCore import QCoreApplication, QEvent, QObject, QUrl
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QUrl
     from PySide6.QtGui import QGuiApplication, QFontDatabase
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     from PySide6.QtQuick import QQuickItem, QQuickWindow
@@ -150,6 +169,30 @@ OutputFrameSettings {{ width: 330 }}'''.encode(), QUrl())
         root.setProperty("outputFormat", "tiktok_9_16_crop")
         app.processEvents()
         assert combo.property("currentIndex") == 2
+
+        def items(item):
+            yield item
+            for child in item.childItems():
+                yield from items(child)
+
+        root.setWidth(360)
+        root.setProperty("editable", True)
+        root.setProperty("compact", False)
+        window.resize(590, 540)
+        combo.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Space)
+        QTest.qWait(180)
+        popup = combo.findChild(QObject, "outputFramePopup")
+        assert popup is not None and popup.property("opened") and popup.property("width") >= 300
+        samples = [item for item in items(popup.property("contentItem"))
+                   if item.objectName().startswith("outputFrameStill_")]
+        assert len(samples) == 3 and all(item.property("loaded") for item in samples)
+        assert spy.count() == 0
+        QTest.keyClick(window, Qt.Key_Escape)
+        QTest.qWait(180)
+        assert not popup.property("visible") and combo.hasActiveFocus()
+        root.setProperty("compact", True)
+        assert not combo.property("showExamples")  # Batch defaults stay text-only.
     finally:
         window.close()
         root.deleteLater()

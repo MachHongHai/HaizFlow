@@ -1,10 +1,12 @@
 from pathlib import Path
 import shutil
+from queue import Queue
 import subprocess
 import sys
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from PIL import Image
@@ -77,6 +79,80 @@ def test_bad_type_cancelled_copy_and_unowned_id_are_not_published(sample_media, 
     assert error.exists()
 
 
+def test_video_library_music_extracts_only_audio_and_preserves_music_on_cancel_or_failure(
+        sample_media, tmp_path, monkeypatch):
+    import json
+    from haizflow.desktop import project_import_controller as imports
+
+    _, silent, audio = sample_media
+    source = tmp_path / "video-with-audio.mp4"
+    subprocess.run([_binary("ffmpeg"), "-v", "error", "-i", str(silent), "-i", str(audio),
+                    "-c:v", "copy", "-c:a", "aac", "-shortest", str(source)], check=True, capture_output=True)
+    ids = [media_library.add_file(path, threading.Event())[0] for path in (source, silent)]
+    library_source, silent_source = [media_library.find_path(identifier, "source") for identifier in ids]
+    assert library_source and silent_source
+    workspace = tmp_path / "live-project"
+    (workspace / "input").mkdir(parents=True)
+    previous = workspace / "input" / "background_music.wav"
+    shutil.copy2(audio, previous)
+    selected = SimpleNamespace(video_id="auto", files={"background_music": str(previous)},
+                               project_type="single", created_at="first", manual_tool_generations={"source": 1})
+    monkeypatch.setattr(video_store, "get_video", lambda key: selected if key == "auto" else None)
+    monkeypatch.setattr(video_store, "get_video_dir", lambda _: str(workspace))
+    monkeypatch.setattr(video_store, "save_video", Mock())
+    monkeypatch.setattr(video_store, "log_to_video", Mock())
+    monkeypatch.setattr(imports, "TMP_DIR", str(tmp_path / "temp"))
+    warning = Mock()
+    monkeypatch.setattr(imports.QMessageBox, "warning", warning)
+    monkeypatch.setattr(imports, "download_audio", Mock(side_effect=AssertionError("No network")))
+    host = SimpleNamespace(_selected_video_id="auto", _background_music_path=str(previous),
+                           _processing_queue=SimpleNamespace(contains=lambda _: False),
+                           _media_import_events=Queue(), _background_music_import_busy=False,
+                           backgroundMusicImportChanged=Mock(), backgroundMusicChanged=Mock(),
+                           selectedVideoChanged=Mock(), refreshVideos=Mock(),
+                           _capture_video_asset_snapshot=Mock(return_value={"assets": True}),
+                           _record_video_asset_change=Mock())
+    controller = imports.ProjectImportController(host)
+
+    def prepare(path):
+        assert controller.set_background_music(path)
+        assert controller.music_extraction_video_id == "auto"
+        assert host._background_music_import_busy
+        return host._media_import_events.get(timeout=15)
+
+    controller._finish_background_music_download(prepare(silent_source))
+    warning.assert_called_once()
+    assert "No usable audio track" in warning.call_args.args[-1]
+    assert selected.files["background_music"] == str(previous)
+    assert previous.is_file()
+
+    event = prepare(library_source)
+    controller.cancel_background_music_link_import()
+    controller._finish_background_music_download(event)
+    assert selected.files["background_music"] == str(previous)
+    assert previous.is_file()
+
+    event = prepare(library_source)
+    selected.manual_tool_generations["source"] = 2
+    controller._finish_background_music_download(event)
+    assert selected.files["background_music"] == str(previous)
+
+    event = prepare(library_source)
+    host._selected_video_id = "another-project"
+    host._background_music_path = "other.wav"
+    controller._finish_background_music_download(event)
+    music = Path(selected.files["background_music"])
+    assert music.is_relative_to(workspace) and music.suffix == ".flac"
+    assert host._background_music_path == "other.wav"
+    assert not previous.exists() and Path(library_source).is_file()
+    metadata = subprocess.check_output([_binary("ffprobe"), "-v", "error", "-show_entries", "stream=codec_type",
+                                        "-of", "json", str(music)], text=True)
+    assert json.loads(metadata)["streams"] == [{"codec_type": "audio"}]
+    host._record_video_asset_change.assert_called_once()
+    assert not host._background_music_import_busy
+    assert not list((tmp_path / "temp" / "background-music").iterdir())
+
+
 def test_library_qml_filters_picks_and_plays_real_media(sample_media, tmp_path):
     result = subprocess.run([sys.executable, "-u", str(Path(__file__).resolve()),
                              str(tmp_path / "library"), *(str(path) for path in sample_media)],
@@ -87,8 +163,8 @@ def test_library_qml_filters_picks_and_plays_real_media(sample_media, tmp_path):
 def exercise_qml(sample_media, library_root):
     import os
 
-    from PySide6.QtCore import QObject, QPointF, Property, Qt, QUrl, Signal
-    from PySide6.QtGui import QFontDatabase, QGuiApplication
+    from PySide6.QtCore import QObject, QPoint, QPointF, Property, Qt, QUrl, Signal
+    from PySide6.QtGui import QFontDatabase, QGuiApplication, QWheelEvent
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     from PySide6.QtQuick import QQuickWindow
     from PySide6.QtTest import QTest
@@ -135,6 +211,10 @@ ApplicationWindow {{
     Binding {{ target: UiMetrics; property: "viewportWidth"; value: window.width }}
     RouteHost {{ anchors.fill: parent; currentRoute: "media-library" }}
     MediaLibraryPickerLoader {{ objectName: "picker"; usage: "audio"; onMediaChosen: path => {{ window.chosen = path; }} }}
+    AutoMusicButton {{
+        objectName: "autoMusic"; x: 370; y: 12; visible: false
+        onLibraryChosen: path => {{ window.chosen = path; }}
+    }}
     Loader {{
         id: overlayTest
         active: window.verifyOverlay
@@ -171,7 +251,11 @@ ApplicationWindow {{
         search = browser.findChild(QObject, "librarySearch")
         filters = browser.findChild(QObject, "libraryTypeFilter")
         assert header.property("subtitle") == ""
-        for viewport_width, margin in ((1120, 16), (1440, 20), (1920, 24)):
+        viewport_sizes = ((1120, 16), (1440, 20), (1920, 24))
+        if app.platformName() == "windows":
+            viewport_sizes = tuple(size for size in viewport_sizes
+                                   if size[0] + 30 < window.screen().availableGeometry().width())
+        for viewport_width, margin in viewport_sizes:
             window.resize(viewport_width, 700)
             QTest.qWait(40)
             assert header.mapToScene(QPointF()) == QPointF(margin, margin)
@@ -194,15 +278,79 @@ ApplicationWindow {{
         assert preview.findChild(QObject, "libraryPreviewTitle").property("text") == Path(sample_media[0]).name
         assert preview.findChild(QObject, "libraryRemoveFile").isVisible()
         assert not player.property("source").isValid()
+        view = preview.findChild(QObject, "libraryMediaViewport")
+        poster = preview.findChild(QObject, "libraryPreviewPoster")
+        fullscreen = preview.findChild(QObject, "libraryFullscreenButton")
+        zoom_in = preview.findChild(QObject, "libraryZoomIn")
+        zoom_reset = preview.findChild(QObject, "libraryZoomReset")
+
+        def click(control):
+            assert control.isVisible() and control.isEnabled()
+            QTest.qWait(50)
+            point = control.mapToScene(QPointF(control.width() / 2, control.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+
+        wait_for(poster.isVisible)
+        wheel_pos = view.mapToScene(QPointF(view.width() / 2, view.height() / 2))
+        event = QWheelEvent(wheel_pos, window.mapToGlobal(wheel_pos.toPoint()), QPoint(), QPoint(0, 120),
+                            Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+        app.sendEvent(window, event)
+        wait_for(lambda: view.property("zoomFactor") > 1)
+        click(zoom_reset)
+        click(zoom_in)
+        wait_for(lambda: view.property("zoomFactor") > 1)
+        while preview.property("zoomPercent") < 200:
+            click(zoom_in)
+        center = view.mapToScene(QPointF(view.width() / 2, view.height() / 2)).toPoint()
+        offset = QPointF(40, 30).toPoint()
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, center)
+        QTest.mouseMove(window, center + offset)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, center + offset)
+        assert view.property("panX") > 0 and view.property("panY") > 0
+        click(zoom_reset)
+        assert preview.property("zoomPercent") == 100 and view.property("panX") == 0
+        initial_mode = window.visibility()
+        click(fullscreen)
+        wait_for(lambda: preview.property("fullscreen") and window.visibility() == QQuickWindow.FullScreen)
+        assert poster.isVisible() and not player.property("source").isValid()
+        QTest.keyClick(window, Qt.Key_Escape)
+        wait_for(lambda: not preview.property("fullscreen") and window.visibility() == initial_mode)
         if directory:
             Path(directory).mkdir(parents=True, exist_ok=True)
             QTest.qWait(220)
             assert window.grabWindow().save(str(Path(directory) / "library.png"))
         browser.setProperty("selectedId", library_ids[1])
-        browser.findChild(QObject, "libraryPreviewPlay").clicked.emit()
-        wait_for(lambda: player.property("hasVideo") and player.property("duration") > 0)
+        play = preview.findChild(QObject, "libraryPreviewPlay")
+        output = preview.findChild(QObject, "libraryVideoOutput")
+        library_sink = output.property("videoSink")
+        click(play)
+        wait_for(lambda: player.property("hasVideo") and player.property("position") >= 250)
+        assert play.property("iconName") == "pause"
+        if directory:
+            assert output.width() > 0 and output.height() > 0 and output.property("contentRect").width() > 0
+            assert window.grabWindow().save(str(Path(directory) / "library-video.png"))
+        click(fullscreen)
+        wait_for(lambda: preview.property("fullscreen") and output.property("videoSink") is library_sink)
+        click(play)
+        wait_for(lambda: not preview.property("playing") and play.property("iconName") == "play")
+        playing_position = player.property("position")
+        assert playing_position >= 250 and library_sink.videoFrame().isValid()
+        click(zoom_in)
+        wait_for(lambda: view.property("zoomFactor") > 1)
+        if directory:
+            QTest.qWait(150)
+            capture = window.grabWindow()
+            assert capture.save(str(Path(directory) / "library-fullscreen.png"))
+            if app.platformName() == "windows":
+                pixel = capture.pixelColor(capture.width() // 2, capture.height() // 2)
+                assert pixel.red() < 45 and pixel.green() > 90 and pixel.blue() > 90
+        click(fullscreen)
+        wait_for(lambda: not preview.property("fullscreen"))
+        assert player.property("position") == playing_position and library_sink.videoFrame().isValid()
         browser.setProperty("selectedId", library_ids[2])
         assert not player.property("source").isValid()
+        assert not fullscreen.isVisible() and not zoom_in.isVisible()
+        assert preview.property("zoomPercent") == 100
         browser.findChild(QObject, "libraryPreviewPlay").clicked.emit()
         wait_for(lambda: player.property("hasAudio") and player.property("duration") > 0)
         window.setProperty("verifyOverlay", True)
@@ -278,6 +426,19 @@ ApplicationWindow {{
         wait_for(lambda: dialog.property("opened") and choose.property("enabled"))
         choose.clicked.emit()
         assert Path(window.property("chosen")).suffix == ".wav"
+        wait_for(lambda: not picker.property("active"))
+        music = window.findChild(QObject, "autoMusic")
+        music.setProperty("visible", True)
+        click(music)
+        music.findChild(QObject, "autoMusicLibraryChoice").triggered.emit()
+        wait_for(lambda: (dialog := music.findChild(QObject, "mediaLibraryPicker")) is not None
+                 and dialog.property("opened") and not host.library.state)
+        dialog = music.findChild(QObject, "mediaLibraryPicker")
+        chooser = dialog.findChild(QObject, "mediaLibraryBrowser")
+        assert {item["kind"] for item in chooser.property("shown").toVariant()} == {"video", "audio"}
+        chooser.setProperty("selectedId", library_ids[1])
+        dialog.findChild(QObject, "useLibraryMedia").clicked.emit()
+        assert Path(window.property("chosen")).suffix == ".mp4"
     finally:
         window.close()
         window.deleteLater()

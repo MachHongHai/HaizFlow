@@ -1,6 +1,8 @@
 """Auto/Batch coverage is editable without mutating OCR or audio caches."""
 import copy
 import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -53,6 +55,7 @@ def test_source_preview_reads_small_cache_only_and_never_selects_or_scans(video,
     before = video_store.get_video(video.video_id).model_dump()
     media = HaizFlowController.sourceCoverPreviewMedia(host, video.video_id)
     assert media["detectedRegion"] == REGION
+    assert media["noStableRegion"] is False
     assert media["videoSource"].startswith("file:")
     assert media["sourceKey"] == source_cover.source_key(video)
     assert video_store.get_video(video.video_id).model_dump() == before
@@ -60,6 +63,25 @@ def test_source_preview_reads_small_cache_only_and_never_selects_or_scans(video,
     assert HaizFlowController.sourceCoverPreviewMedia(host, "foreign") == {}
     host._selected_project_key = "another"
     assert HaizFlowController.sourceCoverPreviewMedia(host, video.video_id) == {}
+
+
+def test_negative_cover_result_requires_a_valid_source_stamp(video, tmp_path):
+    cache = tmp_path / "ocr.json"
+    video.files["ocr_region"] = str(cache)
+    source = Path(video.files["video_input"])
+    state = source.stat()
+    stamp = dict(path=os.path.abspath(source), size=state.st_size, mtime_ns=state.st_mtime_ns)
+    cache.write_text(json.dumps({"region": None}), encoding="utf-8")
+    assert source_cover.scan_preview(video, str(tmp_path)) == ({}, False)
+    cache.write_text(json.dumps({"source": stamp, "region": None}), encoding="utf-8")
+    assert source_cover.scan_preview(video, str(tmp_path)) == ({}, True)
+    video.checkpoints["source_observation"] = "expected"
+    assert source_cover.scan_preview(video, str(tmp_path)) == ({}, False)
+    cache.write_text(json.dumps({"source": stamp, "region": REGION,
+                                 "source_observation": "expected"}), encoding="utf-8")
+    assert source_cover.scan_preview(video, str(tmp_path)) == (REGION, False)
+    source.write_bytes(b"a larger replacement")
+    assert source_cover.scan_preview(video, str(tmp_path)) == ({}, False)
 
 
 def test_manual_override_bypasses_ocr_but_automatic_uses_existing_scan(video, tmp_path):

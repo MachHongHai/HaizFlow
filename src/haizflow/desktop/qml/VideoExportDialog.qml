@@ -100,6 +100,7 @@ AppDialog {
             visible: root.batchMode
             Layout.fillWidth: true
             videos: root.configuration.videos || []
+            preserveReview: root.processBeforeExport
         }
         FormSection {
             Layout.fillWidth: true

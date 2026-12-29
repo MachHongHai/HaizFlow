@@ -10,6 +10,7 @@ FloatingToolDialog {
     expandedWidth: 1000
     expandedHeight: 740
     toolTitle: qsTr("Chỉnh vùng che")
+    toolSubtitle: qsTr("Video nguồn")
     property var controller: AppController
     property var media: ({})
     property var draftRegion: ({})
@@ -35,7 +36,10 @@ FloatingToolDialog {
         else
             errorText = qsTr("Không thể lưu. Video đã thay đổi hoặc đang xử lý.");
     }
-    onOpened: Qt.callLater(sourcePlayer.refreshPausedFrame)
+    onOpened: {
+        if (!sourcePlayer.inlineFrameReady)
+            Qt.callLater(sourcePlayer.refreshPausedFrame);
+    }
 
     Connections {
         target: root.controller
@@ -62,12 +66,16 @@ FloatingToolDialog {
                 onToggled: root.automatic = checked
             }
             Item { Layout.fillWidth: true }
-            Text {
-                visible: root.automatic && !root.visibleRegion.width_percent
-                text: qsTr("Nhận diện khi xử lý")
-                color: Theme.textMuted
-                font.pixelSize: TypeScale.label
-            }
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: root.automatic && !root.visibleRegion.width_percent
+            text: root.media.noStableRegion
+                ? qsTr("Lần xử lý trước không tìm thấy vùng chữ ổn định. Tắt tự động nhận diện để tự khoanh vùng.")
+                : qsTr("Vùng che tự động được xác định khi xử lý.")
+            color: Theme.textMuted
+            font.pixelSize: TypeScale.label
+            wrapMode: Text.Wrap
         }
         SourceVideoPlayer {
             id: sourcePlayer
@@ -77,6 +85,7 @@ FloatingToolDialog {
             source: root.visible ? root.media.videoSource || "" : ""
             thumbnailSource: root.media.thumbnailSource || ""
             showFullscreen: false
+            primeOnLoad: true
             OcrRegionOverlay {
                 id: regionOverlay
                 objectName: "sourceCoverRegion"

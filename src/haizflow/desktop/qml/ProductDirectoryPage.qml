@@ -92,17 +92,16 @@ ScrollView {
                                 id: card
                                 required property int index
                                 required property var modelData
+                                readonly property int productIndex: root.pageIndex * root.pageSize + productRow.firstIndex + index
                                 objectName: "directoryProductCard"
                                 Layout.preferredWidth: cards.cardWidth
                                 Layout.maximumWidth: cards.cardWidth
                                 Layout.fillHeight: true
                                 name: modelData.name
                                 description: modelData.description
+                                productLink: root.catalog.productLink(productIndex)
                                 photoSource: root.images[modelData.image] || ""
-                                onOpenRequested: {
-                                    const itemIndex = root.pageIndex * root.pageSize + productRow.firstIndex + card.index;
-                                    root.linkFailed = !root.catalog.openProduct(itemIndex);
-                                }
+                                onOpenRequested: root.linkFailed = !root.catalog.openProduct(card.productIndex)
                                 onActionFocused: {
                                     const view = root.contentItem as Flickable;
                                     if (!view)

@@ -465,20 +465,19 @@ Control {
                             Layout.preferredWidth: visible ? 30 : 0
                             Layout.preferredHeight: 30
 
-                            StudioIconButton {
+                            PreviewActionButton {
+                                actionKind: "playback"
                                 anchors.fill: parent
                                 visible: !(root.requestedVoice === String(voiceDelegate.modelData.voice || "")
                                     && root.previewState === "preparing")
                                 enabled: voiceDelegate.enabled
                                     && (voiceDelegate.modelData.previewAvailable === undefined
                                         || voiceDelegate.modelData.previewAvailable === true)
-                                iconName: root.requestedVoice === String(voiceDelegate.modelData.voice || "")
-                                    && voicePlayer.playbackState === MediaPlayer.PlayingState ? "pause" : "play"
+                                active: root.requestedVoice === String(voiceDelegate.modelData.voice || "")
+                                    && voicePlayer.playbackState === MediaPlayer.PlayingState
+                                tone: active ? "selected" : "ghost"
                                 toolTipText: !enabled ? qsTr("Chưa có mẫu giọng")
-                                    : root.requestedVoice === String(voiceDelegate.modelData.voice || "")
-                                        && voicePlayer.playbackState === MediaPlayer.PlayingState
-                                        ? qsTr("Tạm dừng mẫu giọng") : qsTr("Phát mẫu giọng")
-                                showToolTip: !enabled
+                                    : active ? qsTr("Tạm dừng mẫu giọng") : qsTr("Phát mẫu giọng")
                                 onClicked: root.togglePreview(String(voiceDelegate.modelData.voice || ""))
                             }
 

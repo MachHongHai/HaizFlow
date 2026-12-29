@@ -175,6 +175,7 @@ COMMANDS = READ_COMMANDS | {
     "library_source",
     "layer_add",
     "layer_order",
+    "layer_effects",
     "layer_point",
     "mask_add",
     "mask_update",

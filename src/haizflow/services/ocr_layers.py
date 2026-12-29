@@ -16,12 +16,15 @@ def _live_blur(clip):
     return bool(clip and clip.metadata.get("live_blur") and clip.metadata.get("removal_mode") == "blur")
 
 
-def _extra_stack(document, clips):
+def stack(document, clips=None):
+    if clips is None:
+        clips = {clip.track_id: clip for clip in document.clips if clip.kind == "ocr"}
     primary = clips.get(PRIMARY_TRACK)
     custom = bool(primary and primary.metadata.get("custom_mask_order"))
-    return sorted((track for track in document.tracks if track.kind == "ocr" and track.track_id != PRIMARY_TRACK
+    return sorted((track for track in document.tracks if track.kind == "ocr"
                    and track.track_id in clips),
-                  key=lambda track: (not _live_blur(clips[track.track_id]) if not custom else False,
+                  key=lambda track: (not custom and track.track_id == PRIMARY_TRACK,
+                                     not custom and not _live_blur(clips[track.track_id]),
                                      track.order, track.track_id))
 
 
@@ -31,19 +34,18 @@ def move_relative(document, track_id, anchor_id, in_front):
     clips = {clip.track_id: clip for clip in document.clips if clip.kind == "ocr"}
     if PRIMARY_TRACK not in clips:
         return
-    stack = _extra_stack(document, clips)
-    indices = {track.track_id: index for index, track in enumerate(stack)}
+    rows = stack(document, clips)
+    indices = {track.track_id: index for index, track in enumerate(rows)}
     if track_id not in indices or anchor_id not in indices:
         return
     source, anchor = indices[track_id], indices[anchor_id]
     target = anchor + int(not in_front) - int(source < anchor)
-    if target == source or any(track.locked for track in stack[min(source, target):max(source, target) + 1]):
+    if target == source or any(track.locked for track in rows[min(source, target):max(source, target) + 1]):
         return
-    stack.insert(target, stack.pop(source))
-    # The primary region is fixed. Leave all non-mask track orders untouched.
-    last_order = next(track.order for track in document.tracks if track.track_id == PRIMARY_TRACK)
-    for index, track in enumerate(stack):
-        track.order = last_order - len(stack) + index
+    first_order = min(track.order for track in rows)
+    rows.insert(target, rows.pop(source))
+    for index, track in enumerate(rows):
+        track.order = first_order + index
     clips[PRIMARY_TRACK].metadata = {**clips[PRIMARY_TRACK].metadata, "custom_mask_order": True}
 
 
@@ -138,7 +140,7 @@ def layers(video, document, detected=None) -> list[dict]:
     """Topmost first, matching the panel and timeline track order."""
     tracks = {track.track_id: track for track in document.tracks if track.kind == "ocr"}
     clips = {clip.track_id: clip for clip in document.clips if clip.kind == "ocr"}
-    ranks = {track.track_id: index for index, track in enumerate(_extra_stack(document, clips))}
+    ranks = {track.track_id: index for index, track in enumerate(stack(document, clips))}
     full_region = _valid_region(detected)
     prefix = retained_prefix(video) if not full_region else None
     primary_region = effective_region(video, full_region or (prefix["region"] if prefix else None))

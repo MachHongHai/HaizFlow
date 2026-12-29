@@ -42,7 +42,7 @@ ASSETS = {"backgroundMusicPath": "background_music", "voiceReferencePath": "voic
 def values_for(video) -> dict:
     result = {key: getattr(video, field, True if field == "watermark_moving" else
                           "balanced" if field == "gemini_translation_style" else "") for key, field in FIELDS.items()}
-    result["workflowMode"] = "A"
+    result["workflowMode"] = "review" if result["workflowMode"] == "review" else "A"
     position = getattr(video, "watermark_position", None)
     result["watermarkPosition"] = position.model_dump() if position is not None else {}
     result["subtitleStyle"] = {**video.subtitle_style.model_dump(), "manual": video.subtitle_layout_override}
@@ -102,7 +102,7 @@ def values_for_video(values: dict, video) -> dict:
 
 def config_for(values: dict) -> VideoConfig:
     payload = {field: values[key] for key, field in FIELDS.items() if key in values}
-    payload["mode"] = "A"
+    payload["mode"] = "review" if payload.get("mode") == "review" else "A"
     payload["watermark_position"] = payload.get("watermark_position") or None
     payload["source_language"] = "auto"
     payload["project_type"] = "batch"

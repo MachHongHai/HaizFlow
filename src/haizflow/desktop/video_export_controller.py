@@ -464,6 +464,7 @@ class VideoExportController(QObject):
         videos = [video_store.get_video(key) for key in video_ids]
         if any(not video or video.project_type != "batch" or video.project_key != project_key
                or self.host._processing_queue.contains(video.video_id) or video.status == "processing"
+               or process and video.status == "awaiting_review"
                for video in videos):
             return False
         jobs = []

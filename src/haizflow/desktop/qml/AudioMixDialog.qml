@@ -136,8 +136,9 @@ AppDialog {
             textFormat: Text.PlainText
         }
 
-        StudioIconButton {
-            iconName: root.previewPlaying ? "pause" : "play"
+        PreviewActionButton {
+            actionKind: "playback"
+            active: root.previewPlaying
             toolTipText: root.previewPlaying ? qsTr("Tạm dừng") : qsTr("Nghe thử")
             enabled: AppController.canEditSelectedVideo && AppController.videoPath.length > 0
                 && AppController.audioPreviewState !== "preparing"
@@ -195,10 +196,8 @@ AppDialog {
 
         function onSelectedVideoChanged() {
             if (videoSettingsSaveTimer.running
-                    && root.pendingSettingsVideoId !== AppController.selectedVideoId) {
-                videoSettingsSaveTimer.stop()
-                root.pendingSettingsVideoId = ""
-            }
+                    && root.pendingSettingsVideoId !== AppController.selectedVideoId)
+                root.flushVideoSettingsSave()
         }
 
         function onAudioPreviewChanged() {

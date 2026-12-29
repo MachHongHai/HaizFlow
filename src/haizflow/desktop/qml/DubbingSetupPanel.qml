@@ -7,9 +7,22 @@ import "."
 InspectorPanel {
     id: root
     property string pendingSettingsVideoId: ""
+    property real settingsViewportHeight: 540
+    readonly property string workspaceOwner: JSON.stringify([
+        AppController.projectKey, AppController.selectedVideoId, AppController.selectedVideoSourceKey
+    ])
 
     title: qsTr("Cài đặt xử lý")
     showTitle: false
+
+    onWorkspaceOwnerChanged: {
+        for (const loader of [subtitlePreviewDialogLoader, watermarkDialogLoader, audioMixDialogLoader, backgroundMusicLinkDialogLoader]) {
+            if (loader && loader.status === Loader.Ready && loader.item)
+                loader.item.close()
+            else if (loader && loader.active)
+                loader.release()
+        }
+    }
 
     function scheduleVideoSettingsSave() {
         if (AppController.hasSelectedVideo && !AppController.isSelectedVideoQueued) {
@@ -22,14 +35,27 @@ InspectorPanel {
         ProcessingSettingsForm {
             id: settingsForm
             objectName: "autoProcessingSettingsForm"
+            compactWorkspace: true
+            workspaceOwner: root.workspaceOwner
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: implicitHeight
             Layout.alignment: Qt.AlignTop
-            availableHeight: Math.max(0, root.height - root.padding * 2)
+            availableHeight: Math.max(0, root.settingsViewportHeight - root.padding * 2)
             editable: AppController.canEditSelectedVideo
+                && !(AppController.isSelectedBatchVideo && AppController.selectedStatus === "awaiting_review")
+            showReviewOption: true
+            reviewEditable: editable && AppController.selectedStatus !== "awaiting_review"
+            reviewEnabled: AppController.workflowMode === "review"
+            onReviewEdited: enabled => {
+                AppController.workflowMode = enabled ? "review" : "A";
+                root.scheduleVideoSettingsSave();
+            }
             cpuOnly: AppController.cpuOnly
             hasSource: AppController.videoPath.length > 0
+            musicEditable: editable && hasSource && !AppController.selectedVideoExportActive
+                && !AppController.backgroundMusicImportBusy && !AppController.mediaImportBusy
+            extractingMusic: hasSource && String(AppController.backgroundMusicExtractionVideoId || "") === AppController.selectedVideoId
             showCloneAction: AppController.ttsProvider.indexOf("omnivoice") === 0
                 || AppController.ttsProvider.indexOf("vieneu") === 0
             speechRecognitionModel: AppController.speechRecognitionModel
@@ -94,6 +120,12 @@ InspectorPanel {
             onSpeakerModeEdited: function(value) { AppController.speakerMode = value; root.scheduleVideoSettingsSave() }
             onRemoveOriginalSubtitlesEdited: function(value) { AppController.removeOriginalSubtitles = value; root.scheduleVideoSettingsSave() }
             onSubtitleRemovalModeEdited: function(value) { AppController.originalSubtitleRemovalMode = value; root.scheduleVideoSettingsSave() }
+            onCoverModeEdited: mode => {
+                if (mode !== "keep")
+                    AppController.originalSubtitleRemovalMode = mode
+                AppController.removeOriginalSubtitles = mode !== "keep"
+                root.scheduleVideoSettingsSave()
+            }
             onSourceCoverRequested: sourceCoverDialogLoader.invoke("openForSource", [
                 AppController.sourceCoverPreviewMedia(AppController.selectedVideoId),
                 AppController.originalSubtitleRegionOverride])
@@ -109,6 +141,7 @@ InspectorPanel {
             onBackgroundMusicLibraryChosen: path => AppController.setLibraryBackgroundMusic(path)
             onBackgroundMusicLinkRequested: backgroundMusicLinkDialogLoader.invoke("open", [])
             onBackgroundMusicClearRequested: AppController.clearBackgroundMusic()
+            onBackgroundMusicCancelRequested: AppController.cancelBackgroundMusicLinkImport()
             onWatermarkKindEdited: function(value) {
                 AppController.watermarkKind = value
                 root.scheduleVideoSettingsSave()
@@ -163,6 +196,7 @@ InspectorPanel {
         parent: root
         sourceComponent: Component {
             SubtitlePreviewDialog {
+                editable: settingsForm.editable
                 coverEnabled: AppController.removeOriginalSubtitles
                 autoAlignToCover: !AppController.subtitleLayoutOverride
                 coverLayout: (AppController.reviewPreviewMedia || ({})).subtitleAutoCoverLayout || ({})

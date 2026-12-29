@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from PIL import Image, ImageOps
 
+from haizflow.core.title_entrance import is_title
 from haizflow.schemas.editor import EditorAsset, EditorClip, EditorTrack
 from haizflow.services import video_store
 from haizflow.services.media_library import IMAGE_EXTENSIONS
@@ -32,7 +33,7 @@ def is_visual_clip(clip) -> bool:
 
 
 def is_transform_clip(clip) -> bool:
-    return is_visual_clip(clip) or bool(clip and clip.kind == "text" and clip.track_id == "titles")
+    return is_visual_clip(clip) or is_title(clip)
 
 
 def copy_image(video_id: str, source: str) -> EditorAsset:
@@ -85,10 +86,25 @@ def add_visual(document, asset: EditorAsset, start_ms: int, *, audio=False) -> s
 
 
 def _visual_stack(document):
-    uses_titles = any(clip.track_id == "titles" for clip in document.clips)
+    title_tracks = {clip.track_id for clip in document.clips if is_title(clip)}
+    title_tracks.add("subtitles")
+    if any(clip.clip_id == "watermark-1" and clip.track_id == "overlays" for clip in document.clips):
+        title_tracks.add("overlays")
     return sorted((track for track in document.tracks if is_visual_track(track.track_id)
-                   or (uses_titles and track.track_id == "titles")),
+                   or track.track_id in title_tracks),
                   key=lambda track: (track.order, track.track_id))
+
+
+def deferred_visual_stages(document, active):
+    """Which legacy drawing stages must run after the source has been composed."""
+    if document is None:
+        return False, False
+    ranks = {row.track_id: index for index, row in enumerate(_visual_stack(document))}
+    independent = {ranks[clip.track_id] for clip in active
+                   if clip.track_id != "overlays" and clip.track_id in ranks}
+    subtitles, watermark = ranks.get("subtitles", -1), ranks.get("overlays", -1)
+    caption_late = subtitles >= 0 and (0 <= watermark < subtitles or any(rank < subtitles for rank in independent))
+    return caption_late, watermark >= 0 and any(rank < watermark for rank in independent)
 
 
 def _set_visual_stack(layers) -> None:
@@ -115,8 +131,10 @@ def move_relative(document, track_id: str, anchor_id: str, in_front: bool) -> No
         return
     source, anchor = index_by_id[track_id], index_by_id[anchor_id]
     destination = anchor + int(in_front) - int(source < anchor)
+    voice_locked = any(track.track_id == "voice" and track.locked for track in document.tracks)
     if source != destination and not any(
-        track.locked for track in layers[min(source, destination):max(source, destination) + 1]
+        track.locked or (track.track_id == "subtitles" and voice_locked)
+        for track in layers[min(source, destination):max(source, destination) + 1]
     ):
         layers.insert(destination, layers.pop(source))
         _set_visual_stack(layers)
@@ -130,7 +148,7 @@ def ordered_overlays(document) -> list[EditorClip]:
     for clip in document.clips:
         if clip.track_id not in visible or not clip.enabled or clip.clip_id == "watermark-1":
             continue
-        if is_visual_clip(clip) or (clip.track_id == "titles" and clip.kind == "text"):
+        if is_transform_clip(clip):
             layers.append(clip)
         elif clip.track_id == "overlays":
             existing.append(clip)

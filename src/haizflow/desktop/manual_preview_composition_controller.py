@@ -5,6 +5,7 @@ from bisect import bisect_right
 
 from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
 
+from haizflow.core import title_entrance
 from haizflow.pipeline.text_overlay_sprite import render_text_overlay_sprite, sprite_key
 from haizflow.services.manual_images import ordered_overlays
 from haizflow.core.interval_index import IntervalIndex
@@ -52,7 +53,7 @@ class ManualPreviewCompositionController(QObject):
 
     @Slot()
     def refreshTitleCanvas(self) -> None:
-        if any(clip.track_id == "titles" for clip in self._overlay_clips):
+        if any(title_entrance.is_title(clip) for clip in self._overlay_clips):
             self.refresh()
 
     @Slot(float)
@@ -81,12 +82,13 @@ class ManualPreviewCompositionController(QObject):
         )
         self._overlay_payloads = []
         self._keyframe_indices = {}
+        self._layer_effects = {}
         if document:
             source = self._assets.get(document.sequence.source_asset_id)
             width = max(1, int(source.width if source else 0) or 1920)
             height = max(1, int(source.height if source else 0) or 1080)
             title_dimensions = (width, height)
-            if any(clip.track_id == "titles" for clip in self._overlay_clips):
+            if any(title_entrance.is_title(clip) for clip in self._overlay_clips):
                 from haizflow.pipeline.render import _crop_geometry, effective_output_format
                 from haizflow.services import video_store
 
@@ -103,12 +105,12 @@ class ManualPreviewCompositionController(QObject):
                 asset_payload["sourceUrl"] = QUrl.fromLocalFile(asset.path) if asset and asset.path else QUrl()
                 style = editor_documents.resolved_text_style(document, clip) if clip.kind == "text" else None
                 clip_width, clip_height = width, height
-                if style and clip.track_id == "titles":
+                if style and title_entrance.is_title(clip):
                     from haizflow.services.manual_titles import canvas_style
 
                     clip_width, clip_height = title_dimensions
                     style = canvas_style(style, clip_width, clip_height)
-                design = str(clip.metadata.get("title_preset") or "") if clip.track_id == "titles" else ""
+                design = str(clip.metadata.get("title_preset") or "") if title_entrance.is_title(clip) else ""
                 key = sprite_key(clip.name, style, clip_width, clip_height, design) if style else ""
                 payload = {
                     **clip.model_dump(exclude={"transform", "keyframes"}),
@@ -119,6 +121,9 @@ class ManualPreviewCompositionController(QObject):
                 }
                 self._overlay_payloads.append((clip, payload, clip.transform.model_dump(), key, style))
                 self._keyframe_indices[clip.clip_id] = editor_documents.keyframe_index(clip)
+                phases = title_entrance.windows(clip)
+                if phases:
+                    self._layer_effects[clip.clip_id] = phases
         self._overlay_index = IntervalIndex(
             (entry[0].start_ms, entry[0].start_ms + entry[0].duration_ms, entry)
             for entry in self._overlay_payloads)
@@ -160,12 +165,14 @@ class ManualPreviewCompositionController(QObject):
                     else:
                         self._request_sprite(key, clip.name, style,
                                              payload["referenceWidth"], payload["referenceHeight"],
-                                             str(clip.metadata.get("title_preset") or "") if clip.track_id == "titles" else "")
+                                             str(clip.metadata.get("title_preset") or "") if title_entrance.is_title(clip) else "")
+                effects = self._layer_effects.get(clip.clip_id)
                 overlays.append(
                     {
                         **payload,
                         "transform": transform,
                         "sprite": sprite_payload,
+                        **({"entrancePose": title_entrance.pose(effects, self._time_ms)} if effects else {}),
                     }
                 )
             source_time = self._time_ms

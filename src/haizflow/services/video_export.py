@@ -55,7 +55,7 @@ def export_destination(video) -> Path:
     return owned_path(root / "temp" / "render.mp4", root)
 
 
-def render_revision(video) -> str:
+def render_revision(video, *, workflow_mode: str | None = None) -> str:
     if video.project_type == "manual":
         from haizflow.pipeline.manual_tools import export_signature
 
@@ -65,6 +65,8 @@ def render_revision(video) -> str:
     ignored = {"project_name", "project_directory", "project_id", "project_key", "background_music_path", "review_approved",
                "gemini_translation_instructions", "gemini_translation_glossary", "gemini_translation_style"}
     config = {key: getattr(video, key, None) for key in VideoConfig.model_fields if key not in ignored}
+    if workflow_mode is not None:
+        config["mode"] = workflow_mode
     if not config.get("watermark_position"):
         config.pop("watermark_position", None)
     if config.get("watermark_moving", True):
@@ -119,7 +121,18 @@ def current_render(video, *, verify: bool = True) -> dict | None:
                 if source_observation((video.files or {}).get("video_input") or "") != observation:
                     return None
         record = completed_render(video, verify=verify)
-        return record if record and record.get("config_fingerprint") == render_revision(video) else None
+        if not record:
+            return None
+        fingerprint = record.get("config_fingerprint")
+        if fingerprint == render_revision(video):
+            return record
+        if video.project_type == "batch" and getattr(video, "status", "") == "done":
+            # The review gate doesn't change an already completed render. Keep
+            # both stored fingerprint variants valid without migrating old data.
+            other_mode = "A" if getattr(video, "mode", "A") == "review" else "review"
+            if fingerprint == render_revision(video, workflow_mode=other_mode):
+                return record
+        return None
     except (KeyError, OSError, RuntimeError, TypeError, ValueError):
         return None
 

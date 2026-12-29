@@ -1,5 +1,10 @@
 .pragma library
 
+function isTitleTrack(trackId) {
+    const id = String(trackId || "");
+    return id === "titles" || id.startsWith("manual-title-");
+}
+
 function buildIndex(entries, milliseconds) {
     const items = entries.map(function(entry, index) {
         const start = Number(milliseconds ? entry.start_ms || 0 : entry.start || 0) / (milliseconds ? 1000 : 1);

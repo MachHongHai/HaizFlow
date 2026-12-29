@@ -291,6 +291,51 @@ def test_export_rechecks_busy_after_native_picker(tmp_path, external_storage):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_auto_exports_both_and_rechecks_content_after_save_picker(tmp_path, external_storage, changed):
+    host = host_for(None)
+    host._selected_video = lambda: SimpleNamespace(video_id="srt-project", project_type="single",
+        project_name="Auto", project_key="", original_filename="clip.mp4")
+    output = tmp_path / "captions.srt"
+    source = "1\n00:00:00,100 --> 00:00:01,000\nOriginal\n"
+    result = "1\n00:00:00,100 --> 00:00:01,000\nBản dịch\n"
+    latest = result.replace("Bản dịch", "Bản mới") if changed else result
+    with (patch("haizflow.desktop.project_commands_controller.QFileDialog.getSaveFileName", return_value=(str(output), "")),
+          patch("haizflow.services.desktop_settings.load_settings", return_value={}),
+          patch.object(subtitle_export, "auto_subtitles", side_effect=[(source, result, False), (source, latest, False)])):
+        assert ProjectCommandsController(host).export_selected_srt("both") == (not changed)
+    source_file, result_file = tmp_path / "captions.source.srt", tmp_path / "captions.result.srt"
+    if changed:
+        assert not source_file.exists() and not result_file.exists()
+        assert host.appAlertRequested.emit.call_args.args[0] == "Phụ đề đã thay đổi"
+    else:
+        assert source_file.read_text(encoding="utf-8") == source
+        assert result_file.read_text(encoding="utf-8") == result
+
+
+@pytest.mark.parametrize("selected_queued", [False, True])
+def test_batch_srt_is_blocked_only_for_busy_selected_video(tmp_path, external_storage, selected_queued):
+    host = host_for(None)
+    host._project_type = "batch"
+    host.isProcessing = host.videoExportBusy = True
+    host._processing_queue = SimpleNamespace(has_work=True, contains=lambda key: selected_queued and key == "video-1")
+    host._selected_video = lambda: SimpleNamespace(video_id="video-1", project_type="batch", status="awaiting_review",
+        original_filename="Clip 1.mp4")
+    controller = ProjectCommandsController(host)
+    source = "1\n00:00:00,100 --> 00:00:01,000\nOriginal\n"
+    target = tmp_path / "captions.srt"
+    with (patch("haizflow.desktop.project_commands_controller.QFileDialog.getSaveFileName", return_value=(str(target), "")) as picker,
+          patch("haizflow.services.desktop_settings.load_settings", return_value={}),
+          patch.object(subtitle_export, "auto_subtitles", return_value=(source, "", False))):
+        assert bool(controller.srt_export_settings()) == (not selected_queued)
+        assert controller.export_selected_srt("source", "video-1") == (not selected_queued)
+        if selected_queued:
+            picker.assert_not_called()
+        else:
+            assert Path(picker.call_args.args[2]).name == "Clip 1--video-1.srt"
+            assert target.read_text(encoding="utf-8") == source
+
+
 def test_workspace_subtitle_file_menu_does_not_start_a_pipeline_stage():
     qml = Path(__file__).parents[1] / "src/haizflow/desktop/qml"
     workspace = (qml / "ManualWorkspace.qml").read_text(encoding="utf-8")

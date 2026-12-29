@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
 
@@ -12,7 +13,7 @@ Item {
     signal requestDownloadProjectImport()
 
     readonly property bool editingBatchVideo: AppController.isSelectedBatchVideo
-    readonly property bool wideLayout: width >= 980
+    readonly property bool wideLayout: workspaceBody.width >= 900
     readonly property ActivityLogDialog technicalLogDialog: technicalLogLoader.item as ActivityLogDialog
 
     opacity: visible ? 1 : 0
@@ -49,10 +50,14 @@ Item {
                 inputVideoEnabled: AppController.hasSelectedVideo
                 showTechnicalLog: true
                 technicalLogEnabled: AppController.hasSelectedVideo
+                showRerun: commands.showRerun
+                rerunEnabled: commands.canProcess && !commands.preparingMusic
+                videoKey: AppController.selectedVideoId
                 deleteEnabled: AppController.hasOpenProject
                 deleteText: root.editingBatchVideo ? qsTr("Xóa video") : qsTr("Xóa dự án")
                 onProjectFolderRequested: AppController.openProjectFolder()
                 onInputVideoRequested: AppController.openInputFile()
+                onRerunRequested: AppController.requestAutoProcessing()
                 onTechnicalLogRequested: {
                     if (technicalLogLoader.status === Loader.Ready && root.technicalLogDialog)
                         root.technicalLogDialog.open();
@@ -68,49 +73,77 @@ Item {
             }
         }
 
-        Item {
+        FocusScroll {
             id: workspaceBody
+            objectName: "autoWorkspaceScroll"
+            readonly property real availableWidth: width
+            readonly property real availableHeight: height
 
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 0
+            contentWidth: availableWidth
+            contentHeight: root.wideLayout ? availableHeight : workspaceGrid.implicitHeight
+            interactive: !root.wideLayout
+            ScrollBar.vertical: ScrollBar { policy: root.wideLayout ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded }
+            onInteractiveChanged: if (!interactive) contentY = 0
 
             GridLayout {
                 id: workspaceGrid
 
-                anchors.fill: parent
+                width: workspaceBody.availableWidth
+                height: root.wideLayout ? workspaceBody.availableHeight : implicitHeight
                 columns: 2
                 columnSpacing: Theme.space12
                 rowSpacing: Theme.space12
 
                 SourceMediaPanel {
-                    Layout.row: root.wideLayout ? 0 : 1
+                    id: sourcePanel
+                    objectName: "autoSourceMediaPanel"
+                    Layout.row: 0
                     Layout.column: 0
                     Layout.columnSpan: root.wideLayout ? 1 : 2
                     Layout.fillWidth: true
-                    Layout.fillHeight: false
-                    Layout.minimumWidth: root.wideLayout ? 280 : 0
-                    Layout.preferredWidth: root.wideLayout ? 320 : 600
-                    Layout.maximumWidth: root.wideLayout ? 400 : 16777215
-                    Layout.minimumHeight: implicitHeight
+                    Layout.fillHeight: root.wideLayout
+                    Layout.minimumWidth: root.wideLayout ? 432 : 0
+                    Layout.preferredWidth: 720
+                    Layout.minimumHeight: root.wideLayout ? 0 : implicitHeight
                     Layout.preferredHeight: implicitHeight
                     Layout.alignment: Qt.AlignTop
-                    compact: true
+                    fillPreview: root.wideLayout
+                    showOutputTools: true
                     onRequestUrlImport: root.requestUrlImport()
                     onRequestDownloadProjectImport: root.requestDownloadProjectImport()
+                    onRequestSrtExport: srtExportLoader.invoke("openForSelection", [])
                 }
 
-                DubbingSetupPanel {
-                    Layout.row: 0
+                FocusScroll {
+                    id: settingsScroll
+                    objectName: "autoWorkspaceSettingsScroll"
+                    Layout.row: root.wideLayout ? 0 : 1
                     Layout.column: root.wideLayout ? 1 : 0
                     Layout.columnSpan: root.wideLayout ? 1 : 2
                     Layout.rowSpan: 1
                     Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumWidth: root.wideLayout ? 650 : 0
-                    Layout.preferredWidth: root.wideLayout ? 1040 : 600
-                    Layout.minimumHeight: implicitHeight
-                    Layout.preferredHeight: root.wideLayout ? 650 : 620
+                    Layout.fillHeight: root.wideLayout
+                    Layout.alignment: Qt.AlignTop
+                    Layout.minimumWidth: root.wideLayout ? 390 : 0
+                    Layout.preferredWidth: 410
+                    Layout.maximumWidth: root.wideLayout ? 440 : 16777215
+                    Layout.minimumHeight: 0
+                    Layout.preferredHeight: root.wideLayout ? 0 : settingsPanel.implicitHeight
+                    contentWidth: width
+                    contentHeight: settingsPanel.implicitHeight
+                    interactive: root.wideLayout
+                    ScrollBar.vertical: ScrollBar { policy: root.wideLayout ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+                    onInteractiveChanged: if (!interactive) contentY = 0
+
+                    DubbingSetupPanel {
+                        id: settingsPanel
+                        objectName: "autoDubbingSetupPanel"
+                        width: Math.max(0, settingsScroll.width - (root.wideLayout ? Theme.space8 : 0))
+                        settingsViewportHeight: workspaceBody.availableHeight
+                    }
                 }
 
             }
@@ -118,8 +151,20 @@ Item {
         }
 
         VideoCommandBar {
+            id: commands
             Layout.fillWidth: true
             onRequestReviewTranslation: root.requestReviewTranslation()
+            onRequestViewResult: sourcePanel.showResult()
+        }
+    }
+
+    LazyDialogLoader {
+        id: srtExportLoader
+        sourceComponent: Component {
+            SrtExportDialog {
+                objectName: "autoSrtExportDialog"
+                onClosed: srtExportLoader.release()
+            }
         }
     }
 

@@ -1013,6 +1013,7 @@
 </context>
 <context>
     <name>BatchPage</name>
+    <message><source>%1 video cần duyệt phụ đề</source><translation>Subtitles to review: %1</translation></message>
     <message>
         <source>Có thể đổi cài đặt khi lượt xử lý kết thúc.</source>
         <translation>You can change settings when this run ends.</translation>
@@ -3053,6 +3054,18 @@ Author and owner of HaizFlow.</translation>
     </message>
 </context>
 <context>
+    <name>PreviewActionButton</name>
+    <message><source>Tạm dừng</source><translation>Pause</translation></message>
+    <message><source>Phát</source><translation>Play</translation></message>
+    <message><source>Dừng</source><translation>Stop</translation></message>
+    <message><source>Bật tiếng xem trước</source><translation>Unmute preview</translation></message>
+    <message><source>Chỉ tắt tiếng xem trước</source><translation>Mute preview only</translation></message>
+    <message><source>Thoát toàn màn hình</source><translation>Exit full screen</translation></message>
+    <message><source>Xem toàn màn hình</source><translation>Full screen preview</translation></message>
+    <message><source>Phóng to khung xem</source><translation>Zoom preview in</translation></message>
+    <message><source>Thu nhỏ khung xem</source><translation>Zoom preview out</translation></message>
+</context>
+<context>
     <name>PreviewTransport</name>
     <message>
         <location filename="../qml/PreviewTransport.qml" line="+32"/>
@@ -3082,6 +3095,25 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ProcessingSettingsForm</name>
+    <message><source>Đang lấy âm thanh từ video…</source><translation>Extracting audio from the video…</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+    <message><source>Chỉnh vùng che</source><translation>Edit cover area</translation></message>
+    <message><source>Cần Internet. Nội dung phụ đề được gửi tới Microsoft để tạo giọng.</source><translation>Internet required. Subtitle text is sent to Microsoft for voice generation.</translation></message>
+    <message><source>Dịch &amp; giọng</source><translation>Translation &amp; voice</translation></message>
+    <message><source>Phụ đề &amp; hình ảnh</source><translation>Subtitles &amp; picture</translation></message>
+    <message><source>Âm thanh</source><translation>Audio</translation></message>
+    <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
+    <message><source>Ngôn ngữ đích</source><translation>Target language</translation></message>
+    <message><source>Nhiều người nói</source><translation>Multiple speakers</translation></message>
+    <message><source>Giọng mặc định</source><translation>Default voice</translation></message>
+    <message><source>Giữ phụ đề gốc</source><translation>Keep original subtitles</translation></message>
+    <message><source>Làm mờ phụ đề gốc</source><translation>Blur original subtitles</translation></message>
+    <message><source>Vá nền phụ đề gốc</source><translation>Patch over original subtitles</translation></message>
+    <message><source>Phụ đề mới</source><translation>New subtitles</translation></message>
+    <message><source>Chỉnh kiểu chữ</source><translation>Edit subtitle style</translation></message>
+    <message><source>%1 · Có nhạc nền</source><translation>%1 · Background music</translation></message>
+    <message><source>Chỉnh âm lượng</source><translation>Adjust volume</translation></message>
+    <message><source>Duyệt phụ đề trước khi tạo giọng</source><translation>Review subtitles before dubbing</translation></message>
     <message><source>HY-MT2 chạy cục bộ. Các model API cần Internet và key riêng; nhà cung cấp có thể tính phí.</source><translation>HY-MT2 runs locally. API models require Internet access and a separate key; provider charges may apply.</translation></message>
     <message><source>Chế độ GPU: có thể chọn model GPU hoặc CPU.</source><translation>GPU mode: GPU and CPU models are available.</translation></message>
     <message><source>Máy đang dùng GPU. Model GPU thường xử lý nhanh hơn; bạn vẫn có thể chọn CPU.</source><translation>GPU mode is enabled. GPU models are usually faster; you can still choose CPU.</translation></message>
@@ -3405,6 +3437,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ProjectHeaderActions</name>
+    <message><source>Xử lý lại</source><translation>Process again</translation></message>
     <message><source>Chất lượng xem trước…</source><translation>Preview quality…</translation></message>
     <message><source>Mở phụ đề bản trước</source><translation>Open previous captions</translation></message>
     <message>
@@ -4506,6 +4539,12 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SourceMediaPanel</name>
+    <message><source>Chưa có video nguồn</source><translation>No source video yet</translation></message>
+    <message><source>Nhập video</source><translation>Import video</translation></message>
+    <message><source>Nguồn</source><translation>Source</translation></message>
+    <message><source>Kết quả</source><translation>Result</translation></message>
+    <message><source>Video kết quả</source><translation>Result video</translation></message>
+    <message><source>Xuất SRT</source><translation>Export SRT</translation></message>
     <message>
         <location filename="../qml/SourceMediaPanel.qml" line="+19"/>
         <source>Video nguồn</source>
@@ -4629,7 +4668,8 @@ Author and owner of HaizFlow.</translation>
     <message><source>Chỉnh phụ đề</source><translation>Edit subtitles</translation></message>
     <message><source>Phụ đề được căn theo vùng che khi xử lý</source><translation>Subtitles follow the covered region during processing</translation></message>
     <message><source>Kéo hai bên để đổi số từ · Kéo góc để đổi cỡ</source><translation>Drag the sides to change word capacity · Drag a corner to resize</translation></message>
-    <message><source>Tự động căn chỉnh phụ đề vào ô che</source><translation>Align subtitles to the covered region automatically</translation></message>
+    <message><source>Tự căn vị trí phụ đề theo vùng che</source><translation>Position subtitles automatically over the cover area</translation></message>
+    <message><source>Đặt lại vị trí</source><translation>Reset position</translation></message>
     <message><source>Một buổi sáng, chúng tôi cùng nhau đi qua con phố nhỏ để khám phá những câu chuyện thú vị. Kéo rộng khung để hiển thị nhiều từ hơn trên mỗi dòng, hoặc kéo cao khung để xem phụ đề trên nhiều dòng.</source><translation>One morning, we walked along a quiet street together to discover interesting stories. Widen the frame to show more words on each line, or increase its height to display subtitles across several lines.</translation></message>
     <message>
         <location filename="../qml/SubtitlePreviewDialog.qml" line="+33"/>
@@ -4707,11 +4747,8 @@ Author and owner of HaizFlow.</translation>
         <source>Watermark</source>
         <translation>Watermark</translation>
     </message>
-    <message>
-        <location line="+409"/>
-        <source>Phụ đề · Giọng đọc</source>
-        <translation>Subtitles · Voice</translation>
-    </message>
+    <message><source>Phụ đề</source><translation>Subtitles</translation></message>
+    <message><source>Giọng đọc</source><translation>Voiceover</translation></message>
     <message>
         <location line="+59"/>
         <source>Đoạn phụ đề</source>
@@ -4988,6 +5025,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>VideoCommandBar</name>
+    <message><source>Đang lấy âm thanh từ video…</source><translation>Extracting audio from the video…</translation></message>
+    <message><source>Xem kết quả</source><translation>View result</translation></message>
     <message><source>Video đã xuất</source><translation>Video exported</translation></message>
     <message><source>Đã tạm dừng</source><translation>Paused</translation></message>
     <message><source>Chưa xử lý</source><translation>Not processed</translation></message>
@@ -5790,6 +5829,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SrtExportDialog</name>
+    <message><source>Bản dịch dùng mốc thời gian của video nguồn vì chưa có video kết quả khớp.</source><translation>The translation uses source timestamps because no matching result video is available.</translation></message>
     <message><source>Xuất SRT</source><translation>Export SRT</translation></message>
     <message><source>Phụ đề kết quả</source><translation>Result subtitles</translation></message>
     <message><source>Phụ đề ngôn ngữ gốc</source><translation>Original-language subtitles</translation></message>
@@ -6122,6 +6162,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>BatchVideoScope</name>
+    <message><source>Không chạy lại %1 video đang chờ duyệt phụ đề.</source><translation>Videos awaiting subtitle review are skipped (%1).</translation></message>
     <message><source>Tìm video</source><translation>Find videos</translation></message>
     <message><source>Chọn kết quả</source><translation>Select results</translation></message>
     <message><source>Không tìm thấy video</source><translation>No videos found</translation></message>
@@ -6233,6 +6274,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualImageInspector</name>
+    <message><source>Hiệu ứng</source><translation>Effects</translation></message>
     <message><source>Đặt lại biến đổi</source><translation>Reset transform</translation></message>
     <message><source>Biến đổi</source><translation>Transform</translation></message>
     <message><source>Góc xoay (°)</source><translation>Rotation (°)</translation></message>
@@ -6311,9 +6353,19 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualTitleGallery</name>
-    <message><source>Mẫu mở đầu</source><translation>Opening titles</translation></message>
-    <message><source>Mẫu cơ bản</source><translation>Basic titles</translation></message>
+    <message><source>Phần…</source><translation>Part…</translation></message>
+    <message><source>Dáng cao</source><translation>Tall</translation></message>
+    <message><source>Mở đầu</source><translation>Opening</translation></message>
+    <message><source>Cơ bản</source><translation>Basic</translation></message>
     <message><source>Thẻ chương</source><translation>Chapter card</translation></message>
+    <message><source>Trang sách</source><translation>Book page</translation></message>
+    <message><source>Dải phim</source><translation>Film strip</translation></message>
+    <message><source>Áp phích</source><translation>Poster</translation></message>
+    <message><source>Khung tối giản</source><translation>Minimal frame</translation></message>
+    <message><source>Poster dọc</source><translation>Tall poster</translation></message>
+    <message><source>Ấn chương</source><translation>Chapter seal</translation></message>
+    <message><source>Cột sáng</source><translation>Light column</translation></message>
+    <message><source>Thẻ lưu trữ</source><translation>Archive card</translation></message>
     <message><source>Điện ảnh</source><translation>Cinematic</translation></message>
     <message><source>Vé phim</source><translation>Movie ticket</translation></message>
     <message><source>Tương phản</source><translation>High contrast</translation></message>
@@ -6323,6 +6375,31 @@ Author and owner of HaizFlow.</translation>
 <context>
     <name>ManualTitleSwatch</name>
     <message><source>Phần 1</source><translation>Part 1</translation></message>
+</context>
+<context>
+    <name>ManualLayerEffects</name>
+    <message><source>Không có</source><translation>None</translation></message>
+    <message><source>Mờ dần</source><translation>Fade out</translation></message>
+    <message><source>Hiện dần</source><translation>Fade in</translation></message>
+    <message><source>Nâng nhẹ</source><translation>Soft rise</translation></message>
+    <message><source>Hạ nhẹ</source><translation>Soft drop</translation></message>
+    <message><source>Trượt từ trái</source><translation>Slide from left</translation></message>
+    <message><source>Trượt từ phải</source><translation>Slide from right</translation></message>
+    <message><source>Trượt sang phải</source><translation>Slide right</translation></message>
+    <message><source>Trượt sang trái</source><translation>Slide left</translation></message>
+    <message><source>Chéo từ dưới trái</source><translation>From lower left</translation></message>
+    <message><source>Chéo từ dưới phải</source><translation>From lower right</translation></message>
+    <message><source>Chéo lên phải</source><translation>Up and right</translation></message>
+    <message><source>Chéo lên trái</source><translation>Up and left</translation></message>
+    <message><source>Xuất hiện</source><translation>Entrance</translation></message>
+    <message><source>Kết thúc</source><translation>Exit</translation></message>
+    <message><source>Hiệu ứng xuất hiện</source><translation>Entrance effect</translation></message>
+    <message><source>Hiệu ứng kết thúc</source><translation>Exit effect</translation></message>
+    <message><source>Xem thử hiệu ứng</source><translation>Preview effect</translation></message>
+    <message><source>Ẩn thời lượng</source><translation>Hide duration</translation></message>
+    <message><source>Thời lượng (ms)</source><translation>Duration (ms)</translation></message>
+    <message><source>Xuất hiện (ms)</source><translation>Entrance (ms)</translation></message>
+    <message><source>Kết thúc (ms)</source><translation>Exit (ms)</translation></message>
 </context>
 <context>
     <name>ManualTitleInspector</name>
@@ -6403,6 +6480,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>MediaLibraryPreview</name>
+    <message><source>Vừa khung</source><translation>Fit to view</translation></message>
+    <message><source>%1%</source><translation>%1%</translation></message>
+    <message><source>Vừa khung · %1%</source><translation>Fit to view · %1%</translation></message>
     <message><source>Xem trước</source><translation>Preview</translation></message>
     <message><source>Dừng</source><translation>Stop</translation></message>
     <message><source>Bật tiếng</source><translation>Unmute</translation></message>
@@ -6479,5 +6559,69 @@ Author and owner of HaizFlow.</translation>
     <name>ShopProductCard</name>
     <message><source>Xem trên TikTok Shop</source><translation>View on TikTok Shop</translation></message>
     <message><source>Xem %1 trên TikTok Shop</source><translation>View %1 on TikTok Shop</translation></message>
+</context>
+<context>
+    <name>ShopProductLink</name>
+    <message><source>Link sản phẩm %1</source><translation>Product link for %1</translation></message>
+    <message><source>Đã chép</source><translation>Copied</translation></message>
+    <message><source>Sao chép</source><translation>Copy</translation></message>
+    <message><source>Đã sao chép link %1</source><translation>Copied link for %1</translation></message>
+    <message><source>Sao chép link %1</source><translation>Copy link for %1</translation></message>
+</context>
+<context>
+    <name>SubtitleCoverPicker</name>
+    <message><source>Cùng một khung hình mẫu</source><translation>Same sample frame in all three examples</translation></message>
+    <message><source>Giữ nguyên</source><translation>Keep</translation></message>
+    <message><source>Làm mờ</source><translation>Blur</translation></message>
+    <message><source>Vá nền</source><translation>Patch</translation></message>
+    <message><source>Giữ chữ gốc</source><translation>Keep original text</translation></message>
+    <message><source>Làm nhòe chữ</source><translation>Blur the text</translation></message>
+    <message><source>Lấy nền gần đó</source><translation>Use nearby background</translation></message>
+    <message><source>Vá nền có thể để lại vệt nếu nền nhiều chi tiết hoặc chuyển động.</source><translation>Patching may leave visible seams over detailed or moving backgrounds.</translation></message>
+</context>
+<context>
+    <name>OutputFrameCombo</name>
+    <message><source>Tỷ lệ gốc</source><translation>Original ratio</translation></message>
+    <message><source>9:16 Nền mờ</source><translation>9:16 Blur background</translation></message>
+    <message><source>9:16 Đầy khung</source><translation>9:16 Fill frame</translation></message>
+    <message><source>Khung hình đầu ra: %1</source><translation>Output frame: %1</translation></message>
+    <message><source>Minh họa từ video ngang</source><translation>Examples from a landscape video</translation></message>
+    <message><source>Giữ nguyên khung hình</source><translation>Keep the original framing</translation></message>
+    <message><source>Giữ trọn hình, lấp nền bằng ảnh mờ</source><translation>Keep the whole picture on a blurred background</translation></message>
+    <message><source>Lấp đầy khung, có thể cắt mép</source><translation>Fill the frame; edges may be cropped</translation></message>
+</context>
+<context>
+    <name>OutputFrameSettings</name>
+    <message><source>Khung hình đầu ra</source><translation>Output frame</translation></message>
+    <message><source>Giữ khung hình của video nguồn. Không thêm nền hoặc cắt theo tỷ lệ đăng mạng xã hội.</source><translation>Keep the source framing without adding a background or cropping for social platforms.</translation></message>
+    <message><source>Giữ trọn video ở giữa khung 1080 × 1920, lấp khoảng trống bằng nền mờ. Nguồn đã đúng 9:16 giữ nguyên kích thước.</source><translation>Fit the whole video in a 1080 × 1920 frame and fill the gaps with a blurred background. A 9:16 source keeps its size.</translation></message>
+    <message><source>Phóng đầy khung 1080 × 1920; nội dung ngoài khung có thể bị cắt. Nguồn đã đúng 9:16 giữ nguyên kích thước.</source><translation>Fill a 1080 × 1920 frame. Content outside the frame may be cropped. A 9:16 source keeps its size.</translation></message>
+</context>
+<context>
+    <name>AutoSettingsHeader</name>
+    <message><source>Đang mở</source><translation>Expanded</translation></message>
+    <message><source>Đang thu gọn</source><translation>Collapsed</translation></message>
+</context>
+<context>
+    <name>AutoMusicButton</name>
+    <message><source>Chọn âm thanh hoặc video từ Thư viện</source><translation>Choose audio or video from Library</translation></message>
+    <message><source>Dùng làm nhạc nền</source><translation>Use as background music</translation></message>
+    <message><source>Thay nhạc</source><translation>Replace music</translation></message>
+    <message><source>Thêm nhạc</source><translation>Add music</translation></message>
+    <message><source>Tệp</source><translation>File</translation></message>
+    <message><source>Thư viện</source><translation>Library</translation></message>
+    <message><source>Liên kết</source><translation>Link</translation></message>
+</context>
+<context>
+    <name>SourceCoverDialog</name>
+    <message><source>Chỉnh vùng che</source><translation>Edit cover area</translation></message>
+    <message><source>Video nguồn</source><translation>Source video</translation></message>
+    <message><source>Tự động nhận diện</source><translation>Detect automatically</translation></message>
+    <message><source>Lần xử lý trước không tìm thấy vùng chữ ổn định. Tắt tự động nhận diện để tự khoanh vùng.</source><translation>The last run did not find a stable text area. Turn off automatic detection to draw the area yourself.</translation></message>
+    <message><source>Vùng che tự động được xác định khi xử lý.</source><translation>The cover area is detected during processing.</translation></message>
+    <message><source>Không thể lưu. Video đã thay đổi hoặc đang xử lý.</source><translation>Could not save. The video has changed or is being processed.</translation></message>
+    <message><source>Chưa lưu được vùng che</source><translation>Cover area not saved</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+    <message><source>Lưu</source><translation>Save</translation></message>
 </context>
 </TS>

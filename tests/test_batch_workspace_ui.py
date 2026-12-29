@@ -20,6 +20,7 @@ import pytest
         (1280, 720, "done"),
         (960, 700, "english"),
         (960, 700, "importing"),
+        (960, 700, "awaiting_review"),
     ],
 )
 def test_batch_workspace_layout_and_actions(width, height, state):
@@ -80,7 +81,7 @@ def exercise(width, height, state):
                         "Video_03.mp4",
                         "Tiếng Hàn · 한국어 자막 영상.mp4",
                     ][index % 4],
-                    status="done" if state == "done" else statuses[index % 8],
+                    status=state if state in ("done", "awaiting_review") else statuses[index % 8],
                     progress=100 if state == "done" or index % 8 == 0 else 42 if index % 8 == 1 else 0,
                     thumbnailSource="",
                     videoSize="1080 × 1920" if index % 2 else "1920 × 1080",
@@ -161,6 +162,7 @@ def exercise(width, height, state):
             return dict(
                 succeeded=len(model.rows) if state == "done" else 1,
                 failed=0 if state == "done" else 1,
+                awaitingReview=len(model.rows) if state == "awaiting_review" else 0,
                 rows=[dict(fileName="Example.mp4", status="failed", error="Example test error")],
             )
 
@@ -275,6 +277,9 @@ def exercise(width, height, state):
     if state == "importing":
         assert not item("batchImportButton").isEnabled()
         assert not item("batchProcessButton").isEnabled()
+    if state == "awaiting_review":
+        assert not item("batchProcessButton").isEnabled()
+        assert page.property("queueState") == f"{len(model.rows)} video cần duyệt phụ đề"
 
     settings_spy = QSignalSpy(page.requestBatchSettings)
     if item("batchSettingsButton").isEnabled():

@@ -109,8 +109,10 @@ Item {
     readonly property var selectedEditorClipIds: editorModel.selectedClipIds || []
     onSelectedEditorClipIdsChanged: {
         if (root.titleRequest && root.titleRequest.clipId
-                && !root.selectedEditorClipIds.includes(root.titleRequest.clipId))
+                && !root.selectedEditorClipIds.includes(root.titleRequest.clipId)) {
+            selectionInspector.applyTitleEdits();
             root.titleRequest = null;
+        }
     }
     readonly property bool editorHasSelection: selectedEditorClipIds.length > 0
     readonly property bool editorSourceSelected: String(selectedEditorClip.track_id || "") === "source-video"
@@ -151,11 +153,13 @@ Item {
     readonly property var imageTracks: timelineEditorTracks.filter(track => /^manual-(image|video)-/.test(String(track.track_id)))
     readonly property int selectedImageLayer: imageTracks.findIndex(track => track.track_id === selectedEditorClip.track_id)
     readonly property string selectedAutomationKind: PositionKeyframes.automationKind(selectedEditorClip)
-    readonly property bool selectedMotionLayer: selectedImageLayer >= 0 || selectedEditorClip.track_id === "titles"
+    readonly property bool selectedMotionLayer: selectedImageLayer >= 0 || TimelineViewport.isTitleTrack(selectedEditorClip.track_id)
         || selectedAutomationKind !== ""
     readonly property var visualStack: timelineEditorTracks.filter(track =>
-        /^manual-(image|video)-/.test(String(track.track_id)) || (track.track_id === "titles"
-            && timelineEditorClips.some(clip => clip.track_id === "titles")))
+        track.track_id === "subtitles" || /^manual-(image|video)-/.test(String(track.track_id)) || ((TimelineViewport.isTitleTrack(track.track_id)
+            || track.track_id === "overlays") && timelineEditorClips.some(clip => clip.track_id === track.track_id
+                && (track.track_id !== "overlays" || clip.clip_id === "watermark-1"))))
+    readonly property var visualTrackOrder: visualStack.map(track => track.track_id)
     readonly property int selectedStackIndex: selectedImageLayer < 0 ? -1
         : visualStack.findIndex(track => track.track_id === selectedEditorClip.track_id)
     readonly property bool selectedTrackLocked: timelineEditorTracks.some(track =>
@@ -446,7 +450,7 @@ Item {
         if (selection.length !== 1 || selection[0] !== clipId)
             AppController.manualEditorDocumentModel.selectClip(clipId, false);
         const selected = AppController.manualEditorDocumentModel.selectedClip;
-        if (String(selected.track_id || "") === "titles") {
+        if (TimelineViewport.isTitleTrack(selected.track_id)) {
             root.openTitleEditor(clipId, 0, 0);
             return;
         }
@@ -1255,6 +1259,7 @@ Item {
                     watermarkEditEnabled: root.watermarkTransformActive
                     editorOverlays: root.editorModel.videoId === AppController.selectedVideoId
                         ? AppController.manualPreviewComposition.overlays : []
+                    visualTrackOrder: root.visualTrackOrder
                     selectedEditorClipIds: root.selectedEditorClipIds
                     centerGuidesEnabled: root.timelineSnappingEnabled
                     imageEditingEnabled: root.canEditTimelineLayers && !root.previewPlaying && !root.selectedTrackLocked
@@ -1448,7 +1453,7 @@ Item {
                         };
                         if (stageByTrack[trackId] !== undefined)
                             root.selectedStageIndex = stageByTrack[trackId];
-                        if (["source-video", "source-audio", "music"].indexOf(trackId) >= 0)
+                        if (["source-video", "voice", "source-audio", "music"].indexOf(trackId) >= 0)
                             root.showInspector("tasks");
                         root.forceActiveFocus();
                     }
@@ -1473,7 +1478,7 @@ Item {
                         if (track && track.kind === "ocr")
                             AppController.moveManualMaskLayer(AppController.selectedVideoId,
                                 AppController.selectedVideoSourceKey, trackId, anchorId, inFront);
-                        else if (trackId.startsWith("manual-audio-"))
+                        else if (trackId.startsWith("manual-audio-") || trackId === "music" || trackId === "source-audio")
                             AppController.moveManualAudioTrack(AppController.selectedVideoId,
                                 AppController.selectedVideoSourceKey, trackId, anchorId, inFront);
                         else
@@ -1664,6 +1669,7 @@ Item {
     }
 
     ManualSelectionPanel {
+        id: selectionInspector
         parent: rightDock
         anchors.fill: parent
         visible: root.rightActivePanel === "properties"
@@ -1678,6 +1684,8 @@ Item {
         positionEditable: !root.previewPlaying && (root.insideVisualClip || root.selectedPositionPoints.length === 0)
         previewPosition: root.selectedImagePreviewPosition
         onImageTransformEdited: (id, patch) => root.editImageTransform(id, patch, false)
+        onImageEffectsEdited: (id, patch) => AppController.updateManualLayerEffects(
+            AppController.selectedVideoId, AppController.selectedVideoSourceKey, id, patch)
         onRemovePositionPoint: (id, timeMs) => root.removeImagePositionPoint(id, timeMs)
         onSeekPositionPoint: timeMs => comparePreview.seekTo(timeMs / 1000)
         onImageOrderEdited: (id, direction) => AppController.reorderManualImage(

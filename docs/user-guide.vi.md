@@ -29,6 +29,10 @@ Bạn có thể chọn, kéo thả hoặc thay nguồn bằng các tệp này. V
 
 Dùng Quay lại/Tiến tới để chuyển trang. Hoàn tác/Làm lại trong trình sửa dành cho các thay đổi chỉnh sửa, không phải lịch sử trang.
 
+Trong **Tự động**, nhập video rồi mở nhóm cần chỉnh: **Dịch & giọng**, **Phụ đề & hình ảnh** hoặc **Âm thanh**. Bật **Duyệt phụ đề trước khi tạo giọng** trong nhóm **Dịch & giọng** nếu muốn kiểm tra bản dịch trước khi lồng tiếng. Bấm **Xử lý** để chọn nơi lưu; sau khi hoàn tất, bấm **Xem kết quả** hoặc chuyển giữa **Nguồn** và **Kết quả** ngay trong ô xem. Muốn chạy lại một video đã hoàn tất, mở menu **… → Xử lý lại**.
+
+**Xuất SRT** lưu phụ đề gốc, bản dịch hoặc cả hai. Khi video kết quả đã sẵn sàng, SRT bản kết quả khớp tốc độ xuất; nếu chưa có bản kết quả khớp, bản dịch dùng thời gian của video nguồn.
+
 ## Tải từ Douyin
 
 Cài **Trình duyệt Douyin (Chromium)** tại **Cài đặt → Gói tài nguyên**, rồi bấm **Tạo phiên Douyin** trong trang Tải xuống. Nếu Douyin yêu cầu xác minh, hãy thao tác trong cửa sổ vừa mở. Trình duyệt tự đóng khi phiên đã sẵn sàng; phiên dùng chung cho Video, Kênh và Âm thanh.
@@ -63,11 +67,15 @@ Sửa phụ đề không tự tạo lại giọng. Dùng phạm vi tạo giọng
 
 ## Hình ảnh và phụ đề gốc
 
-Trong **Hình ảnh**, chọn giữ video gốc hoặc che phụ đề gốc. Nếu che, chọn **Làm mờ** hoặc **Vá nền**, kiểm tra vùng phụ đề rồi áp dụng.
+Mở bộ chọn **Khung hình đầu ra** để so sánh **Tỷ lệ gốc**, **9:16 Nền mờ** và **9:16 Đầy khung** trên cùng một video ngang mẫu. Trong **Tự động**, bộ chọn nằm ở **Phụ đề & hình ảnh**; trong **Thủ công**, nó nằm ở thanh công cụ trên. Ảnh trong menu là minh họa, không phải khung hình của dự án đang mở.
 
-OCR tìm vùng chữ để che phụ đề gốc. Xem trước ở vài thời điểm và điều chỉnh vùng che theo video. Preview cập nhật sau khi xử lý để bạn xem kết quả trước khi xuất.
+Trong **Tự động → Phụ đề & hình ảnh**, mục **Che phụ đề gốc** dùng chung một cảnh mẫu để so sánh **Giữ nguyên**, **Làm mờ** và **Vá nền**. Hình mẫu không phải kết quả của video đang mở. Bấm **Chỉnh vùng che** để xem nguồn thật; nếu cần, tắt **Tự động nhận diện**, khoanh vùng và bấm **Lưu**. Chọn cách che hay chỉnh vùng không tự chạy xử lý.
 
-Bấm trực tiếp vào vùng phụ đề gốc trên preview để hiện khung chỉnh. Kéo khung để đổi vị trí, kéo cạnh/góc để đổi kích thước, rồi bấm **Áp dụng**. Việc kéo chưa thay đổi kết quả đã lưu. **Khôi phục vùng nhận diện** trả về vùng OCR đã quét và áp dụng ngay.
+Bạn có thể đổi phông, đậm/nghiêng, màu chữ và viền ngay cả khi bật **Tự căn vị trí phụ đề theo vùng che**. Kéo trực tiếp phụ đề nếu muốn chuyển sang đặt vị trí bằng tay.
+
+OCR tìm vùng chữ để che phụ đề gốc. Tua qua vài thời điểm để kiểm tra vùng che; trong Tự động, xem phần che đã xử lý ở ô **Kết quả**.
+
+Trong **Thủ công → Che phụ đề**, bộ ảnh mẫu minh họa cách xử lý của vùng đang chọn. Chọn cách che, rồi dùng khung xem để so sánh trên video thật. Kéo khung để di chuyển hoặc kéo cạnh/góc để đổi kích thước.
 
 Watermark có thể là chữ, ảnh hoặc video. **Di chuyển** được bật mặc định; bỏ tick để giữ vị trí cố định. Kéo và xem trước vị trí, kích thước, độ trong suốt. Khi kéo phụ đề bằng tay, app bỏ tự căn vào vùng che để không đưa chữ về vị trí cũ. Chỉ thêm tài sản bạn có quyền sử dụng.
 
@@ -97,6 +105,8 @@ Checkpoint OmniVoice hiện tại **giới hạn phi thương mại**. Không m�
 4. Bấm **Xử lý/Xử lý lại**, chọn toàn bộ hoặc các video cần chạy. Muốn giữ kết quả đã thành công, chỉ chọn các video chưa xong hoặc bị lỗi.
 5. Theo dõi từng thẻ và hàng trạng thái dưới cùng. Bấm **Chi tiết** để xem kết quả xuất; dùng nút xóa trên thẻ để bỏ video không cần khi đang rảnh.
 
+Bật **Duyệt phụ đề trước khi tạo giọng** trong **Cài đặt hàng loạt** hoặc trong cài đặt riêng của một video. Video chờ duyệt không chặn các video khác. Mở thẻ cần duyệt rồi bấm **Duyệt phụ đề** để tiếp tục lồng tiếng. Đổi cài đặt chung hoặc chạy lại cả lô không ghi đè bản đang chờ duyệt. Trong từng video, dùng **Nguồn / Kết quả** để xem lại và **Xuất SRT** để lưu phụ đề gốc, bản dịch hoặc cả hai.
+
 ![Hàng đợi batch với kết quả từng video và nhãn cài đặt riêng](images/screenshots/batch-processing-1.0.6.png)
 
 Bạn có thể đưa dự án khác được hỗ trợ vào hàng đợi khi một dự án đang xử lý. Vào hàng đợi không có nghĩa các bước nặng chạy đồng thời.
@@ -109,7 +119,11 @@ Trong Tự động và Hàng loạt, chọn **Chỉ xử lý phần thay đổi*
 
 Mở **Thư viện** ở thanh bên, chọn **Thêm tệp** để thêm ảnh, video hoặc âm thanh từ máy. Tìm theo tên, lọc theo loại và chọn một mục để xem ảnh, phát video hoặc nghe nhạc. Video và âm thanh không tự phát khi bạn chọn mục.
 
+Với ảnh và video, dùng nút phóng to/thu nhỏ hoặc cuộn chuột trong khung xem. Khi đã phóng to, kéo để xem vùng khác; bấm số phần trăm để trở về vừa khung. Nút toàn màn hình mở rộng khung xem mà không đổi vị trí phát. Bấm **Esc** để thoát.
+
 Trong dự án, chọn **Thư viện** ở phần nhập nguồn, watermark ảnh/video hoặc nhạc nền. Bộ chọn chỉ hiện những tệp phù hợp. Mỗi dự án giữ bản sao của tài nguyên đã nhập; xóa một mục khỏi Thư viện không xóa tệp gốc hoặc bản đã nhập vào dự án.
+
+Trong **Tự động → Âm thanh → Thêm nhạc → Thư viện**, bạn có thể chọn cả tệp âm thanh lẫn video. Với video, HaizFlow lấy riêng track âm thanh. Hủy thao tác hoặc chọn video không có tiếng sẽ không thay nhạc nền hiện tại.
 
 **Tách giọng** dùng Demucs theo chế độ CPU/GPU của ứng dụng. Cài gói tương ứng trước khi chạy.
 

@@ -5,6 +5,7 @@ Item {
     id: root
     default property alias contentData: scene.data
     property real zoomPercent: 100
+    property bool navigationEnabled: true
     readonly property real zoomFactor: Math.max(0.5, Math.min(4, zoomPercent / 100))
     property real panX: 0
     property real panY: 0
@@ -45,6 +46,7 @@ Item {
 
     WheelHandler {
         parent: root
+        enabled: root.navigationEnabled
         target: null
         onWheel: function(event) {
             const delta = event.angleDelta.y || event.pixelDelta.y;
@@ -59,6 +61,7 @@ Item {
         parent: root
         anchors.fill: parent
         z: -1
+        enabled: root.navigationEnabled
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
         preventStealing: true
         property bool moved: false

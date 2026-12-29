@@ -2,6 +2,7 @@
 
 import os
 import json
+import math
 import shutil
 import tempfile
 from datetime import timedelta
@@ -128,6 +129,70 @@ def compose_document_srt(document: EditorDocument | None, text_overrides: dict |
             content=text,
         ))
     return srt.compose(subtitles, eol="\r\n")
+
+
+def auto_subtitles(video, *, include_source=True, include_result=True) -> tuple[str, str, bool]:
+    """Read current Auto captions without opening an editor or changing any artifact."""
+    from haizflow.pipeline.process_video import _translation_signature
+    from haizflow.services.video_export import current_render
+    from haizflow.utils.file_observation import source_observation
+
+    files = video.files or {}
+    checkpoints = video.checkpoints or {}
+    if video.project_type not in {"single", "batch"} or not checkpoints.get("translation"):
+        return "", "", False
+    root = Path(video_store.get_video_dir(video.video_id)).resolve()
+
+    def owned(raw):
+        if not raw:
+            return None
+        path = Path(raw).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Subtitle input is outside the project workspace.")
+        return path if path.is_file() else None
+
+    source_video = owned(files.get("video_input"))
+    if not source_video:
+        return "", "", False
+    observation = source_observation(source_video)
+    if (not observation or observation != checkpoints.get("source_observation")
+            or _translation_signature(video, str(files["video_input"])) != checkpoints["translation"]):
+        return "", "", False
+
+    def transcript(path):
+        if path is None:
+            return ""
+        rows = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(rows, list):
+            raise ValueError("Invalid subtitle transcript.")
+        cues = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("Invalid subtitle cue.")
+            start, end = float(row["start"]), float(row["end"])
+            content = str(row.get("text") or "").strip()
+            if content and math.isfinite(start) and math.isfinite(end) and 0 <= start < end:
+                cues.append(srt.Subtitle(0, timedelta(seconds=start), timedelta(seconds=end), content))
+        return srt.compose(cues, eol="\r\n")
+
+    original = (transcript(owned(root / "temp" / "source_segments.json"))
+                if include_source and checkpoints.get("recognition") else "")
+    if not include_result:
+        return original, "", False
+    rendered_srt = owned(files.get("srt_output")) if video.status == "done" and current_render(video) else None
+    if rendered_srt is not None:
+        speed = float(video.output_speed)
+        try:
+            cues = list(srt.parse(rendered_srt.read_text(encoding="utf-8-sig")))
+        except srt.SRTParseError as exc:
+            raise ValueError("Invalid subtitles for the rendered video.") from exc
+        for cue in cues:
+            cue.start /= speed
+            cue.end /= speed
+        result = srt.compose(cues, eol="\r\n")
+        if result:
+            return original, result, True
+    return original, transcript(owned(files.get("transcript_json"))), False
 
 
 def validate_srt_destination(destination: str | Path) -> Path:

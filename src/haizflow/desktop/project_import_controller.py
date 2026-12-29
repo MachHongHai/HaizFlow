@@ -30,6 +30,7 @@ from haizflow.services.desktop_videos import (
 from haizflow.services.source_media import (
     SOURCE_MEDIA_EXTENSIONS,
     SOURCE_MEDIA_FILTER,
+    SOURCE_VIDEO_EXTENSIONS,
     UNSUPPORTED_SOURCE,
     is_audio_source,
 )
@@ -75,6 +76,11 @@ class ProjectImportController:
     def _can_import_in_background(self) -> bool:
         """Keep the small controller doubles used by unit tests synchronous."""
         return hasattr(self._host, "_media_import_events")
+
+    @property
+    def music_extraction_video_id(self) -> str:
+        task = self._background_music_task or {}
+        return str(task.get("video_id") or "") if task.get("local_source") else ""
 
     def _sync_manual_music_document(self, video) -> None:
         if getattr(video, "project_type", "") != "manual":
@@ -277,10 +283,16 @@ class ProjectImportController:
         self._background_music_task = None
         host._background_music_import_busy = False
         temporary_directory = str(event.get("temporary_directory") or "")
+        local = bool(task.get("local_source"))
         try:
+            if local and self._background_music_cancel.is_set():
+                host._background_music_import_status = ""
+                return
             error = str(event.get("error") or "")
             if error:
                 host._background_music_import_status = error
+                if local and host._selected_video_id == task["video_id"]:
+                    QMessageBox.warning(None, "Background music", error)
                 return
             if task.get("target") == "manual-audio":
                 asset = event.get("audio_asset")
@@ -337,12 +349,18 @@ class ProjectImportController:
                     "Pause or finish this video before changing its background music."
                 )
                 return
+            if local and (self._has_running_export(selected.video_id)
+                          or (selected.files or {}).get("background_music", "") != task["previous_music"]):
+                host._background_music_import_status = "Background music was not changed."
+                return
             source_path = str(event.get("path") or "")
+            history_before = (
+                host._capture_video_asset_snapshot(selected, preserve=True) if local else task.get("history_before")
+            )
             stored_path = set_desktop_background_music(selected, source_path)
             self._invalidate_manual_audio_mix(selected)
             refreshed = video_store.get_video(selected.video_id) or selected
             self._sync_manual_music_document(refreshed)
-            history_before = task.get("history_before")
             if history_before:
                 host._record_video_asset_change(
                     selected.video_id,
@@ -361,10 +379,43 @@ class ProjectImportController:
             host._background_music_import_status = "Background music imported"
         except (OSError, RuntimeError, ValueError) as exc:
             host._background_music_import_status = str(exc)
+            if local and host._selected_video_id == task["video_id"]:
+                QMessageBox.warning(None, "Background music", str(exc))
         finally:
             if temporary_directory:
                 shutil.rmtree(temporary_directory, ignore_errors=True)
             host.backgroundMusicImportChanged.emit()
+
+    def _has_running_export(self, video_id: str) -> bool:
+        exports = getattr(self._host, "_video_exports", None)
+        return bool(exports is not None and exports.active_for_video(video_id))
+
+    def _queue_background_music_extraction(self, selected, source_path: str) -> bool:
+        host = self._host
+        if host._background_music_import_busy:
+            return False
+        task = {
+            "task_id": uuid.uuid4().hex,
+            "target": "video",
+            "video_id": selected.video_id,
+            "local_source": source_path,
+            "previous_music": (selected.files or {}).get("background_music", ""),
+            "source_generation": int((selected.manual_tool_generations or {}).get("source", 0)),
+            "source_created_at": selected.created_at,
+        }
+        self._background_music_task = task
+        self._background_music_cancel = threading.Event()
+        host._background_music_import_busy = True
+        host._background_music_import_status = "Extracting audio from video."
+        host.backgroundMusicImportChanged.emit()
+        self._background_music_thread = threading.Thread(
+            target=self._run_background_music_download,
+            args=(task, self._background_music_cancel),
+            name="haizflow-background-music-extract",
+            daemon=True,
+        )
+        self._background_music_thread.start()
+        return True
 
     def import_background_music_link(self, url: str, *, timeline_start: int | None = None) -> bool:
         host = self._host
@@ -474,14 +525,15 @@ class ProjectImportController:
         return True
 
     def cancel_background_music_link_import(self) -> None:
-        if self._background_music_thread and self._background_music_thread.is_alive():
+        if self._background_music_thread and (self.music_extraction_video_id or self._background_music_thread.is_alive()):
             self._background_music_cancel.set()
             self._host._background_music_import_status = "Cancelling background music download"
             self._host.backgroundMusicImportChanged.emit()
 
     def _run_background_music_download(self, task: dict, cancel_event: threading.Event) -> None:
         temporary_directory = os.path.join(TMP_DIR, "background-music", str(task["task_id"]))
-        output_path = os.path.join(temporary_directory, "background.m4a")
+        local_source = task.get("local_source")
+        output_path = os.path.join(temporary_directory, "background.flac" if local_source else "background.m4a")
         event = {
             "type": "background_music_finished",
             "task_id": task["task_id"],
@@ -493,7 +545,15 @@ class ProjectImportController:
             os.makedirs(temporary_directory, exist_ok=True)
             if cancel_event.is_set():
                 raise DownloadCancelled("Background music download cancelled.")
-            download_audio(task["url"], output_path, cancel_event=cancel_event)
+            if local_source:
+                from haizflow.services.manual_media_layers import extract_audio_stream
+
+                try:
+                    extract_audio_stream(local_source, output_path, cancel_event)
+                except ValueError as exc:
+                    raise ValueError("No usable audio track was found in this video.") from exc
+            else:
+                download_audio(task["url"], output_path, cancel_event=cancel_event)
             if cancel_event.is_set():
                 raise DownloadCancelled("Background music download cancelled.")
             produced = Path(output_path)
@@ -885,9 +945,7 @@ class ProjectImportController:
             None,
             "Choose background music",
             self._media_dialog_directory(),
-            "Audio or video files "
-            "(*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.opus *.wma *.mp4 *.mov *.mkv *.webm *.avi);;"
-            "All files (*.*)",
+            SOURCE_MEDIA_FILTER,
         )
         if path:
             self.set_background_music(path)
@@ -959,6 +1017,8 @@ class ProjectImportController:
             "Ảnh watermark",
         )
         host._watermark_image_path = stored
+        if refreshed.project_type == "manual":
+            host._sync_legacy_editor_visual_settings(refreshed, {"watermark"})
         host.watermarkImageChanged.emit()
         host.refreshVideos()
         return True
@@ -993,6 +1053,8 @@ class ProjectImportController:
             "Video thumbnail",
         )
         host._watermark_video_path = stored
+        if refreshed.project_type == "manual":
+            host._sync_legacy_editor_visual_settings(refreshed, {"watermark"})
         host.watermarkVideoChanged.emit()
         host.refreshVideos()
         return True
@@ -1203,11 +1265,16 @@ class ProjectImportController:
             return False
         selected = video_store.get_video(host._selected_video_id) if host._selected_video_id else None
         if selected:
-            if host._processing_queue.contains(selected.video_id):
+            if (host._processing_queue.contains(selected.video_id)
+                    or self._has_running_export(selected.video_id) or self.is_replacing_video(selected.video_id)):
                 QMessageBox.information(
                     None, "Background music", "Pause or finish this video before changing its background music."
                 )
                 return False
+            if self.music_extraction_video_id == selected.video_id:
+                return False
+            if Path(source_path).suffix.lower() in SOURCE_VIDEO_EXTENSIONS and self._can_import_in_background():
+                return self._queue_background_music_extraction(selected, source_path)
             history_before = host._capture_video_asset_snapshot(selected, preserve=True)
             try:
                 stored_path = set_desktop_background_music(selected, source_path)

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
 
@@ -11,8 +10,17 @@ Rectangle {
     property bool playing: false
     property bool fullscreen: false
     property bool showFullscreen: true
+    property bool showStop: false
+    property bool showAudio: false
+    property bool muted: false
+    property bool canSeek: true
+    property bool canStop: true
+    property string playbackObjectName: "previewPlayButton"
+    readonly property bool compact: width < 440
 
     signal playbackToggled()
+    signal stopRequested()
+    signal muteRequested()
     signal scrubStarted(real position)
     signal scrubbed(real position)
     signal scrubFinished(real position)
@@ -25,23 +33,32 @@ Rectangle {
         anchors.fill: parent
         anchors.leftMargin: Theme.space12
         anchors.rightMargin: Theme.space12
-        spacing: Theme.space8
+        spacing: root.compact ? Theme.space4 : Theme.space8
 
-        IconButton {
-            glyph: root.playing ? "\uE769" : "\uE768"
-            toolTipText: root.playing ? qsTr("Tạm dừng") : qsTr("Phát")
-            Accessible.name: toolTipText
+        PreviewActionButton {
+            objectName: root.playbackObjectName
+            actionKind: "playback"
+            active: root.playing
             onClicked: root.playbackToggled()
         }
 
-        TimecodeLabel {
-            Layout.preferredWidth: 78
-            seconds: root.position
+        PreviewActionButton {
+            visible: root.showStop
+            enabled: root.canStop
+            actionKind: "stop"
+            onClicked: root.stopRequested()
         }
 
-        Slider {
+        TimecodeLabel {
+            Layout.preferredWidth: root.compact ? 48 : 78
+            seconds: root.position
+            showMilliseconds: !root.compact
+        }
+
+        StudioSlider {
             id: seekSlider
             Layout.fillWidth: true
+            Layout.minimumWidth: 30
             from: 0
             to: Math.max(1, root.duration)
             Binding on value {
@@ -50,6 +67,7 @@ Rectangle {
                 restoreMode: Binding.RestoreBindingOrValue
             }
             activeFocusOnTab: true
+            enabled: root.canSeek
             Accessible.name: qsTr("Vị trí xem trước")
             onMoved: root.scrubbed(value)
             onPressedChanged: {
@@ -61,17 +79,25 @@ Rectangle {
         }
 
         TimecodeLabel {
-            Layout.preferredWidth: 78
+            Layout.preferredWidth: root.compact ? 48 : 78
+            visible: root.width >= 310 || !root.showFullscreen || !root.showAudio || !root.showStop
             seconds: root.duration
+            showMilliseconds: !root.compact
             horizontalAlignment: Text.AlignRight
             color: Theme.textMuted
         }
 
-        IconButton {
+        PreviewActionButton {
+            visible: root.showAudio
+            actionKind: "audio"
+            active: root.muted
+            onClicked: root.muteRequested()
+        }
+
+        PreviewActionButton {
             visible: root.showFullscreen
-            glyph: root.fullscreen ? "\uE73F" : "\uE740"
-            toolTipText: root.fullscreen ? qsTr("Thoát toàn màn hình") : qsTr("Xem toàn màn hình")
-            Accessible.name: toolTipText
+            actionKind: "fullscreen"
+            active: root.fullscreen
             onClicked: root.fullscreenRequested()
         }
     }

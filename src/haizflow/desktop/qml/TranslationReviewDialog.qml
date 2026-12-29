@@ -21,6 +21,7 @@ FloatingToolDialog {
     property var undoStack: []
     property var redoStack: []
     property string openedSnapshot: "[]"
+    property string openedVideoId: ""
     property bool approvalInProgress: false
     property bool previewStarted: false
     property bool previewReady: false
@@ -407,6 +408,8 @@ FloatingToolDialog {
     }
 
     function saveDraftOnClose() {
+        if (root.openedVideoId !== AppController.selectedVideoId)
+            return;
         commitPendingText();
         if (approvalInProgress || segments.length === 0)
             return;
@@ -460,6 +463,7 @@ FloatingToolDialog {
     }
 
     onOpened: {
+        openedVideoId = AppController.selectedVideoId;
         segments = cloneSegments(AppController.reviewSegments);
         undoStack = [];
         redoStack = [];
@@ -761,6 +765,10 @@ FloatingToolDialog {
         interval: 240
         repeat: false
         onTriggered: {
+            if (root.openedVideoId !== AppController.selectedVideoId) {
+                root.close();
+                return;
+            }
             if (AppController.approveTranslationReview(root.pendingApprovalPayload)) {
                 root.close();
                 return;

@@ -11,7 +11,7 @@ from haizflow.desktop.manual_preview_audio_controller import RATE, apply_source_
 from haizflow.desktop.project_import_controller import ProjectImportController
 from haizflow.desktop.qml_controller import HaizFlowController
 from haizflow.pipeline.sequence_compiler import materialize_source_sequence, materialize_source_video
-from haizflow.schemas.editor import EditorAsset, EditorClip, EditorDocument, EditorSequence, SourceEditDecision
+from haizflow.schemas.editor import EditorAsset, EditorClip, EditorDocument, EditorSequence, EditorTrack, SourceEditDecision
 from haizflow.schemas.video import SubtitleStyle, VideoConfig, subtitle_style_for_project
 from haizflow.services import editor_documents
 from haizflow.utils.ffmpeg import _binary, get_video_duration
@@ -76,6 +76,23 @@ def test_subtitle_and_voice_edge_editing_is_not_disabled_with_source():
     assert document.clips[2].duration_ms == 1500
     assert document.clips[3].start_ms == 3200
     assert document.clips[0].duration_ms == 10000
+
+
+def test_reordering_subtitles_only_moves_visual_rows_and_does_not_retime_voice():
+    document = source_document()
+    document.tracks = [
+        EditorTrack(track_id="subtitles", name="Subtitles", kind="subtitle", order=10),
+        EditorTrack(track_id="manual-image-a", name="Image", kind="overlay", order=20),
+        EditorTrack(track_id="voice", name="Voice", kind="voice", order=30),
+    ]
+    host, history = mutation_host(document)
+    host._manual_visual_owner = lambda video_id, source_key: True
+    original_clips = [clip.model_dump() for clip in document.clips]
+    assert HaizFlowController.moveManualVisualTrack(host, document.video_id, "source-key",
+                                                   "subtitles", "manual-image-a", True)
+    assert [track.order for track in document.tracks] == [20, 10, 30]
+    assert [clip.model_dump() for clip in document.clips] == original_clips
+    assert len(history) == 1
 
 
 def test_explicit_source_cut_remains_available_without_drag_resize():

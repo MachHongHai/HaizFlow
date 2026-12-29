@@ -12,6 +12,7 @@ from pathlib import Path
 
 import srt
 
+from haizflow.core import title_entrance
 from haizflow.pipeline.process_registry import check_cancellation, communicate_process
 from haizflow.pipeline.render import _font_path_details, font_file_fingerprint, _ffmpeg_progress_fraction
 from haizflow.pipeline.text_overlay_sprite import render_text_overlay_sprite
@@ -488,7 +489,7 @@ def keyframe_expression(clip: EditorClip, property_name: str, default: float, *,
     return _escape_expression(expression)
 
 
-def _manual_visual_filters(clip, base_width, stage, scale, scale_y, rotation, opacity):
+def _manual_visual_filters(clip, base_width, stage, scale, scale_y, rotation, opacity, effect_gain=""):
     chain = ["format=rgba"]
     # Keep the final rescale last: a converter inserted after a fixed-format
     # filter such as colorchannelmixer could otherwise freeze its output size.
@@ -520,7 +521,10 @@ def _manual_visual_filters(clip, base_width, stage, scale, scale_y, rotation, op
         width = _number(base_width)
         resize = (f"scale=w='max(1,{width}*({scale})/100)':"
                   f"h='max(1,ih*{width}/iw*({scale_y})/100)':eval=frame")
-    if "T" in (gain := keyframe_expression(clip, "opacity", clip.transform.opacity_percent, clock="T")):
+    gain = keyframe_expression(clip, "opacity", clip.transform.opacity_percent, clock="T")
+    if effect_gain:
+        gain = f"({gain})*{_escape_expression(effect_gain)}"
+    if "T" in gain:
         # sendcmd evaluates one gain per frame; the mixer retains the source's
         # alpha channel and avoids a per-pixel expression for the fade.
         name = f"colorchannelmixer@layer_alpha_{stage}"
@@ -691,6 +695,9 @@ def apply_overlays(
     output_speed: float = 1.0,
     overlay_canvas: tuple[int, int] | None = None,
     _return_graph: bool = False,
+    _window_duration: float | None = None,
+    _visual_stages=(),
+    _stack_order=(),
 ) -> str | dict | None:
     """Return the composed path; opt-in passthrough leaves the input untouched.
 
@@ -715,7 +722,9 @@ def apply_overlays(
         return output_path
 
     inputs = [_binary("ffmpeg"), "-y", "-i", os.path.abspath(input_path)]
-    window_duration = get_video_duration(input_path) if timeline_offset_seconds is not None else None
+    window_duration = _window_duration
+    if window_duration is None and timeline_offset_seconds is not None:
+        window_duration = get_video_duration(input_path)
     timeline_offset_seconds = float(timeline_offset_seconds or 0)
     if window_duration is not None:
         overlays = [clip for clip in overlays if clip.start_ms / 1000 < timeline_offset_seconds + window_duration
@@ -733,17 +742,18 @@ def apply_overlays(
         if clip.kind == "text":
             style = _style_for_clip(document, clip)
             dimensions = (reference_width, reference_height)
-            if clip.track_id == "titles":
+            if title_entrance.is_title(clip):
                 from haizflow.services.manual_titles import canvas_style
 
                 if title_canvas is None:
                     title_canvas = get_video_dimensions(input_path)
                 dimensions = title_canvas
                 style = canvas_style(style, *dimensions)
-            design = str(clip.metadata.get("title_preset") or "") if clip.track_id == "titles" else ""
+            design = str(clip.metadata.get("title_preset") or "") if title_entrance.is_title(clip) else ""
             sprite = render_text_overlay_sprite(clip.name, style, *dimensions, design)
             media_indices[clip.clip_id] = index
-            inputs.extend(["-loop", "1", "-i", os.path.abspath(sprite["path"])])
+            inputs.extend(["-loop", "1", *(["-framerate", "60"] if title_entrance.windows(clip) else []),
+                           "-i", os.path.abspath(sprite["path"])])
             continue
         if clip.kind not in {"image", "video"} or asset is None or not os.path.isfile(asset.path):
             continue
@@ -751,7 +761,8 @@ def apply_overlays(
         if clip.kind == "video" and not is_visual_clip(clip) and "audio" in get_media_stream_types(asset.path):
             media_with_audio.add(clip.clip_id)
         if clip.kind == "image":
-            inputs.extend(["-loop", "1", "-i", os.path.abspath(asset.path)])
+            inputs.extend(["-loop", "1", *(["-framerate", "60"] if title_entrance.windows(clip) else []),
+                           "-i", os.path.abspath(asset.path)])
         else:
             if clip.loop:
                 inputs.extend(["-stream_loop", "-1"])
@@ -764,14 +775,42 @@ def apply_overlays(
     base = "base0"
     stage = 0
     overlay_audio_labels: list[str] = []
+
+    rank = {track_id: index for index, track_id in enumerate(_stack_order)}
+    remaining_stages = list(_visual_stages)
+
+    def composite_before(track_id=None):
+        nonlocal base
+        while remaining_stages and (track_id is None
+                or rank[remaining_stages[0][0]] <= rank.get(track_id, len(rank))):
+            name, compose = remaining_stages.pop(0)
+            label = f"layer_{name}_out"
+            filters.append(compose(base, label))
+            base = label
+
     for clip in overlays:
+        composite_before(clip.track_id)
         start = clip.start_ms / 1000
         end = (clip.start_ms + clip.duration_ms) / 1000
         manual_visual = is_visual_clip(clip)
-        enable = (f"gte(t,{start:.6f})*lt(t,{end:.6f})" if clip.track_id == "titles" or manual_visual
+        enable = (f"gte(t,{start:.6f})*lt(t,{end:.6f})" if title_entrance.is_title(clip) or manual_visual
                   else f"between(t,{start:.6f},{end:.6f})")
         x_percent = keyframe_expression(clip, "position_x", clip.transform.position_x_percent)
         y_percent = keyframe_expression(clip, "position_y", clip.transform.position_y_percent)
+        phases = title_entrance.windows(clip)
+        gains = []
+        for effect, phase_start, duration_ms, ending in phases:
+            progress = title_entrance.ffmpeg_progress("T", phase_start, duration_ms)
+            alpha = f"(1-{progress})" if ending else progress
+            gains.append(f"{alpha}*{alpha}*(3-2*{alpha})")
+            progress = _escape_expression(title_entrance.ffmpeg_progress("t", phase_start, duration_ms))
+            p = progress if ending else f"(1-{progress})"
+            dx, dy = title_entrance.OFFSETS[effect]
+            sign = -1 if ending else 1
+            if dx:
+                x_percent = f"({x_percent})+({sign * dx})*{p}*{p}"
+            if dy:
+                y_percent = f"({y_percent})+({sign * dy})*{p}*{p}"
         opacity = keyframe_expression(clip, "opacity", clip.transform.opacity_percent)
         scale = keyframe_expression(clip, "scale", clip.transform.scale_x_percent)
         scale_y = (
@@ -795,6 +834,11 @@ def apply_overlays(
             skipped = max(0.0, timeline_offset_seconds - start)
             if clip.kind == "video" and window_duration is None and (clip.source_in_ms > 0 or skipped):
                 source_trim = f"trim=start={clip.source_in_ms / 1000 + skipped:.6f},"
+            if phases:
+                remaining = end - max(start, timeline_offset_seconds)
+                if window_duration is not None:
+                    remaining = min(remaining, timeline_offset_seconds + window_duration - max(start, timeline_offset_seconds))
+                source_trim += f"trim=duration={max(.001, remaining):.6f},"
             crop_filter = ""
             if clip.kind in {"image", "video"}:
                 left = max(0.0, min(95.0, float(clip.transform.crop_left_percent)))
@@ -819,8 +863,8 @@ def apply_overlays(
                 )
             )
             visual_filters = _manual_visual_filters(clip, base_width if manual_visual else None,
-                                                     stage, scale, scale_y, rotation, opacity) \
-                if manual_visual or clip.track_id == "titles" else (
+                                                     stage, scale, scale_y, rotation, opacity, "*".join(gains)) \
+                if manual_visual or title_entrance.is_title(clip) else (
                     f"{scale_filter},format=rgba,colorchannelmixer=aa='{opacity}/100',"
                     f"rotate='{rotation}*PI/180':ow=rotw(iw):oh=roth(ih):c=none"
                 )
@@ -863,7 +907,8 @@ def apply_overlays(
         base = next_base
         stage += 1
 
-    if stage == 0:
+    composite_before()
+    if stage == 0 and base == "base0":
         if _return_graph:
             return None
         if export_preset is not None:

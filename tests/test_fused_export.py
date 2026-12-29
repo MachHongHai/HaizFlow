@@ -290,6 +290,72 @@ def test_overlay_pass_fuses_speed_and_keeps_audio(media, tmp_path, monkeypatch, 
     assert max(durations) - min(durations) < .1
 
 
+@pytest.mark.parametrize("window", [False, True])
+def test_watermark_can_cross_inserted_image_in_full_and_range_exports(media, tmp_path, window):
+    from haizflow.services import manual_images
+
+    source, voice, subtitles = media
+    insert, watermark = tmp_path / "insert.png", tmp_path / "watermark.png"
+    for color, path in (("lime", insert), ("red", watermark)):
+        ffmpeg("-f", "lavfi", "-i", f"color={color}:size=28x28", "-frames:v", "1", str(path))
+    doc = EditorDocument(video_id="stack-export", sequence=EditorSequence(duration_ms=2000),
+        tracks=[EditorTrack(track_id="overlays", kind="overlay", name="Watermark", order=20)],
+        clips=[EditorClip(clip_id="watermark-1", track_id="overlays", kind="image", duration_ms=2000)])
+    clip_id = manual_images.add_visual(doc, EditorAsset(asset_id="insert", kind="image", name="Insert",
+        path=str(insert), width=28, height=28), 300)
+    frames = []
+    for front in (False, True):
+        if front:
+            manual_images.move_relative(doc, "overlays", clip_id, True)
+        out = tmp_path / f"stack-{front}.mp4"
+        render.render_video(str(source), str(voice), str(subtitles), str(out), "keep_ratio", SubtitleStyle(),
+            CropSettings(), "stack-export", watermark_kind="image", watermark_image_path=str(watermark),
+            watermark_opacity_percent=100, watermark_moving=False,
+            watermark_position={"x_percent": 50, "y_percent": 50}, editor_document=doc,
+            **({"source_start_seconds": .5, "source_duration_seconds": 1, "subtitle_timeline_offset_seconds": .5}
+               if window else {}))
+        assert get_video_duration(str(out)) == pytest.approx(1 if window else 2, abs=.08)
+        raw = ffmpeg("-ss", "0.4", "-i", str(out), "-frames:v", "1",
+                     "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1")
+        frames.append(np.frombuffer(raw, np.uint8).reshape(108, 192, 3)[54, 96].tolist())
+    assert frames[0][1] > 180 and frames[0][0] < 65, frames
+    assert frames[1][0] > 180 and frames[1][1] < 65, frames
+
+
+@pytest.mark.parametrize("window", [False, True])
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_subtitle_track_can_render_above_an_inserted_overlay(media, tmp_path, window, kind):
+    from haizflow.services import manual_images
+
+    source, voice, subtitles = media
+    insert = tmp_path / ("solid.png" if kind == "image" else "solid.mp4")
+    if kind == "image":
+        ffmpeg("-f", "lavfi", "-i", "color=lime:size=64x64", "-frames:v", "1", str(insert))
+    else:
+        ffmpeg("-f", "lavfi", "-i", "color=lime:size=64x64:rate=20:duration=2", "-c:v", "libx264", str(insert))
+    doc = EditorDocument(video_id="subtitle-stack", sequence=EditorSequence(duration_ms=2000),
+        tracks=[EditorTrack(track_id="subtitles", kind="subtitle", name="Subtitles", order=10)])
+    key = manual_images.add_visual(doc, EditorAsset(asset_id="insert", kind=kind, name="Solid",
+        path=str(insert), width=64, height=64, duration_ms=2000), 0)
+    doc.clips[0].transform.position_x_percent = doc.clips[0].transform.position_y_percent = 50
+    doc.clips[0].transform.scale_x_percent = doc.clips[0].transform.scale_y_percent = 500
+    white_pixels = []
+    for front in (False, True):
+        if front:
+            manual_images.move_relative(doc, "subtitles", key, True)
+        out = tmp_path / f"subtitle-front-{front}.mp4"
+        render.render_video(str(source), str(voice), str(subtitles), str(out), "keep_ratio",
+            SubtitleStyle(text_color="#FFFFFF", karaoke_color="#FFFFFF"), CropSettings(), "subtitle-stack",
+            editor_document=doc,
+            **({"source_start_seconds": .5, "source_duration_seconds": 1, "subtitle_timeline_offset_seconds": .5}
+               if window else {}))
+        raw = ffmpeg("-ss", "0.4" if window else "0.9", "-i", str(out), "-frames:v", "1",
+                     "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1")
+        frame = np.frombuffer(raw, np.uint8).reshape(108, 192, 3)
+        white_pixels.append(int(np.count_nonzero((frame > 165).all(axis=-1))))
+    assert white_pixels[0] == 0 and white_pixels[1] >= 5, white_pixels
+
+
 def test_manual_and_auto_do_not_call_extra_finishing_encoder():
     # Guard the production entry points, not just the isolated renderer API.
     import inspect

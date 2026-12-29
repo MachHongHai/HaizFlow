@@ -94,6 +94,10 @@ ApplicationWindow {
     assert dialog.property("automatic")
     assert not region.property("enabled")
     player = window.findChild(QQuickItem, "sourceCoverPlayer")
+    for _ in range(40):
+        if player.property("inlineFrameReady") and not player.property("priming"):
+            break
+        QTest.qWait(50)
     assert player.property("inlineFrameReady")
     assert not player.property("playing"), "Opening must remain paused, not autoplay"
     assert QMetaObject.invokeMethod(checkbox, "toggle", Qt.DirectConnection)

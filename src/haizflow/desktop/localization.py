@@ -43,6 +43,8 @@ def _ui_text(value) -> str:
         "Choose an overlay image": "Chọn ảnh để chèn",
         "Choose a timeline video": "Chọn video để chèn",
         "Choose timeline audio": "Chọn âm thanh để chèn",
+        "Background music": "Nhạc nền",
+        "No usable audio track was found in this video.": "Video này không có track âm thanh dùng được.",
         "Choose videos or audio files for batch processing": "Chọn video hoặc âm thanh để xử lý hàng loạt",
         "Choose a folder of videos or audio files for batch processing": "Chọn thư mục video hoặc âm thanh",
         "The audio file could not be decoded or converted.": "Không đọc được tệp âm thanh. Hãy thử tệp khác.",

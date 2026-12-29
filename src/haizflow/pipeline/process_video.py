@@ -595,7 +595,8 @@ def process_video_sync(
         engine_name = "API" if is_api_model(video.translation_model) else "Gemini" if using_gemini else "HY-MT2"
         if getattr(video, "runtime_recovery_step", "") and not using_gemini:
             configure_translation_model(_execution_models(video)["translation_model"])
-        log_to_video(video_id, f"Processing started | Mode: Full Auto | Translator: {engine_name}")
+        mode_label = "Review before dubbing" if video.mode == "review" else "Full Auto"
+        log_to_video(video_id, f"Processing started | Mode: {mode_label} | Translator: {engine_name}")
 
         video_input = _required_video_path(video, "video_input", must_exist=True)
         reporter.update(4, "validating_source", "Checking source video integrity")

@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
+import "TimelineViewport.js" as TimelineViewport
 
 Flickable {
     id: root
@@ -13,7 +14,7 @@ Flickable {
     readonly property string trackId: String(clipData.track_id || "")
     readonly property bool audioClip: trackId === "voice"
     readonly property bool watermarkClip: String(clipData.clip_id || "") === "watermark-1"
-    readonly property bool titleClip: trackId === "titles"
+    readonly property bool titleClip: TimelineViewport.isTitleTrack(trackId)
     readonly property bool imageClip: /^manual-(image|video)-/.test(trackId)
     property bool canMoveImageBack: false
     property bool canMoveImageFront: false
@@ -32,6 +33,7 @@ Flickable {
     signal deleteTitleRequested(string id)
     signal watermarkSettingsEdited()
     signal imageTransformEdited(string id, var patch)
+    signal imageEffectsEdited(string id, var patch)
     signal imageOrderEdited(string id, int direction)
     signal deleteImageRequested(string id)
     signal addedMediaAudioEdited(string id, var patch)
@@ -46,10 +48,15 @@ Flickable {
     onTitleRequestChanged: contentY = 0
     onClipIdChanged: contentY = 0
 
+    function applyTitleEdits() {
+        if (activeTitleEditor)
+            activeTitleEditor.applyEdits();
+    }
+
     Rectangle {
         id: titleFooter
         parent: root
-        visible: !!root.activeTitleEditor && !!root.titleRequest
+        visible: !!root.activeTitleEditor && !!root.titleRequest && !root.activeTitleEditor.clipId
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -63,9 +70,9 @@ Flickable {
             anchors.right: parent.right
             anchors.rightMargin: Theme.space12
             anchors.verticalCenter: parent.verticalCenter
-            iconName: root.activeTitleEditor && root.activeTitleEditor.clipId ? "success" : "add"
+            iconName: "add"
             leadingIconWithText: true
-            text: root.activeTitleEditor && root.activeTitleEditor.clipId ? qsTr("Lưu") : qsTr("Thêm vào timeline")
+            text: qsTr("Thêm vào timeline")
             enabled: !!root.activeTitleEditor && root.activeTitleEditor.canSave
             variant: "primary"
             onClicked: if (root.activeTitleEditor) root.activeTitleEditor.save()
@@ -155,6 +162,7 @@ Flickable {
                     canMoveBack: root.canMoveImageBack
                     canMoveFront: root.canMoveImageFront
                     onTransformEdited: patch => root.imageTransformEdited(String(root.clipData.clip_id), patch)
+                    onEffectsEdited: patch => root.imageEffectsEdited(String(root.clipData.clip_id), patch)
                     onOrderEdited: direction => root.imageOrderEdited(String(root.clipData.clip_id), direction)
                     onDeleteRequested: root.deleteImageRequested(String(root.clipData.clip_id))
                     onAudioEdited: patch => root.addedMediaAudioEdited(String(root.clipData.clip_id), patch)

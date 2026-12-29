@@ -202,7 +202,6 @@ def test_move_mask_orders_preview_and_export_without_moving_ranges_or_primary():
     move = lambda key, source, anchor: HaizFlowController.moveManualMaskLayer(
         host, value.video_id, key, source, anchor, True)
     assert not move("old", patch_id, blur)
-    assert not move("source", patch_id, ocr_layers.PRIMARY_TRACK)
     timing = [(clip.clip_id, clip.start_ms, clip.duration_ms) for clip in value.clips]
     assert move("source", patch_id, blur)
     video = SimpleNamespace(video_id=value.video_id, project_type="manual", remove_original_subtitles=False)
@@ -222,6 +221,12 @@ def test_move_mask_orders_preview_and_export_without_moving_ranges_or_primary():
     assert history.undo()
     assert [row["clip_id"] for row in ocr_layers.layers(video, host._manual_editor_document.document_object)][:3] == [
         other_blur, blur, patch_id]
+
+    assert move("source", ocr_layers.PRIMARY_TRACK, other_blur)
+    moved = host._manual_editor_document.document_object
+    assert [row.track_id for row in ocr_layers.stack(moved)] == [
+        ocr_layers.PRIMARY_TRACK, other_blur, blur, patch_id]
+    assert [(clip.clip_id, clip.start_ms, clip.duration_ms) for clip in moved.clips] == timing
 
 
 def test_restore_primary_preserves_added_layers_and_keep_only_disables_primary():

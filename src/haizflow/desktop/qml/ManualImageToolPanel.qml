@@ -4,7 +4,6 @@ import QtQuick
 import QtQuick.Layouts
 import "."
 import "EditorTimecode.js" as Timecode
-import "OcrLayerLabels.js" as OcrLabels
 
 ColumnLayout {
     property var inspector
@@ -89,17 +88,19 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.space8
         SettingLabel { text: qsTr("Cách xử lý") }
-        SegmentedControl {
+        SubtitleCoverPicker {
             objectName: "ocrTreatmentSelector"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             enabled: imagePane.editable && !imagePane.selectedLayer.locked
-            options: (imagePane.primary ? [{label: OcrLabels.treatment("keep"), value: "keep"}] : []).concat([
-                {label: OcrLabels.treatment("blur"), value: "blur"},
-                {label: OcrLabels.treatment("patch"), value: "patch"}
-            ])
-            currentValue: imagePane.draftTreatment
-            onActivated: mode => imagePane.inspector.ocrModeDraftRequested(imagePane.clipId, mode)
+            showKeep: imagePane.primary
+            compact: true
+            itemPrefix: "manualCover"
+            currentMode: imagePane.draftTreatment
+            onModeSelected: mode => {
+                if (mode !== imagePane.draftTreatment)
+                    imagePane.inspector.ocrModeDraftRequested(imagePane.clipId, mode)
+            }
         }
         RowLayout {
             visible: blurStrengthSlider.visible

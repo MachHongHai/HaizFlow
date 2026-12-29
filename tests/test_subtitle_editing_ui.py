@@ -46,13 +46,14 @@ class SubtitleEditingUiTests(unittest.TestCase):
         self.engine.deleteLater()
         self.app.processEvents()
 
-    def create_window(self, content):
+    def create_window(self, content, *, extra_imports=""):
         component = QQmlComponent(self.engine)
         self.component = component
         component.setData((f'''import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "{QML_DIR.as_uri()}"
+{extra_imports}
 ApplicationWindow {{ id: root; width: 1120; height: 720; visible: true; color: Theme.window
 {content}
 }}''').encode("utf-8"), QUrl())
@@ -357,7 +358,8 @@ ManualAudioQuickPopup {
         dialogue = visual(window.contentItem(), "timelineDialogueHeader")
         click(visual(dialogue, "trackQuickCaptionVisibility"))
         self.assertEqual(window.property("request").toVariant(), ["subtitles", "visible", False])
-        click(visual(dialogue, "trackQuickMute"))
+        voice_track = visual(window.contentItem(), "timelineTrack-voice")
+        click(visual(voice_track, "trackQuickMute"))
         self.assertEqual(window.property("request").toVariant(), ["voice", "muted", True])
         cue = visual(window.contentItem(), "subtitleTimelineClip-1")
         click(cue, Qt.RightButton)
@@ -912,10 +914,11 @@ SubtitleTimeline {
                 return item
             return next((found for child in item.childItems() if (found := visual(child, name))), None)
 
-        track = visual(window.contentItem(), "timelineDialogueHeader")
+        track = visual(window.contentItem(), "timelineTrack-voice")
         speaker = visual(track, "trackQuickMute")
         self.assertTrue(speaker.isVisible() and speaker.isEnabled())
-        self.assertFalse(visual(track, "trackQuickCaptionVisibility").isEnabled())
+        captions = visual(window.contentItem(), "timelineDialogueHeader")
+        self.assertFalse(visual(captions, "trackQuickCaptionVisibility").isEnabled())
         center = speaker.mapToScene(QPointF(speaker.width() / 2, speaker.height() / 2)).toPoint()
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, center)
         self.assertTrue(window.property("voiceMuted"))
@@ -1175,7 +1178,9 @@ SubtitleTimeline {
         self.assertLess(image.y(), dialogue.y())
         self.assertLess(dialogue.y(), mask.y())
         self.assertLess(mask.y(), audio.y())
-        self.assertTrue(item("timelineTrackSecondaryLabel", dialogue).isVisible())
+        voice = row("voice")
+        self.assertLess(mask.y(), voice.y())
+        self.assertTrue(item("timelineTrackPrimaryLabel", voice).isVisible())
 
         def label_x(header):
             return item("timelineTrackPrimaryLabel", header).mapToScene(QPointF()).x()
@@ -1265,6 +1270,10 @@ SubtitleTimeline {
     anchors.fill: parent; layerReorderEnabled: true; groupedTracks: true; foldedGroups: ({})
     editorTracks: [
         {track_id: "manual-image-a", kind: "overlay", visible: true},
+        {track_id: "overlays", kind: "overlay", visible: true},
+        {track_id: "subtitles", kind: "subtitle", visible: true},
+        {track_id: "source-audio", kind: "source_audio", visible: true},
+        {track_id: "music", kind: "music", visible: true},
         {track_id: "manual-audio-a", kind: "music", visible: true},
         {track_id: "manual-audio-b", kind: "music", visible: true},
         {track_id: "manual-audio-locked", kind: "music", visible: true, locked: true},
@@ -1272,6 +1281,7 @@ SubtitleTimeline {
         {track_id: "ocr-blur", kind: "ocr", visible: true},
         {track_id: "ocr-patch", kind: "ocr", visible: true},
         {track_id: "ocr-source", kind: "ocr", visible: true}]
+    editorClips: [{clip_id: "watermark-1", track_id: "overlays", kind: "text", duration_ms: 1000}]
     onLayerOrderRequested: (id, anchor, inFront) => { root.move = [id, anchor, inFront]; }
 }
 ''')
@@ -1282,7 +1292,8 @@ SubtitleTimeline {
             return next((found for child in item.childItems() if (found := visual(child, name))), None)
 
         def row(identifier):
-            return visual(window.contentItem(), "timelineTrack-" + identifier)
+            name = "timelineDialogueHeader" if identifier == "subtitles" else "timelineTrack-" + identifier
+            return visual(window.contentItem(), name)
 
         def drag(source, target):
             title = visual(row(source), "timelineLayerTitleDrag")
@@ -1294,7 +1305,14 @@ SubtitleTimeline {
             QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
             return accepted
 
-        self.assertIsNone(visual(row("ocr-source"), "timelineLayerTitleDrag"))
+        self.assertTrue(drag("overlays", "manual-image-a"))
+        self.assertEqual(window.property("move").toVariant(), ["overlays", "manual-image-a", False])
+        self.assertTrue(drag("subtitles", "manual-image-a"))
+        self.assertEqual(window.property("move").toVariant(), ["subtitles", "manual-image-a", False])
+        self.assertTrue(drag("manual-image-a", "subtitles"))
+        self.assertEqual(window.property("move").toVariant(), ["manual-image-a", "subtitles", True])
+        self.assertTrue(drag("ocr-source", "ocr-blur"))
+        self.assertEqual(window.property("move").toVariant(), ["ocr-source", "ocr-blur", True])
         self.assertTrue(drag("ocr-patch", "ocr-blur"))
         self.assertEqual(window.property("move").toVariant(), ["ocr-patch", "ocr-blur", True])
         self.assertFalse(drag("ocr-patch", "manual-image-a"))
@@ -1305,6 +1323,8 @@ SubtitleTimeline {
         self.assertFalse(drag("manual-audio-b", "manual-audio-locked"))
         self.assertFalse(drag("manual-audio-b", "manual-audio-last"))
         self.assertEqual(window.property("move").toVariant(), ["manual-audio-b", "manual-audio-a", True])
+        self.assertTrue(drag("music", "source-audio"))
+        self.assertEqual(window.property("move").toVariant(), ["music", "source-audio", True])
 
     def test_timeline_groups_fold_their_rows_without_moving_other_media(self):
         model = QQmlPropertyMap()
@@ -1328,6 +1348,7 @@ SubtitleTimeline {
     duration: 50
     editorTracks: [
         {track_id: "result", kind: "result", name: "Kết quả", visible: true},
+        {track_id: "subtitles", kind: "subtitle", name: "Phụ đề", visible: true},
         {track_id: "manual-image-a", kind: "overlay", name: "Ảnh minh họa", visible: true},
         {track_id: "manual-video-b", kind: "overlay", name: "Video chèn", visible: true},
         {track_id: "voice", kind: "voice", name: "Giọng đọc", visible: true},
@@ -1358,19 +1379,20 @@ property int edits: 0
             return visual(window.contentItem(), name)
 
         timeline = item("groupedTestTimeline")
-        names = ["picture", "visual", "dialogue", "audio", "mask"]
+        names = ["picture", "visual", "audio", "mask"]
         group_y = [item("timelineGroup-" + name).parentItem().y() for name in names]
         self.assertEqual(group_y, sorted(group_y))
         self.assertIsNone(item("timelineTrack-ocr-source"))
         self.assertGreater(item("timelineTrack-voice").y(), item("subtitleTimelineClip-0").y())
         header = item("timelineDialogueHeader")
+        voice_row = item("timelineTrack-voice")
         captions = visual(header, "timelineTrackPrimaryLabel")
-        voice = visual(header, "timelineTrackSecondaryLabel")
+        voice = visual(voice_row, "timelineTrackPrimaryLabel")
         self.assertEqual(captions.property("text"), "Phụ đề")
         self.assertEqual(voice.property("text"), "Giọng đọc")
         self.assertLess(captions.mapToScene(QPointF()).y(), voice.mapToScene(QPointF()).y())
-        self.assertLessEqual(voice.mapToScene(QPointF(0, voice.height())).y(),
-                             header.mapToScene(QPointF(0, header.height())).y())
+        self.assertGreaterEqual(voice_row.y(), group_y[2] + 28)
+        self.assertLess(voice_row.y(), group_y[3])
         height = timeline.property("trackCanvasHeight")
         media = timeline.property("editorClips").toVariant()
 
@@ -1386,14 +1408,30 @@ property int edits: 0
 
         toggle_group("visual")
         self.assertIsNone(item("timelineTrack-manual-image-a"))
+        self.assertIsNotNone(item("timelineTrack-voice"))
+        self.assertIsNone(item("subtitleTimelineClip-0"))
         self.assertLess(timeline.property("trackCanvasHeight"), height)
         timeline.setProperty("selectedClipIds", ["manual-video-b"])
         QTest.qWait(40)
         self.assertIsNotNone(item("timelineTrack-manual-image-a"))
         self.assertEqual(timeline.property("trackCanvasHeight"), height)
-        toggle_group("dialogue")
+        toggle_group("audio")
         self.assertIsNone(item("timelineTrack-voice"))
-        self.assertIsNone(item("subtitleTimelineClip-0"))
+        self.assertIsNotNone(item("subtitleTimelineClip-0"))
+        toggle_group("audio")
+
+        before_y = item("timelineDialogueHeader").y()
+        voice_y = item("timelineTrack-voice").y()
+        cue_x = item("subtitleTimelineClip-0").x()
+        voice_x = item("timelineClip-voice-1").x()
+        tracks = timeline.property("editorTracks").toVariant()
+        tracks.insert(3, tracks.pop(1))  # Subtitle stack is stored back-to-front.
+        timeline.setProperty("editorTracks", tracks)
+        QTest.qWait(40)
+        self.assertLess(item("timelineDialogueHeader").y(), before_y)
+        self.assertEqual(item("timelineTrack-voice").y(), voice_y)
+        self.assertEqual(item("subtitleTimelineClip-0").x(), cue_x)
+        self.assertEqual(item("timelineClip-voice-1").x(), voice_x)
         toggle_group("mask")
         self.assertIsNotNone(item("timelineTrack-ocr-source"))
         self.assertEqual(timeline.property("editorClips").toVariant(), media)
@@ -1684,6 +1722,8 @@ QtObject {
     property string titleText: ""
     property int titleStart: -1
     property string titlePreset: ""
+    property string titleEntrance: ""
+    property string titleExit: ""
     function manualTitleSettings(id) { return {videoId: "manual", sourceKey: "source-1", durationMs: 3500}; }
     function saveManualTitle(video, key, id, data) {
         if (video !== "manual" || key !== "source-1" || data.end_ms !== 1500)
@@ -1691,6 +1731,8 @@ QtObject {
         titleText = data.text;
         titleStart = data.start_ms;
         titlePreset = data.preset;
+        titleEntrance = data.entrance;
+        titleExit = data.exit;
         return "title-1";
     }
 }
@@ -1725,12 +1767,95 @@ ManualTitleInspector {
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
                          cinema.mapToScene(QPointF(cinema.width() / 2, cinema.height() / 2)).toPoint())
         self.assertEqual(dialog.property("preset"), "cinema")
+        effect = window.findChild(QQuickItem, "manualTitleEntrance")
+        effect.activated.emit(2)
+        self.assertEqual(dialog.property("entrance"), "rise")
+        ending = window.findChild(QQuickItem, "manualTitleExit")
+        ending.activated.emit(7)
+        self.assertEqual(dialog.property("exit"), "diagonal_right")
         button.clicked.emit()
         QTest.qWait(200)
         self.assertEqual(backend.property("titleText"), "Phần 2")
         self.assertEqual(backend.property("titleStart"), 400)
         self.assertEqual(backend.property("titlePreset"), "cinema")
+        self.assertEqual(backend.property("titleEntrance"), "rise")
+        self.assertEqual(backend.property("titleExit"), "diagonal_right")
         self.assertFalse(dialog.property("visible"))
+
+    def test_existing_title_applies_only_changed_fields_without_save_button(self):
+        window = self.create_window('''
+QtObject {
+    id: backend
+    objectName: "titleAutoBackend"
+    property var edits: []
+    function manualTitleSettings(id) {
+        return {videoId: "manual", sourceKey: "source-1", durationMs: 3500, text: "Phần 1",
+                start_ms: 400, end_ms: 1500, preset: "cinema", exit: "fade"};
+    }
+    function updateManualTitle(video, source, id, patch) {
+        if (video !== "manual" || source !== "source-1" || id !== "title-1")
+            return false;
+        edits = edits.concat([patch]);
+        return true;
+    }
+}
+ManualTitleInspector {
+    width: 300
+    controller: backend
+    request: ({sourceKey: "source-1", clipId: "title-1"})
+}
+''')
+        backend = window.findChild(QObject, "titleAutoBackend")
+        self.assertEqual(backend.property("edits").toVariant(), [])
+        self.assertFalse(window.findChild(QQuickItem, "saveManualTitleButton").isVisible())
+        window.findChild(QQuickItem, "manualTitleExit").activated.emit(7)
+        QTest.qWait(45)
+        self.assertEqual(backend.property("edits").toVariant(), [{"exit": "diagonal_right"}])
+        text = window.findChild(QQuickItem, "manualTitleText")
+        text.setProperty("text", "")
+        QTest.qWait(320)
+        self.assertEqual(len(backend.property("edits").toVariant()), 1)
+        text.setProperty("text", "Phần 2")
+        QTest.qWait(320)
+        self.assertEqual(backend.property("edits").toVariant()[-1], {"text": "Phần 2"})
+
+    def test_manual_title_rows_are_separate_and_visual_effect_controls_are_scoped(self):
+        window = self.create_window('''
+property var patch: ({})
+SubtitleTimeline {
+    id: timeline
+    objectName: "titleRows"
+    width: 720; height: 420
+    quickActions: true
+    duration: 5
+    editorTracks: [
+        {track_id: "manual-title-a", kind: "overlay", name: "Phần 1", order: 21, visible: true},
+        {track_id: "manual-title-b", kind: "overlay", name: "Tên phim", order: 22, visible: true}]
+    editorClips: [
+        {clip_id: "a", track_id: "manual-title-a", kind: "text", start_ms: 100, duration_ms: 2500},
+        {clip_id: "b", track_id: "manual-title-b", kind: "text", start_ms: 100, duration_ms: 2500}]
+}
+ManualImageInspector {
+    x: 740; width: 340
+    clipData: ({kind: "video", metadata: {layer_entrance: "rise", layer_exit: "fall"}})
+    editable: true
+    onEffectsEdited: values => root.patch = values
+}
+''')
+        timeline = window.findChild(QQuickItem, "titleRows")
+        rows = QQmlExpression(self.engine.rootContext(), timeline, '''
+            trackLayout.positions["manual-title-a"] > trackLayout.positions["manual-title-b"]
+                && layerTitle(extraTracks[0]) === "Tên phim"
+                && layerTitle(extraTracks[1]) === "Phần 1"
+        ''')
+        self.assertTrue(rows.evaluate()[0])
+        inside = window.findChild(QQuickItem, "manualVisualEntrance")
+        outside = window.findChild(QQuickItem, "manualVisualExit")
+        self.assertEqual(inside.property("currentValue"), "rise")
+        self.assertEqual(outside.property("currentValue"), "fall")
+        outside.activated.emit(6)
+        self.assertEqual(window.property("patch").toVariant(), {"exit": "diagonal"})
+        self.assertEqual(inside.property("currentValue"), "rise")
 
     def test_title_opening_gallery_displays_art_and_keeps_custom_episode_text(self):
         from haizflow.services import manual_titles
@@ -1771,16 +1896,33 @@ ManualSelectionPanel {
                 return item
             return next((found for child in item.childItems() if (found := visual(child, name))), None)
 
-        film = visual(window.contentItem(), "manualTitlePreset-film_open")
-        ticket = visual(window.contentItem(), "manualTitlePreset-retro_ticket")
+        sections = visual(window.contentItem(), "manualTitleTemplateCategory")
+        self.assertEqual(sections.property("currentValue"), "chapter")
         for option in manual_titles.template_catalog(True):
-            self.assertIsNotNone(visual(window.contentItem(), "manualTitlePreset-" + option["key"]))
+            card = visual(window.contentItem(), "manualTitlePreset-" + option["key"])
+            self.assertEqual(card is not None, option["group"] == "chapter")
 
         def choose(card):
             QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
                              card.mapToScene(QPointF(card.width() / 2, card.height() / 2)).toPoint())
             QTest.qWait(120)
 
+        book = visual(window.contentItem(), "manualTitlePreset-chapter_book")
+        book.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Space)
+        QTest.qWait(120)
+        self.assertEqual(dialog.property("preset"), "chapter_book")
+        self.assertEqual(message.property("text"), "Phần 1")
+
+        def switch_category(x_fraction):
+            point = sections.mapToScene(QPointF(sections.width() * x_fraction, sections.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+            QTest.qWait(40)
+
+        switch_category(.625)
+        self.assertEqual(sections.property("currentValue"), "opening")
+        film = visual(window.contentItem(), "manualTitlePreset-film_open")
+        ticket = visual(window.contentItem(), "manualTitlePreset-retro_ticket")
         choose(film)
         self.assertEqual(dialog.property("preset"), "film_open")
         self.assertEqual(message.property("text"), "Tên bộ phim")
@@ -1790,6 +1932,18 @@ ManualSelectionPanel {
         self.assertEqual(dialog.property("preset"), "retro_ticket")
         self.assertEqual(message.property("text"), "Phần 2")
         self.assertNotEqual(artwork.property("source").toString(), film_art)
+        switch_category(.125)
+        choose(visual(window.contentItem(), "manualTitlePreset-chapter_poster"))
+        self.assertEqual(dialog.property("preset"), "chapter_poster")
+        self.assertEqual(message.property("text"), "Phần 2")
+        switch_category(.375)
+        self.assertEqual(sections.property("currentValue"), "tall")
+        choose(visual(window.contentItem(), "manualTitlePreset-portrait_seal"))
+        self.assertEqual(dialog.property("preset"), "portrait_seal")
+        self.assertEqual(message.property("text"), "Phần 2")
+        if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            self.assertTrue(window.grabWindow().save(str(Path(directory) / "title-chapter-gallery.png")))
         footer = window.findChild(QQuickItem, "saveManualTitleFooterButton")
         self.assertTrue(footer.isVisible() and footer.isEnabled())
         bar_position = footer.mapToScene(QPointF()).y()
@@ -1806,7 +1960,7 @@ ManualSelectionPanel {
             QTest.qWait(60)
             self.assertTrue(window.grabWindow().save(str(Path(directory) / "manual-opening-title-gallery.png")))
 
-    def test_auto_settings_fit_without_any_scrolling(self):
+    def test_auto_settings_fit_wide_and_use_one_scroll_area_when_needed(self):
         controller = QQmlPropertyMap()
         values = {
             "processingDevice": "cpu", "canEditSelectedVideo": True, "cpuOnly": True,
@@ -1830,29 +1984,40 @@ ManualSelectionPanel {
         self.engine.rootContext().setContextProperty("AppController", controller)
         window = self.create_window('CreateVideoPage { objectName: "autoPage"; width: parent.width; height: parent.height - 74; y: 40 }')
         form = window.findChild(QQuickItem, "autoProcessingSettingsForm")
-        previous_spacing = 0
+        page = window.findChild(QQuickItem, "autoPage")
+        scroll = page.findChild(QQuickItem, "autoWorkspaceScroll")
+        inspector = page.findChild(QQuickItem, "autoWorkspaceSettingsScroll")
+        preview = page.findChild(QQuickItem, "autoSourceMediaPanel")
+        voice = page.findChild(QQuickItem, "autoVoiceSettingsHeader")
+        footer = page.findChild(QQuickItem, "autoCommandBar")
         for width, height in ((1120, 720), (1440, 900), (1706, 960)):
             window.setWidth(width)
             window.setHeight(height)
             QTest.qWait(40)
-            spacing = form.property("mediaSpacing")
-            self.assertGreater(spacing, previous_spacing)
-            previous_spacing = spacing
-            panel = form.parentItem().parentItem().parentItem()
-            self.assertAlmostEqual(form.mapToScene(QPointF()).y() - panel.mapToScene(QPointF()).y(),
-                                   12, delta=1)
-            self.assertLessEqual(form.mapToScene(QPointF(0, form.height())).y(),
-                                 window.height() - 34 - 44 - 12 - 16)
-            page = window.findChild(QQuickItem, "autoPage")
-            for child in page.findChildren(QQuickItem):
-                self.assertNotIn("Flickable", child.metaObject().className())
+            self.assertGreater(preview.width(), inspector.width())
+            self.assertFalse(scroll.property("interactive"))
+            self.assertTrue(inspector.property("interactive"))
             preview_directory = os.environ.get("HAIZFLOW_UI_PREVIEWS")
             if preview_directory:
                 window.grabWindow().save(str(Path(preview_directory) / f"auto-settings-{width}.png"))
-            controller.insert("backgroundMusicPath", "D:/music.mp3")
-            controller.insert("audioDuckingEnabled", True)
+            voice.clicked.emit()
             QTest.qWait(30)
-            self.assertLessEqual(form.mapToScene(QPointF(0, form.height())).y(), window.height() - 34 - 44 - 12 - 16)
+            self.assertEqual(form.property("openSection"), "voice")
+            footer_y = footer.mapToScene(QPointF()).y()
+            inspector.setProperty("contentY", max(0, inspector.property("contentHeight") - inspector.height()))
+            self.assertAlmostEqual(footer.mapToScene(QPointF()).y(), footer_y)
+            inspector.setProperty("contentY", 0)
+            voice.clicked.emit()
+        window.setWidth(770)
+        window.setHeight(610)
+        QTest.qWait(50)
+        self.assertTrue(scroll.property("interactive"))
+        self.assertFalse(inspector.property("interactive"))
+        self.assertGreater(inspector.mapToScene(QPointF()).y(), preview.mapToScene(QPointF()).y())
+        self.assertGreater(scroll.property("contentHeight"), scroll.height())
+        footer_y = footer.mapToScene(QPointF()).y()
+        scroll.setProperty("contentY", scroll.property("contentHeight") - scroll.height())
+        self.assertAlmostEqual(footer.mapToScene(QPointF()).y(), footer_y)
 
     def test_labeled_buttons_drop_redundant_icons_but_icon_only_actions_remain(self):
         window = self.create_window('''
@@ -2456,7 +2621,7 @@ SubtitleTimeline {
     onSegmentSelected: function(index) { root.selectSubtitle(index, true); }
     onSegmentFocused: function(index) { root.selectSubtitle(index, true); }
 }
-''' + "\n".join(functions))
+''' + "\n".join(functions), extra_imports=f'import "{(QML_DIR / "TimelineViewport.js").as_uri()}" as TimelineViewport')
         for index, expected in ((1, "Đoạn sau"), (0, "Đoạn đầu"), (1, "Đoạn sau")):
             def find_visual(item, name):
                 if item.objectName() == name:
@@ -2707,6 +2872,16 @@ function openPreview() { dialog.openWithLayout(68, 50, 70, 35, 12); }
             self.assertTrue(overlay.property("editing"))
             check = window.findChild(QQuickItem, "subtitleAutoCoverCheck")
             point = check.mapToScene(QPointF(10, check.height()/2)).toPoint()
+            bold = window.findChild(QQuickItem, "compactBoldToggle")
+            self.assertTrue(window.findChild(QQuickItem, "subtitleFontButton").isEnabled())
+            point_bold = bold.mapToScene(QPointF(10, bold.height()/2)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point_bold)
+            QTest.qWait(60)
+            self.assertEqual(window.property("lastAppearancePatch").toVariant(), {"bold": True})
+            self.assertTrue(check.property("checked"))
+            self.assertEqual(window.property("commits"), 0)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point_bold)
+            QTest.qWait(60)
             selection = window.findChild(QQuickItem, "subtitleTransformSelection")
             start = selection.mapToScene(QPointF(selection.width() * .7, selection.height() / 2)).toPoint()
             QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, start)
@@ -2803,7 +2978,7 @@ function openPreview() { dialog.openWithLayout(68, 50, 70, 35, 12); }
             QTest.qWait(80)
             self.assertTrue(dialog.property("layoutLocked"))
             self.assertTrue(overlay.property("editing"))
-            self.assertFalse(bold.isEnabled())
+            self.assertTrue(bold.isEnabled())
             dialog.close()
             QTest.qWait(80)
             self.assertEqual(controller.renderer.frame, {})

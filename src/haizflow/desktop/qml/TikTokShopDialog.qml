@@ -53,6 +53,16 @@ AppDialog {
                     border.color: Theme.divider
                     border.width: 1
 
+                    function reveal() {
+                        const view = productScroll.contentItem as Flickable;
+                        if (!view)
+                            return;
+                        if (product.y < view.contentY)
+                            view.contentY = product.y;
+                        else if (product.y + product.height > view.contentY + view.height)
+                            view.contentY = product.y + product.height - view.height;
+                    }
+
                     RowLayout {
                         id: productRow
                         readonly property int inset: root.singleProduct ? Theme.space12 : Theme.space8
@@ -97,23 +107,21 @@ AppDialog {
                                 maximumLineCount: root.singleProduct ? 3 : 1
                                 elide: Text.ElideRight
                             }
+
+                            ShopProductLink {
+                                Layout.fillWidth: true
+                                Layout.topMargin: Theme.space4
+                                productName: product.modelData.name
+                                link: root.catalog.productLink(product.index)
+                                onActionFocused: product.reveal()
+                            }
                         }
 
                         StudioButton {
                             text: qsTr("Xem sản phẩm")
                             Accessible.name: qsTr("Xem %1 trên TikTok Shop").arg(product.modelData.name)
                             onClicked: root.linkFailed = !root.catalog.openProduct(product.index)
-                            onActiveFocusChanged: {
-                                if (!activeFocus)
-                                    return;
-                                const view = productScroll.contentItem as Flickable;
-                                if (!view)
-                                    return;
-                                if (product.y < view.contentY)
-                                    view.contentY = product.y;
-                                else if (product.y + product.height > view.contentY + view.height)
-                                    view.contentY = product.y + product.height - view.height;
-                            }
+                            onActiveFocusChanged: if (activeFocus) product.reveal()
                         }
                     }
                 }

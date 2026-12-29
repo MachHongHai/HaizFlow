@@ -38,6 +38,19 @@ def test_invalid_auto_appearance_never_partially_replaces_saved_style():
     host.subtitleSettingsChanged.emit.assert_not_called()
 
 
+def test_cover_toggle_and_style_only_setters_do_not_replace_position_choice():
+    for manual in (False, True):
+        controller = HaizFlowController
+        host = SimpleNamespace(_subtitle_style=SubtitleStyle(), _subtitle_layout_override=manual,
+                               _remove_original_subtitles=False, subtitleSettingsChanged=Mock())
+        controller.removeOriginalSubtitles.fset(host, True)
+        controller._set_subtitle_style_option(host, "bold", True)
+        controller._set_subtitle_style_value(host, "shadow", 3, 0, 10)
+        assert host._subtitle_layout_override is manual
+        controller._set_subtitle_style_value(host, "position_x_percent", 25, 0, 100)
+        assert host._subtitle_layout_override
+
+
 def test_auto_ocr_font_outgrows_thin_box_without_changing_cover_or_manual_style():
     from haizflow.pipeline import render
     from haizflow.schemas.video import CropSettings

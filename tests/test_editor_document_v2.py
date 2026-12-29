@@ -1151,6 +1151,23 @@ def test_watermark_style_changes_are_written_to_editor_document(tmp_path):
     assert saved[0].clips[0].metadata["legacy_motion"] is False
 
 
+def test_watermark_added_after_import_gets_a_row_and_keeps_its_stack_position(tmp_path):
+    video = _video(tmp_path)
+    document = EditorDocument(video_id=video.video_id, sequence=EditorSequence(duration_ms=3000))
+    video.watermark_text = "First watermark"
+    assert editor_documents.reconcile_watermark(video, document)
+    assert document.clips[0].clip_id == "watermark-1"
+    row = document.tracks[0]
+    row.order = 99
+    video.watermark_text = "Updated watermark"
+    assert editor_documents.reconcile_watermark(video, document)
+    assert row.order == 99 and document.clips[0].name == "Updated watermark"
+    assert not editor_documents.reconcile_watermark(video, document)
+    video.watermark_text = ""
+    assert editor_documents.reconcile_watermark(video, document)
+    assert not document.clips and document.tracks == [row]
+
+
 def test_text_overlay_compiler_uses_shared_sprite_and_keyframed_transform(tmp_path):
     source = tmp_path / "source.mp4"
     source.write_bytes(b"video")

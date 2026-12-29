@@ -138,7 +138,7 @@ class TikTokShopController(QObject):
 
     @Property("QVariantList", notify=productsChanged)
     def products(self) -> list[dict]:
-        # QML sends only a row index on click; never hand it a remote URL to open.
+        # Keep opening links behind the controller; QML requests display text separately.
         return [{key: row[key] for key in ("name", "description", "image")} for row in self._products]
 
     @Property("QVariantMap", notify=imagesChanged)
@@ -213,6 +213,13 @@ class TikTokShopController(QObject):
         if images_changed:
             self.imagesChanged.emit()
 
+    @Slot(int, result=str)
+    def productLink(self, index: int) -> str:
+        if not 0 <= index < len(self._products):
+            return ""
+        link = self._products[index].get("url")
+        return link if shop.valid_product_link(link) else ""
+
     @Slot(int, result=bool)
     def openProduct(self, index: int) -> bool:
         if not 0 <= index < len(self._products):
@@ -222,8 +229,8 @@ class TikTokShopController(QObject):
                 None, "TikTok Shop · Bản xem thử", "Đây là sản phẩm mẫu, không mở liên kết bán hàng."
             )
             return True
-        link = self._products[index]["url"]
-        if not shop.valid_product_link(link):
+        link = self.productLink(index)
+        if not link:
             return False
         url = QUrl.fromEncoded(link.encode("ascii"), QUrl.ParsingMode.StrictMode)
         return url.isValid() and QDesktopServices.openUrl(url)

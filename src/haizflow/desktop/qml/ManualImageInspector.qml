@@ -21,6 +21,7 @@ ColumnLayout {
     readonly property bool canTransform: editable && positionEditable
     readonly property bool hasAudioControls: audio || (video && Boolean(mediaMetadata.has_audio) && !mediaMetadata.audio_detached)
     signal transformEdited(var patch)
+    signal effectsEdited(var patch)
     signal orderEdited(int direction)
     signal deleteRequested()
     signal audioEdited(var patch)
@@ -191,6 +192,33 @@ ColumnLayout {
                 compact: root.video
                 onRemoveRequested: timeMs => root.removePositionPoint(timeMs)
                 onSeekRequested: timeMs => root.seekPositionPoint(timeMs)
+            }
+        }
+    }
+    Loader {
+        active: !root.audio
+        visible: active
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.space4
+        sourceComponent: Component {
+            ColumnLayout {
+                spacing: Theme.space4
+                Text {
+                    text: qsTr("Hiệu ứng")
+                    font.family: Theme.fontFamily
+                    font.pixelSize: TypeScale.control
+                    font.weight: Font.DemiBold
+                    color: Theme.text
+                }
+                ManualLayerEffects {
+                    Layout.fillWidth: true
+                    enabled: root.editable
+                    entrance: root.mediaMetadata.layer_entrance || "none"
+                    exit: root.mediaMetadata.layer_exit || "none"
+                    entranceMs: root.mediaMetadata.layer_entrance_ms ?? 600
+                    exitMs: root.mediaMetadata.layer_exit_ms ?? 600
+                    onEdited: patch => root.effectsEdited(patch)
+                }
             }
         }
     }

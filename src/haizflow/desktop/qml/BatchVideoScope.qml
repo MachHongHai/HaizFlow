@@ -11,10 +11,13 @@ ColumnLayout {
     property string scope: "unfinished"
     property var selectedIds: []
     property alias searchText: searchField.text
-    readonly property var visibleVideos: searchField.text.trim().length === 0 ? videos
-        : videos.filter(video => normalise(String(video.name || "")).includes(normalise(searchField.text.trim())))
-    readonly property var targetIds: scope === "selection" ? selectedIds
-        : videos.filter(video => scope === "all" || video.status !== "done").map(video => video.videoId)
+    property bool preserveReview: false
+    readonly property var eligibleVideos: preserveReview ? videos.filter(video => video.status !== "awaiting_review") : videos
+    readonly property var visibleVideos: searchField.text.trim().length === 0 ? eligibleVideos
+        : eligibleVideos.filter(video => normalise(String(video.name || "")).includes(normalise(searchField.text.trim())))
+    readonly property var targetIds: scope === "selection" ? (preserveReview
+        ? selectedIds.filter(id => eligibleVideos.some(video => video.videoId === id)) : selectedIds)
+        : eligibleVideos.filter(video => scope === "all" || video.status !== "done").map(video => video.videoId)
     spacing: Theme.space8
 
     function toggleVideo(videoId, checked) {
@@ -68,6 +71,14 @@ ColumnLayout {
             variant: "ghost"
             onClicked: root.selectedIds = []
         }
+    }
+    Text {
+        Layout.fillWidth: true
+        visible: root.eligibleVideos.length < root.videos.length
+        text: qsTr("Không chạy lại %1 video đang chờ duyệt phụ đề.").arg(root.videos.length - root.eligibleVideos.length)
+        color: Theme.textMuted
+        font.pixelSize: TypeScale.metadata
+        wrapMode: Text.WordWrap
     }
     Text {
         Layout.fillWidth: true

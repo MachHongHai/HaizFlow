@@ -10,6 +10,8 @@ Item {
 
     property rect videoRect: Qt.rect(0, 0, 0, 0)
     property var overlays: []
+    property var visualTrackOrder: []
+    readonly property alias stackCanvas: canvas
     property var selectedClipIds: []
     property real timeSeconds: 0
     property bool playing: false
@@ -30,6 +32,11 @@ Item {
     signal clipSelected(string clipId)
     signal imagePositionEdited(string clipId, real xPercent, real yPercent)
     signal imageTransformEdited(string clipId, var patch)
+
+    function trackDepth(trackId) {
+        const index = visualTrackOrder.indexOf(trackId);
+        return index >= 0 ? index * 2 : trackId === "subtitles" ? -2 : trackId === "overlays" ? -1 : visualTrackOrder.length * 2;
+    }
 
     function syncOverlays() {
         const entries = [];
@@ -58,7 +65,7 @@ Item {
             width: 1
             height: parent.height
             color: Theme.focus
-            z: 5
+            z: root.visualTrackOrder.length * 2 + 4
             Accessible.ignored: true
         }
         Rectangle {
@@ -67,7 +74,7 @@ Item {
             width: parent.width
             height: 1
             color: Theme.focus
-            z: 5
+            z: root.visualTrackOrder.length * 2 + 4
             Accessible.ignored: true
         }
         Repeater {
@@ -79,9 +86,10 @@ Item {
                 readonly property var modelData: root.overlays[entryIndex] || ({})
                 readonly property string clipId: String(modelData.clip_id || "")
                 readonly property bool manualImage: /^manual-(image|video)-/.test(String(modelData.track_id || ""))
-                readonly property bool transformable: manualImage || modelData.track_id === "titles"
+                readonly property bool transformable: manualImage || TimelineViewport.isTitleTrack(modelData.track_id)
                 objectName: "editorOverlay-" + clipId
                 readonly property var transformData: modelData.transform || ({})
+                readonly property var entrancePose: modelData.entrancePose || ({})
                 readonly property bool selected: root.selectedClipIds.indexOf(clipId) >= 0
                 readonly property bool handlesVisible: root.selectedClipIds[0] === clipId && transformable && root.interactive
                     && root.imageEditingEnabled && !root.playing && width > 0 && height > 0
@@ -111,9 +119,12 @@ Item {
                     : Math.max(24, loadedItem ? loadedItem.implicitHeight : 68)
                 x: canvas.width * (hitArea.moved ? hitArea.draftX
                     : Number(pose.position_x_percent ?? transformData.position_x_percent ?? 50)) / 100 - width / 2
+                    + canvas.width * Number(entrancePose.dx ?? 0) / 100
                 y: canvas.height * (hitArea.moved ? hitArea.draftY
                     : Number(pose.position_y_percent ?? transformData.position_y_percent ?? 50)) / 100 - height / 2
-                z: entryIndex
+                    + canvas.height * Number(entrancePose.dy ?? 0) / 100
+                z: root.trackDepth(modelData.track_id)
+                    + entryIndex / (root.overlays.length + 1)
                 rotation: Number(pose.rotation_degrees ?? transformData.rotation_degrees ?? 0)
                 transformOrigin: Item.Center
                 transform: Scale {
@@ -127,6 +138,7 @@ Item {
                     id: contentLoader
                     anchors.centerIn: parent
                     opacity: Math.max(0, Math.min(1, Number(overlay.pose.opacity_percent ?? overlay.transformData.opacity_percent ?? 100) / 100))
+                        * Number(overlay.entrancePose.alpha ?? 1)
                     sourceComponent: String(overlay.modelData.kind || "") === "text"
                         ? textComponent : String(overlay.modelData.kind || "") === "image"
                             ? imageComponent : videoComponent

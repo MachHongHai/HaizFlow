@@ -71,6 +71,37 @@ def test_batch_settings_failure_restores_result_status_as_well_as_configuration(
     host._record_batch_asset_change.assert_not_called()
 
 
+def test_batch_review_default_preserves_waiting_drafts_and_completed_results(monkeypatch):
+    records = {item.video_id: item for item in [
+        make_video("done", tts_provider="edge"), make_video("ready", tts_provider="edge", status="pending"),
+        make_video("waiting", mode="review", status="awaiting_review", target_language="ja",
+                   files={"translation_review_draft": "keep.json"}),
+    ]}
+    defaults = batch_settings.values_for(records["done"])
+    waiting = deepcopy(records["waiting"])
+
+    def update(identifier, **changes):
+        records[identifier].__dict__.update(changes)
+        return records[identifier]
+
+    host = SimpleNamespace(_selected_project_key="batch", _batch_video_ids=list(records),
+        _settings_processing_device="cpu", _processing_queue=SimpleNamespace(contains=lambda _: False),
+        _capture_video_asset_snapshot=lambda video, **_: deepcopy(video.__dict__),
+        _show_app_alert=Mock(), _record_batch_asset_change=Mock(), refreshVideos=Mock(), batchChanged=Mock())
+    commands = ProjectCommandsController(host)
+    monkeypatch.setattr(commands, "batch_settings_values", lambda: deepcopy(defaults))
+    monkeypatch.setattr(video_store, "get_video", records.get)
+    monkeypatch.setattr(video_store, "update_video", update)
+    monkeypatch.setattr(batch_settings, "stage_asset", lambda *_: "")
+    save = Mock()
+    monkeypatch.setattr(project_store, "save_batch_settings", save)
+    assert commands.apply_batch_settings_values("batch", {"workflowMode": "review"}, replace_overrides=True), host._show_app_alert.call_args
+    assert save.call_args.args[1]["workflowMode"] == "review"
+    assert records["done"].mode == records["ready"].mode == "review"
+    assert records["done"].status == "done" and records["done"].progress == 100
+    assert records["waiting"] == waiting
+
+
 @pytest.mark.parametrize("terminal", ["done", "failed", "cancelled", "awaiting_review"])
 def test_batch_pause_does_not_relabel_a_video_that_finished_during_detach(monkeypatch, terminal):
     current = make_video("first", status="processing", step="rendering")

@@ -160,6 +160,7 @@ Rectangle {
     property bool watermarkInteractive: false
     property bool watermarkEditEnabled: false
     property var editorOverlays: []
+    property var visualTrackOrder: []
     property bool imageEditingEnabled: false
     property var selectedEditorClipIds: []
     property var sourceEditDecisions: []
@@ -751,29 +752,23 @@ Rectangle {
                 onClicked: root.compareToggled()
             }
             Item { Layout.fillWidth: true }
-            StudioIconButton {
+            PreviewActionButton {
                 objectName: "manualPreviewZoomOutButton"
-                iconName: "zoomOut"
+                actionKind: "zoomOut"
                 enabled: root.previewZoomPercent > 50
-                toolTipText: qsTr("Thu nhỏ khung xem")
-                showToolTip: true
                 onClicked: root.previewZoomRequested(Math.max(50, root.previewZoomPercent - 25))
             }
-            StudioIconButton {
+            PreviewActionButton {
                 objectName: "manualPreviewZoomInButton"
-                iconName: "zoomIn"
+                actionKind: "zoomIn"
                 enabled: root.previewZoomPercent < 400
-                toolTipText: qsTr("Phóng to khung xem")
-                showToolTip: true
                 onClicked: root.previewZoomRequested(Math.min(400, root.previewZoomPercent + 25))
             }
-            StudioIconButton {
+            PreviewActionButton {
                 visible: !root.comparing && !root.compactMonitor
                 enabled: transportButton.enabled
-                iconName: (transport.source ? root.inputAudioMuted : root.resultAudioMuted) ? "muted" : "volume"
-                toolTipText: (transport.source ? root.inputAudioMuted : root.resultAudioMuted)
-                    ? qsTr("Bật tiếng xem trước") : qsTr("Chỉ tắt tiếng xem trước")
-                showToolTip: true
+                actionKind: "audio"
+                active: transport.source ? root.inputAudioMuted : root.resultAudioMuted
                 onClicked: {
                     if (transport.source)
                         inputPane.muteRequested();
@@ -781,12 +776,10 @@ Rectangle {
                         resultPane.muteRequested();
                 }
             }
-            StudioIconButton {
+            PreviewActionButton {
                 visible: !root.comparing && !root.compactMonitor
                 enabled: transportButton.enabled
-                iconName: "fullscreen"
-                toolTipText: qsTr("Toàn màn hình")
-                showToolTip: true
+                actionKind: "fullscreen"
                 onClicked: root.openFullscreen(!transport.source)
             }
         }
@@ -859,32 +852,26 @@ Rectangle {
                 anchors.rightMargin: Theme.space8
                 spacing: Theme.space4
 
-                StudioIconButton {
+                PreviewActionButton {
                     id: transportButton
                     objectName: "manualPreviewTransportButton"
+                    actionKind: "playback"
+                    active: root.comparing ? root.bothPlaying : root.activeMonitor === "source"
+                        ? root.inputPlaying : root.resultPlaybackRequested
                     toolTipText: root.comparing
                         ? (root.bothPlaying ? qsTr("Tạm dừng cả hai") : qsTr("Phát cả hai"))
                         : root.activeMonitor === "source"
                             ? (root.inputPlaying ? qsTr("Tạm dừng") : qsTr("Phát"))
                         : (root.resultPlaybackRequested ? qsTr("Tạm dừng") : qsTr("Phát"))
-                    iconName: root.comparing
-                        ? (root.bothPlaying ? "pause" : "play")
-                        : root.activeMonitor === "source"
-                            ? (root.inputPlaying ? "pause" : "play")
-                        : (root.resultPlaybackRequested ? "pause" : "play")
-                    tone: "selected"
-                    showToolTip: true
                     enabled: root.activeMonitor === "source" && !root.comparing
                         ? String(root.inputSource).length > 0
                         : String(root.resultSource).length > 0
                             && (!root.comparing || String(root.inputSource).length > 0)
                     onClicked: root.togglePlayback()
                 }
-                StudioIconButton {
+                PreviewActionButton {
                     objectName: "manualPreviewStopButton"
-                    iconName: "stop"
-                    toolTipText: qsTr("Dừng")
-                    showToolTip: true
+                    actionKind: "stop"
                     enabled: transportButton.enabled
                     onClicked: {
                         root.pausePlayback();
@@ -1117,9 +1104,10 @@ Rectangle {
             SubtitleTransformOverlay {
                 objectName: "fullscreenSubtitleTransformOverlay"
                 backgroundDismissEnabled: false
-                anchors.fill: fullscreenOutput
-                z: 4
-                videoRect: fullscreenOutput.contentRect
+                parent: fullscreenEditorLayers.stackCanvas
+                anchors.fill: parent
+                z: fullscreenEditorLayers.trackDepth("subtitles")
+                videoRect: Qt.rect(0, 0, width, height)
                 subtitleText: root.subtitleText
                 sprite: root.subtitleSprite
                 karaokeProgress: root.subtitleKaraokeProgress
@@ -1174,9 +1162,10 @@ Rectangle {
             WatermarkTransformOverlay {
                 objectName: "fullscreenWatermarkTransformOverlay"
                 backgroundDismissEnabled: false
-                anchors.fill: fullscreenOutput
-                z: 5
-                videoRect: fullscreenOutput.contentRect
+                parent: fullscreenEditorLayers.stackCanvas
+                anchors.fill: parent
+                z: fullscreenEditorLayers.trackDepth("overlays")
+                videoRect: Qt.rect(0, 0, width, height)
                 watermarkText: root.watermarkText
                 watermarkKind: root.watermarkKind
                 watermarkImageSource: root.watermarkImageSource
@@ -1213,11 +1202,13 @@ Rectangle {
             }
 
             EditorOverlayLayer {
+                id: fullscreenEditorLayers
                 anchors.fill: fullscreenOutput
                 z: 6
                 visible: fullscreenLayer.visible && root.fullscreenResult
                 videoRect: fullscreenOutput.contentRect
                 overlays: root.editorOverlays
+                visualTrackOrder: root.visualTrackOrder
                 selectedClipIds: root.selectedEditorClipIds
                 timeSeconds: root.positionSeconds
                 playing: root.resultPlaybackRequested && !root.resultPriming
@@ -1271,26 +1262,22 @@ Rectangle {
                         onClicked: root.ocrApplyRequested()
                     }
 
-                    StudioIconButton {
-                        iconName: (root.fullscreenResult ? root.resultPlaying : root.inputPlaying)
-                            ? "pause" : "play"
-                        toolTipText: qsTr("Phát hoặc tạm dừng")
+                    PreviewActionButton {
+                        actionKind: "playback"
+                        active: root.fullscreenResult ? root.resultPlaying : root.inputPlaying
                         onClicked: root.fullscreenResult
                             ? root.playOnly(resultPlayer)
                             : root.playOnly(inputPlayer)
                     }
-                    StudioIconButton {
-                        iconName: "stop"
-                        toolTipText: qsTr("Dừng")
+                    PreviewActionButton {
+                        actionKind: "stop"
                         onClicked: root.fullscreenResult
                             ? root.stopOnly(resultPlayer)
                             : root.stopOnly(inputPlayer)
                     }
-                    StudioIconButton {
-                        iconName: (root.fullscreenResult ? root.resultAudioMuted : root.inputAudioMuted)
-                            ? "muted" : "volume"
-                        toolTipText: (root.fullscreenResult ? root.resultAudioMuted : root.inputAudioMuted)
-                            ? qsTr("Bật tiếng xem trước") : qsTr("Chỉ tắt tiếng xem trước")
+                    PreviewActionButton {
+                        actionKind: "audio"
+                        active: root.fullscreenResult ? root.resultAudioMuted : root.inputAudioMuted
                         onClicked: root.togglePaneAudio(!root.fullscreenResult)
                     }
                     PlaybackSpeedButton {
@@ -1316,12 +1303,12 @@ Rectangle {
                 }
             }
 
-            StudioIconButton {
+            PreviewActionButton {
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.margins: Theme.space16
-                iconName: "close"
-                toolTipText: qsTr("Đóng")
+                actionKind: "fullscreen"
+                active: true
                 onClicked: fullscreenLayer.close()
             }
         }
@@ -1662,9 +1649,10 @@ Rectangle {
         SubtitleTransformOverlay {
             objectName: "inlineSubtitleTransformOverlay"
             backgroundDismissEnabled: false
+            parent: inlineEditorLayers.stackCanvas
             anchors.fill: parent
-            z: 4
-            videoRect: paneVideoOutput.contentRect
+            z: inlineEditorLayers.trackDepth("subtitles")
+            videoRect: Qt.rect(0, 0, width, height)
             subtitleText: root.subtitleText
             sprite: root.subtitleSprite
             karaokeProgress: root.subtitleKaraokeProgress
@@ -1716,9 +1704,10 @@ Rectangle {
         WatermarkTransformOverlay {
             objectName: "inlineWatermarkTransformOverlay"
             backgroundDismissEnabled: false
+            parent: inlineEditorLayers.stackCanvas
             anchors.fill: parent
-            z: 5
-            videoRect: paneVideoOutput.contentRect
+            z: inlineEditorLayers.trackDepth("overlays")
+            videoRect: Qt.rect(0, 0, width, height)
             watermarkText: root.watermarkText
             watermarkKind: root.watermarkKind
             watermarkImageSource: root.watermarkImageSource
@@ -1755,11 +1744,13 @@ Rectangle {
         }
 
         EditorOverlayLayer {
+            id: inlineEditorLayers
             anchors.fill: parent
             z: 6
             visible: pane === resultPane && !fullscreenLayer.visible
             videoRect: paneVideoOutput.contentRect
             overlays: root.editorOverlays
+            visualTrackOrder: root.visualTrackOrder
             selectedClipIds: root.selectedEditorClipIds
             timeSeconds: root.positionSeconds
             playing: root.resultPlaybackRequested && !root.resultPriming
@@ -1841,25 +1832,22 @@ Rectangle {
                 anchors.centerIn: parent
                 spacing: 0
 
-                StudioIconButton {
-                    iconName: (pane === inputPane ? root.inputPlaying : root.resultPlaying) ? "pause" : "play"
-                    toolTipText: (pane === inputPane ? root.inputPlaying : root.resultPlaying)
-                        ? qsTr("Tạm dừng") : qsTr("Phát")
+                PreviewActionButton {
+                    actionKind: "playback"
+                    active: pane === inputPane ? root.inputPlaying : root.resultPlaying
                     onClicked: pane.playRequested()
                 }
-                StudioIconButton {
-                    iconName: "stop"
-                    toolTipText: qsTr("Dừng")
+                PreviewActionButton {
+                    actionKind: "stop"
                     onClicked: pane.stopRequested()
                 }
-                StudioIconButton {
-                    iconName: pane.muted ? "muted" : "volume"
-                    toolTipText: pane.muted ? qsTr("Bật tiếng xem trước") : qsTr("Chỉ tắt tiếng xem trước")
+                PreviewActionButton {
+                    actionKind: "audio"
+                    active: pane.muted
                     onClicked: pane.muteRequested()
                 }
-                StudioIconButton {
-                    iconName: "fullscreen"
-                    toolTipText: qsTr("Toàn màn hình")
+                PreviewActionButton {
+                    actionKind: "fullscreen"
                     onClicked: pane.fullscreenRequested()
                 }
             }

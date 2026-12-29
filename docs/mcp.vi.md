@@ -51,6 +51,7 @@ Cấu hình MCP gọn mặc định giúp giảm thông tin lặp lại, không 
 ## Thư viện, lớp và xuất theo phạm vi
 
 - Agent có thể tìm tư liệu trong **Thư viện**, nhập nguồn vào dự án Thủ công trống hoặc thêm ảnh, video, âm thanh vào timeline. Chọn kiểu âm thanh với một video trong Thư viện để trích tiếng. Agent dùng ID tư liệu, không nhận đường dẫn lưu nội bộ của Thư viện.
+- `editor_layers` trả nhóm lớp và vị trí từ trên xuống (`stack_group`, `stack_index`). Dùng `layer_order` để đổi thứ tự trong cùng nhóm; Watermark và phụ đề dịch (`subtitle_track`) thuộc nhóm Hình & chữ; vùng nhận diện nguồn thuộc nhóm Che phụ đề. Dùng `layer_effects` để chỉnh hiệu ứng vào/ra cho chữ, ảnh và video chèn mà không đổi các thuộc tính khác.
 - Agent có thể thêm phụ đề, đặt chữ mở đầu theo mẫu, thêm và chỉnh vùng làm mờ/vá nền, xếp lớp và chỉnh điểm chuyển động hoặc âm lượng. Các thao tác dùng đúng dự án đang mở và từ chối lớp khóa hay bản dựng đã thay đổi. Vá nền vẫn cần áp dụng vùng; đổi độ mờ không tự chạy OCR.
 - Có thể xuất **MP4/WAV** toàn bản hoặc theo khoảng thời gian, và xử lý/xuất **Hàng loạt** theo các video đã chọn hay chỉ video chưa hoàn tất. Không tự ghi đè. Một yêu cầu được nhận không có nghĩa đã chạy xong; hãy kiểm tra tiến độ.
 - Quản trị danh sách TikTok Shop, khóa API, đăng nhập và các tính năng dựng đa nguồn đã gỡ không nằm trong MCP.

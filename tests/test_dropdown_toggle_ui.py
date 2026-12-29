@@ -79,10 +79,11 @@ class DropdownToggleTests(unittest.TestCase):
 
     def test_basic_combo_and_ratio_combo(self):
         for kind, properties in (("AppComboBox", 'model: ["Một", "Hai"];'), ("OutputFrameCombo", "")):
-            with self.subTest(kind=kind):
-                self.check_toggle(kind + ' { objectName: "trigger"; width: 220; '
-                    + properties + ' Component.onCompleted: popup.objectName = "testedPopup" }',
-                    "trigger", "testedPopup")
+            for bottom in ((False, True) if kind == "OutputFrameCombo" else (False,)):
+                with self.subTest(kind=kind, bottom=bottom):
+                    self.check_toggle(kind + ' { objectName: "trigger"; width: 220; '
+                        + properties + ' Component.onCompleted: popup.objectName = "testedPopup" }',
+                        "trigger", "testedPopup", bottom=bottom)
 
     def test_combo_selection_keyboard_and_model_replacement_have_no_binding_loop(self):
         engine, warnings = QQmlEngine(), []

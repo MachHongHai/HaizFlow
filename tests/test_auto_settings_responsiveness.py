@@ -45,6 +45,20 @@ def test_foreign_project_snapshot_never_leaks_identity():
         assert host._build_config().project_id == "correct-id"
 
 
+def test_review_setting_is_persisted_in_auto_and_batch_drafts_but_not_in_manual():
+    host = setup_host()
+    host._workflow_mode = "review"
+    with patch("haizflow.desktop.qml_controller.project_store.get_project", return_value={}):
+        assert HaizFlowController.captureVideoSettingsDraft(host, "one")
+        assert host._manual_settings_drafts["one"].mode == "review"
+        for kind in ("single", "batch"):
+            host._project_type = kind
+            assert HaizFlowController.captureVideoSettingsDraft(host, "one")
+            assert host._manual_settings_drafts["one"].mode == "review"
+        host._project_type = "manual"
+        assert host._build_config().mode == "A"
+
+
 def test_autosave_updates_only_changed_video_and_keeps_unrelated_catalog_work_out_of_ui():
     old = SimpleNamespace(video_id="one", project_type="single", value="old")
     updated = SimpleNamespace(video_id="one", project_type="single", value="new")

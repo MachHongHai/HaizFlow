@@ -32,6 +32,7 @@ GridLayout {
         Layout.maximumWidth: implicitWidth
         Layout.alignment: Qt.AlignLeft
         enabled: root.editable
+        showExamples: !root.compact
         outputFormat: root.outputFormat
         onEdited: function(value) { root.edited(value); }
     }
@@ -43,7 +44,8 @@ GridLayout {
         visible: root.showSpeed
         enabled: root.editable
         speed: root.outputSpeed
-        compactLabel: true
+        compactLabel: root.compact
+        explicitOutputLabel: !root.compact
         onEdited: function(value) { root.speedEdited(value); }
     }
     Text {

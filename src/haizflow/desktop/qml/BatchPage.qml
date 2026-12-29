@@ -27,6 +27,7 @@ Item {
         job.status === "preparing" && (AppController.videoExportScope || []).includes(job.videoId))
     readonly property string queueState: AppController.isBatchPausing ? qsTr("Đang tạm dừng")
         : AppController.isBatchRunning ? qsTr("Đang xử lý")
+        : (results.awaitingReview || 0) > 0 ? qsTr("%1 video cần duyệt phụ đề").arg(results.awaitingReview)
         : AppController.batchPausedCount > 0 ? qsTr("Đã tạm dừng")
         : AppController.batchCount > 0 && (results.succeeded || 0) === AppController.batchCount
             ? qsTr("Đã hoàn tất") : qsTr("Sẵn sàng xử lý")
@@ -363,7 +364,8 @@ Item {
                     iconGlyph: "\uE768"
                     variant: "primary"
                     Layout.minimumWidth: 112
-                    actionEnabled: AppController.batchCount > 0 && !AppController.videoExportBusy && !AppController.mediaImportBusy
+                    actionEnabled: AppController.batchCount > (root.results.awaitingReview || 0)
+                        && !AppController.videoExportBusy && !AppController.mediaImportBusy
                     actionContext: ({projectKey: AppController.projectKey})
                     onExecute: context => {
                         if (context && context.projectKey === AppController.projectKey && !AppController.isBatchRunning)

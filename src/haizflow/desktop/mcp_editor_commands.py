@@ -8,12 +8,23 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from haizflow.services import editor_documents, manual_automation, manual_images, manual_position
+from haizflow.core import title_entrance
+from haizflow.services import editor_documents, manual_automation, manual_images, manual_media_layers, manual_position
 
 TimeMs = Annotated[int, Field(ge=0)]
 
 
 class McpEditorCommands:
+    @staticmethod
+    def _layer_stacks(document):
+        from haizflow.services import ocr_layers
+
+        return {
+            "visual": list(reversed(manual_images._visual_stack(document))),
+            "mask": ocr_layers.stack(document),
+            "audio": manual_media_layers.audio_stack(document),
+        }
+
     @staticmethod
     def _timeline_revision(video, document) -> str:
         # Editor revisions alone can repeat after undo or a source replacement.
@@ -44,6 +55,9 @@ class McpEditorCommands:
         if document is None:
             return {"revision": None, "items": [], "total": 0}
         tracks = {row.track_id: row for row in document.tracks}
+        stacks = self._layer_stacks(document)
+        positions = {row.track_id: (group, index) for group, stack in stacks.items()
+                     for index, row in enumerate(stack)}
 
         def details(clip):
             track = tracks.get(clip.track_id)
@@ -51,6 +65,8 @@ class McpEditorCommands:
                    ("clip_id", "track_id", "kind", "name", "start_ms", "duration_ms", "enabled", "muted")}
             row.update(order=track.order if track else 0, locked=bool(track and track.locked),
                        visible=bool(track and track.visible), track_muted=bool(track and track.muted))
+            group, index = positions.get(clip.track_id, (None, None))
+            row.update(stack_group=group, stack_index=index)
             if clip.kind == "ocr":
                 primary = clip.clip_id == ocr_layers.PRIMARY_CLIP
                 raw_region = clip.metadata.get("region")
@@ -71,15 +87,22 @@ class McpEditorCommands:
             if manual_automation.kind(clip):
                 row["points"] = [{**point, "time_ms": clip.start_ms + point["time_ms"]}
                                  for point in manual_automation.points(clip)]
-            if clip.track_id == manual_titles.TRACK:
+            if title_entrance.is_title(clip):
                 row["title"] = manual_titles.title_payload(document, clip).model_dump(mode="json")
+            elif title_entrance.supports_effects(clip):
+                row["effects"] = title_entrance.profile(clip).model_dump(mode="json")
             return row
 
         clips = [c for c in document.clips if c.kind in {"ocr", "audio", "image", "video", "text"}]
         clips.sort(key=lambda c: (tracks[c.track_id].order if c.track_id in tracks else 0, c.start_ms))
         result = page(clips, offset, min(limit, 30))
         result["items"] = [details(clip) for clip in result["items"]]
-        return {"revision": self._timeline_revision(video, document), "duration_ms": document.sequence.duration_ms, **result}
+        return {"revision": self._timeline_revision(video, document), "duration_ms": document.sequence.duration_ms,
+                "subtitle_track": {"track_id": "subtitles", "stack_group": "visual",
+                                   "stack_index": positions["subtitles"][1],
+                                   "locked": any(row.locked for row in tracks.values()
+                                                 if row.track_id in {"subtitles", "voice"})}
+                if "subtitles" in positions else None, **result}
 
     def _editor_target(self, video_id, expected_revision, *clip_ids):
         video = self._selected(video_id, manual=True)
@@ -168,12 +191,31 @@ class McpEditorCommands:
         track_id: str, anchor_id: str, in_front: bool,
     ) -> dict:
         video, document, _ = self._editor_target(video_id, expected_revision)
-        tracks = {track.track_id: track for track in document.tracks}
-        if track_id == anchor_id or not {track_id, anchor_id} <= tracks.keys() or tracks[track_id].locked:
-            raise ValueError("Choose distinct existing tracks and an unlocked moving track.")
+        tracks = {track.track_id: track for track in self._layer_stacks(document)[group]}
+        if track_id == anchor_id or not {track_id, anchor_id} <= tracks.keys():
+            raise ValueError("Choose distinct tracks in the requested stack. Read editor_layers for stack_group.")
+        if tracks[track_id].locked or tracks[anchor_id].locked:
+            raise ValueError("The requested layer is locked.")
         method = getattr(self.host, {"visual": "moveManualVisualTrack", "mask": "moveManualMaskLayer",
                                      "audio": "moveManualAudioTrack"}[group])
         return self._accepted(method(video_id, self.host._video_source_key(video), track_id, anchor_id, in_front))
+
+    def _layer_effects(
+        self, video_id: str, expected_revision: str, clip_id: str,
+        entrance: title_entrance.EntranceEffect | None = None, exit: title_entrance.EntranceEffect | None = None,
+        entrance_ms: Annotated[int, Field(ge=title_entrance.MIN_MS, le=title_entrance.MAX_MS)] | None = None,
+        exit_ms: Annotated[int, Field(ge=title_entrance.MIN_MS, le=title_entrance.MAX_MS)] | None = None,
+    ) -> dict:
+        """Set entrance/exit effects on a title, inserted image or video; omitted fields are retained."""
+        video, _, (clip,) = self._editor_target(video_id, expected_revision, clip_id)
+        if not title_entrance.supports_effects(clip):
+            raise ValueError("Choose a title, inserted image or inserted video.")
+        patch = {key: value for key, value in (("entrance", entrance), ("exit", exit),
+                 ("entrance_ms", entrance_ms), ("exit_ms", exit_ms)) if value is not None}
+        if not patch:
+            raise ValueError("Provide at least one effect field.")
+        return self._accepted(self.host.updateManualLayerEffects(
+            video_id, self.host._video_source_key(video), clip_id, patch))
 
     def _layer_point(
         self, video_id: str, expected_revision: str, clip_id: str,
@@ -203,9 +245,12 @@ class McpEditorCommands:
         raise ValueError("Use values for set, new_time_ms for move, and neither for remove.")
 
     def _title_templates(self) -> dict:
+        from haizflow.core import title_entrance
         from haizflow.services.manual_titles import INTRO_TEMPLATES, TITLE_BACKGROUNDS
 
         return {"presets": ["plain", *TITLE_BACKGROUNDS, *INTRO_TEMPLATES],
+                "entrance_effects": list(title_entrance.OFFSETS),
+                "exit_effects": list(title_entrance.OFFSETS),
                 "intro_defaults": {key: {"size": row["size"], "color": row["foreground"]}
                                    for key, row in INTRO_TEMPLATES.items()}}
 
@@ -213,13 +258,14 @@ class McpEditorCommands:
         from haizflow.services import manual_titles
 
         video, document, clips = self._editor_target(video_id, expected_revision, *([clip_id] if clip_id else []))
-        if (clips and clips[0].track_id != manual_titles.TRACK) or any(
-            track.track_id == manual_titles.TRACK and track.locked for track in document.tracks
-        ):
+        if clips and (not title_entrance.is_title(clips[0]) or any(
+            track.track_id == clips[0].track_id and track.locked for track in document.tracks
+        )):
             raise ValueError("Choose an editable title clip.")
         if set(title) - manual_titles.Title.model_fields.keys():
             raise ValueError("Unknown title fields.")
-        data = manual_titles.Title.model_validate(title, strict=True).model_dump()
+        data = manual_titles.Title.model_validate(title, strict=True).model_dump(
+            exclude=title_entrance.LayerEffects.model_fields.keys() - title.keys())
         result = self.host.saveManualTitle(video_id, self.host._video_source_key(video), clip_id, data)
         return {"accepted": bool(result), "clip_id": result or None}
 

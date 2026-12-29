@@ -29,6 +29,10 @@ Select, drop, or replace a source with any of these files. For audio-only input,
 
 Back/Forward navigate pages. Undo/Redo in the editor apply to supported edits, not page history.
 
+In **Automatic**, import a video and open the settings you need: **Translation & voice**, **Subtitles & picture**, or **Audio**. Enable **Review subtitles before dubbing** under **Translation & voice** to check the translation before voice generation. Choose **Process** to select a destination. Once complete, choose **View result** or switch between **Source** and **Result** in the preview. To rerun a completed video, use **… → Process again**.
+
+**Export SRT** saves the original subtitles, the translation, or both. The result SRT follows the exported video's speed when a matching result is available; otherwise the translation uses source timestamps.
+
 ## Download from Douyin
 
 Install **Douyin browser (Chromium)** in **Settings → Resource Packs**, then choose **Create Douyin session** on the Downloads page. Complete any verification yourself in the window that opens. The browser closes when the session is ready; Video, Channel and Audio share that session.
@@ -61,11 +65,15 @@ Review translations and names. If you change wording after generating voice, reg
 
 ## Picture and original captions
 
-In the picture tool, choose whether to preserve the original video or cover its captions. For coverage, choose blur or background patching, review the detected area and apply it.
+Open **Output frame** to compare **Original ratio**, **9:16 Blur background**, and **9:16 Fill frame** using the same landscape example. Find it under **Subtitles & picture** in **Automatic** or in the top toolbar in **Manual**. The menu images are examples, not frames from your current project.
 
-OCR detects text regions for original-caption coverage. Preview several points and adjust the coverage area to suit the video. The preview updates after processing for review before export.
+Under **Automatic → Subtitles & picture**, compare **Keep**, **Blur**, and **Patch** on the same sample scene. The sample is not a preview of your current video. Choose **Edit cover area** to inspect the actual source; if necessary, turn off **Detect automatically**, draw the area, and choose **Save**. Changing these settings does not start processing.
 
-Click the original-caption region in the preview to reveal its editing box. Drag the box to move it or drag an edge/corner to resize it, then choose **Apply**. Dragging alone does not change the saved result. **Restore detected region** restores and immediately applies the original OCR result.
+You can change the font, bold and italic styling, colors, and outline while automatic positioning is on. Drag the subtitle itself to switch to manual positioning.
+
+OCR detects text regions for original-caption coverage. Seek to a few different points to check the area. In Automatic, check the processed cover in the **Result** preview.
+
+In **Manual**, the subtitle coverage tool shows the same examples for the selected area. Choose a treatment, then check it on the actual video in the preview. Drag the box to move it or drag an edge or corner to resize it.
 
 Watermarks may be text, images or video. **Move** is enabled by default; turn it off for a fixed position. Drag and preview placement, size and opacity before export. Dragging caption placement manually turns off automatic alignment to the cover box so the app does not snap it back. Only use assets you have permission to use.
 
@@ -95,6 +103,8 @@ The current OmniVoice checkpoint is **noncommercial**. Do not assume it can be u
 4. Choose **Process/Rerun** and select all videos or just the ones you need. To keep successful results, select only unfinished or failed videos.
 5. Follow each card and the compact bottom row. Use **Details** for export results; remove unwanted videos with their card's delete button when idle.
 
+Enable **Review subtitles before dubbing** in **Batch settings** or for an individual video. Other videos continue while a video awaits review. Open its card and choose **Review subtitles** to resume dubbing. Changing shared settings or rerunning the batch leaves pending reviews intact. In each video, switch between **Source** and **Result**, or use **Export SRT** for the original subtitles, the translation, or both.
+
 ![Batch queue with per-video results and individual settings](images/screenshots/batch-processing-1.0.6.png)
 
 You can queue another supported project while one is processing. Queued does not mean all heavy tasks run at once.
@@ -107,7 +117,11 @@ In Auto and Batch, choose **Process only changes** when you want to reuse earlie
 
 Open **Library** from the sidebar and choose **Add files** to save local images, videos or audio. Search by name or filter by media type. Select an image to preview it, or press play to watch a video or listen to audio.
 
+For images and videos, use the zoom buttons or scroll over the preview. Drag to pan when zoomed in and click the percentage to fit the media again. Full screen keeps the video's playback position; press **Esc** to exit.
+
 Select **Library** when choosing a project source, image/video watermark, or background music. The picker only shows compatible files. Projects keep their own copies, so removing an item from the library does not remove the original or affect projects that already imported it.
+
+In **Automatic → Audio → Add music → Library**, select either an audio file or a video. HaizFlow extracts only the video's audio track. Canceling or selecting a video without audio leaves your current background music in place.
 
 Vocal separation uses Demucs according to the app's CPU/GPU mode. Install its matching pack before running it.
 
