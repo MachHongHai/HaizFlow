@@ -59,7 +59,7 @@ Item {
             height: Number(root.currentRegion.height_percent || 0) * canvas.height / 100
             color: "transparent"
             border.width: root.editing ? 2 : root.showOutline ? 1 : 0
-            border.color: root.editing ? Theme.focus : Theme.outlineStrong
+            border.color: root.editing ? Theme.selectionStroke : Theme.outlineStrong
             activeFocusOnTab: true
             Accessible.role: Accessible.Slider
             Accessible.name: root.regionLabel || qsTr("Vùng che phụ đề gốc")

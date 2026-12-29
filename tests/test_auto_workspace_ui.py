@@ -39,7 +39,7 @@ def exercise(directory, batch):
     qml_dir = Path(__file__).parents[1] / "src/haizflow/desktop/qml"
     for name, color in (("source", "red"), ("result", "blue")):
         subprocess.run([_binary("ffmpeg"), "-y", "-v", "error", "-f", "lavfi", "-i",
-                        f"color={color}:size=160x90:rate=15:duration=1", "-c:v", "libx264",
+                        f"color={color}:size=160x90:rate=15:duration=24", "-c:v", "libx264",
                         str(directory / f"{name}.mp4")], check=True, capture_output=True, timeout=12)
     source = QUrl.fromLocalFile(str(directory / "source.mp4"))
     result = QUrl.fromLocalFile(str(directory / "result.mp4"))
@@ -64,6 +64,7 @@ def exercise(directory, batch):
         "speechRecognitionModelOptions": [], "speechRecognitionModelIndex": 0, "targetLanguageOptions": [],
         "ttsProviderOptions": [], "ttsProviderIndex": 0, "ttsVoiceOptions": [], "processingDevice": "cpu",
         "isSwitchingProcessingDevice": False, "selectedVideoSourceKey": "sample", "projectKey": "auto",
+        "isBatchRunning": False, "settingsLanguage": "vi",
     }
     engine = QQmlEngine()
     context_object = QQmlComponent(engine)
@@ -76,6 +77,20 @@ def exercise(directory, batch):
     signal sourceReplacementRequested(string videoId)
     signal selectedVideoChanged()
     signal mediaImportChanged()
+    signal batchChanged()
+    signal backgroundMusicImportChanged()
+    signal batchBackgroundMusicFileReady(string projectKey, string path)
+    function batchSettings() { return {removeOriginalSubtitles: false}; }
+    function batchPreviewSources() { return [{videoId: "auto-3", fileName: "Video mẫu.mp4",
+        videoSource: selectedInputSource, videoWidth: 160, videoHeight: 90}]; }
+    function batchPreviewMedia(videoId) { return {videoWidth: 160, videoHeight: 90}; }
+    function ttsProviderOptionsForLanguage(code) { return []; }
+    function voiceOptionsForLanguageAndProvider(code, provider) { return []; }
+    function batchSettingOverrides() { return []; }
+    function cancelBatchVoiceRecording() {}
+    function prepareBatchBackgroundMusicFile(path) {
+        backgroundMusicImportBusy = true; backgroundMusicImportChanged(); return "";
+    }
     function captureVideoSettingsDraft(videoId) {
         capturedVideo = videoId; capturedMode = workflowMode;
         capturedCover = removeOriginalSubtitles ? originalSubtitleRemovalMode : "keep";
@@ -99,6 +114,11 @@ import "."
 ApplicationWindow {
     width: 1260; height: 700; visible: true; color: Theme.window
     CreateVideoPage { anchors.fill: parent }
+    Loader { id: batchSettingsLoader; active: false; sourceComponent: BatchSettingsDialog {} }
+    function openBatchSettings() {
+        batchSettingsLoader.active = true;
+        batchSettingsLoader.item.open();
+    }
 }
 ''', QUrl.fromLocalFile(str(qml_dir / "AutoWorkspaceTest.qml")))
     assert component.isReady(), [error.toString() for error in component.errors()]
@@ -116,6 +136,20 @@ ApplicationWindow {
                 break
             QTest.qWait(50)
         assert player.property("inlineFrameReady") and not player.property("playing")
+        transport = player.findChild(QObject, "sourcePreviewTransport")
+        media_player = player.findChild(QObject, "sourcePreviewMediaPlayer")
+        assert QMetaObject.invokeMethod(transport, "seekByRequested", Qt.DirectConnection, Q_ARG(float, 15.0))
+        for _ in range(50):
+            QTest.qWait(30)
+            if media_player.property("position") == 15_000 and not player.property("priming"):
+                break
+        assert media_player.property("position") == 15_000 and not player.property("playing")
+        assert QMetaObject.invokeMethod(transport, "speedRequested", Qt.DirectConnection, Q_ARG(float, 1.5))
+        assert media_player.property("playbackRate") == 1.5
+        frame_width = player.property("videoRect").width()
+        assert frame_width > 0
+        assert QMetaObject.invokeMethod(transport, "zoomRequested", Qt.DirectConnection, Q_ARG(float, 150.0))
+        assert player.property("videoRect").width() == pytest.approx(frame_width * 1.5)
         view_result = window.findChild(QObject, "autoViewResultButton")
         assert view_result.property("visible")
         assert not window.findChild(QObject, "autoProcessButton").property("visible")
@@ -230,6 +264,31 @@ ApplicationWindow {
         backend.setProperty("selectedVideoId", "auto-3")
         QTest.qWait(50)
         assert form.property("openSection") == ""
+        if batch:
+            assert QMetaObject.invokeMethod(window, "openBatchSettings", Qt.DirectConnection)
+            QTest.qWait(180)
+            dialog = window.findChild(QObject, "batchSettingsDialog")
+            for mode in ("keep", "blur", "patch"):
+                still = visual_item(window.contentItem(), "autoCoverStill_" + mode)
+                assert still is not None and still.property("loaded")
+            patch = visual_item(window.contentItem(), "autoCoverMode_patch")
+            patch.clicked.emit()
+            assert dialog.property("draftRemoveOriginalSubtitles")
+            assert dialog.property("draftOriginalSubtitleRemovalMode") == "patch"
+            assert not backend.property("removeOriginalSubtitles")
+            music = dialog.findChild(QObject, "processingMusicButton")
+            assert music.property("visible")
+            music.libraryChosen.emit(source.toLocalFile())
+            assert dialog.property("musicExtractionPending")
+            assert not dialog.findChild(QObject, "applyBatchSettingsButton").property("enabled")
+            backend.batchBackgroundMusicFileReady.emit("another-project", "wrong.flac")
+            assert dialog.property("draftBackgroundMusicPath") == ""
+            backend.batchBackgroundMusicFileReady.emit("auto", "draft.flac")
+            backend.setProperty("backgroundMusicImportBusy", False)
+            backend.backgroundMusicImportChanged.emit()
+            assert dialog.property("draftBackgroundMusicPath") == "draft.flac"
+            assert backend.property("backgroundMusicPath") == ""
+            assert QMetaObject.invokeMethod(dialog, "close", Qt.DirectConnection)
         qml_errors = [message for message in warnings if "Unable to assign" in message
                       or "Binding loop" in message or "ReferenceError" in message]
         assert not qml_errors, "\n".join(qml_errors)

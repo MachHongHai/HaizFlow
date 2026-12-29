@@ -294,7 +294,7 @@ Item {
                 radius: Theme.radius
                 color: Theme.surfaceElevated
                 border.width: 2
-                border.color: Theme.interactive
+                border.color: Theme.controlFocus
                 Text {
                     anchors.centerIn: parent
                     text: qsTr("Thả để thêm video")

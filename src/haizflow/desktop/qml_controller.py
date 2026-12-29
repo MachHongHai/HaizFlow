@@ -200,6 +200,7 @@ class HaizFlowController(QObject):
     backgroundMusicChanged = Signal()
     backgroundMusicImportChanged = Signal()
     batchBackgroundMusicDraftReady = Signal(str)
+    batchBackgroundMusicFileReady = Signal(str, str)
     audioPreviewChanged = Signal()
     workflowModeChanged = Signal()
     selectedVideoChanged = Signal()
@@ -4020,6 +4021,10 @@ class HaizFlowController(QObject):
     def chooseBatchBackgroundMusic(self):
         return HaizFlowController._project_import_for(self).choose_batch_background_music()
 
+    @Slot(str, result=str)
+    def prepareBatchBackgroundMusicFile(self, path):
+        return HaizFlowController._project_import_for(self).prepare_batch_background_music_file(path)
+
     @Slot(str, result=bool)
     def importBackgroundMusicFromLink(self, url):
         return HaizFlowController._project_import_for(self).import_background_music_link(url)
@@ -4361,6 +4366,28 @@ class HaizFlowController(QObject):
         if str(video_id) not in self._batch_video_ids:
             return {}
         return HaizFlowController._review_preview_media_for(self, video_store.get_video(str(video_id)))
+
+    @Slot(str, str, str, "QVariantMap", "QVariantMap", result="QVariantMap")
+    def batchSubtitleCoverLayout(self, video_id, output_format, language, region, style):
+        if video_id not in self._batch_video_ids:
+            return {}
+        video = video_store.get_video(video_id)
+        if not video or video.project_key != self._selected_project_key:
+            return {}
+        from haizflow.pipeline.render import resolve_subtitle_preview_layout
+        from haizflow.services import source_cover
+        from haizflow.services.ocr_regions import normalize_region
+
+        region = normalize_region(dict(region)) if region else source_cover.scan_preview(
+            video, video_store.get_video_dir(video_id))[0]
+        style = dict(style)
+        style["font_size"] = min(600, max(10, int(style.get("font_size", 60))))
+        style["outline"] = min(40, max(0, int(style.get("outline", 2))))
+        return resolve_subtitle_preview_layout(
+            region, int(video.video_width or 0), int(video.video_height or 0),
+            output_format, video.crop or CropSettings(), SubtitleStyle.model_validate(style),
+            False, subtitle_language=language,
+        )
 
     @Slot(str, result="QVariantMap")
     def sourceCoverPreviewMedia(self, video_id):

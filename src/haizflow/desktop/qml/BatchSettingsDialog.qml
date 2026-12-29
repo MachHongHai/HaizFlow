@@ -33,6 +33,7 @@ FloatingToolDialog {
     property int draftTtsVolume: 100
     property string draftWatermarkText: ""
     property string draftBackgroundMusicPath: ""
+    property bool musicExtractionPending: false
     property bool draftRemoveOriginalSubtitles: true
     property string draftOriginalSubtitleRemovalMode: "patch"
     property var draftOriginalSubtitleRegion: ({})
@@ -248,7 +249,25 @@ FloatingToolDialog {
 
     function hasDraftChanges() { return JSON.stringify(currentDraft()) !== baselineSettings }
 
+    function prepareMusic(path) {
+        if (!path || AppController.projectKey !== openedProjectKey || AppController.backgroundMusicImportBusy)
+            return;
+        const audio = AppController.prepareBatchBackgroundMusicFile(path);
+        if (audio)
+            draftBackgroundMusicPath = audio;
+        musicExtractionPending = AppController.backgroundMusicImportBusy;
+    }
+
+    function cancelMusicExtraction() {
+        if (musicExtractionPending) {
+            musicExtractionPending = false;
+            AppController.cancelBackgroundMusicLinkImport();
+        }
+    }
+
     function saveDraft() {
+        if (musicExtractionPending)
+            return false;
         if (!hasDraftChanges() && !overwriteOverrides)
             return true;
         if (AppController.applyBatchSettingsValues(openedProjectKey, currentDraft(), overwriteOverrides)) {
@@ -263,10 +282,23 @@ FloatingToolDialog {
         loadDraft();
         placeInCenter();
     }
-    onClosed: AppController.cancelBatchVoiceRecording()
+    onClosed: {
+        cancelMusicExtraction();
+        AppController.cancelBatchVoiceRecording();
+    }
 
     Connections {
         target: AppController
+        ignoreUnknownSignals: true
+        function onBatchBackgroundMusicFileReady(projectKey, path) {
+            if (root.visible && root.musicExtractionPending
+                    && projectKey === root.openedProjectKey && projectKey === AppController.projectKey)
+                root.draftBackgroundMusicPath = path;
+        }
+        function onBackgroundMusicImportChanged() {
+            if (!AppController.backgroundMusicImportBusy)
+                root.musicExtractionPending = false;
+        }
         function onBatchChanged() {
             if (root.visible) {
                 root.settingOverrides = AppController.batchSettingOverrides();
@@ -310,7 +342,7 @@ FloatingToolDialog {
             color: Theme.warningMuted
             radius: Theme.radiusSmall
             border.width: 1
-            border.color: Theme.warning
+            border.color: Theme.outlineStrong
 
             RowLayout {
                 id: overrideRow
@@ -352,6 +384,9 @@ FloatingToolDialog {
                 id: settingsForm
                 width: settingsScroll.width
                 editable: !AppController.isBatchRunning
+                workspaceOwner: root.openedProjectKey
+                musicEditable: editable && !AppController.backgroundMusicImportBusy
+                extractingMusic: root.musicExtractionPending
                 cpuOnly: AppController.cpuOnly
                 hasSource: root.previewSources.length > 0
                 showCloneAction: true
@@ -435,8 +470,11 @@ FloatingToolDialog {
                 }
                 onCloneVoiceRequested: batchCloneDialogLoader.invoke("openForSelectedVideo", [])
                 onSpeakerModeEdited: function(value) { root.draftSpeakerMode = value }
-                onRemoveOriginalSubtitlesEdited: function(value) { root.draftRemoveOriginalSubtitles = value }
-                onSubtitleRemovalModeEdited: function(value) { root.draftOriginalSubtitleRemovalMode = value }
+                onCoverModeEdited: mode => {
+                    if (mode !== "keep")
+                        root.draftOriginalSubtitleRemovalMode = mode;
+                    root.draftRemoveOriginalSubtitles = mode !== "keep";
+                }
                 onSourceCoverRequested: batchSourceCoverDialogLoader.invoke("openForSource", [
                     AppController.sourceCoverPreviewMedia(String(root.previewSource.videoId || "")),
                     root.draftOriginalSubtitleRegion])
@@ -447,10 +485,10 @@ FloatingToolDialog {
                 onAudioMixRequested: batchAudioMixDialogLoader.invoke("open", [])
                 onBackgroundMusicFileRequested: {
                     const path = AppController.chooseBatchBackgroundMusic()
-                    if (path.length > 0)
-                        root.draftBackgroundMusicPath = path
+                    root.prepareMusic(path);
                 }
-                onBackgroundMusicLibraryChosen: path => { root.draftBackgroundMusicPath = path; }
+                onBackgroundMusicLibraryChosen: path => root.prepareMusic(path)
+                onBackgroundMusicCancelRequested: root.cancelMusicExtraction()
                 onBackgroundMusicLinkRequested: batchBackgroundMusicLinkDialogLoader.invoke("open", [])
                 onBackgroundMusicClearRequested: root.draftBackgroundMusicPath = ""
                 onBackgroundMusicLoopEdited: function(value) { root.draftBackgroundMusicLoop = value; }
@@ -478,7 +516,8 @@ FloatingToolDialog {
                 objectName: "applyBatchSettingsButton"
                 text: root.overwriteOverrides ? qsTr("Áp dụng và ghi đè") : qsTr("Áp dụng")
                 variant: root.overwriteOverrides ? "danger" : "primary"
-                enabled: !AppController.isBatchRunning && (root.overwriteOverrides || root.hasDraftChanges())
+                enabled: !AppController.isBatchRunning && !root.musicExtractionPending
+                    && (root.overwriteOverrides || root.hasDraftChanges())
                 onClicked: if (root.saveDraft()) root.close()
             }
         }
@@ -632,12 +671,15 @@ FloatingToolDialog {
                 toolSubtitle: root.previewSource.fileName || ""
                 previewMedia: root.previewMedia
                 previewSource: root.previewSource.thumbnailSource || ""
+                previewVideoSource: root.previewSource.videoSource || ""
                 appearance: Object.assign({}, root.draftSubtitleStyle, {
                     font_size: root.previewSubtitleFontSize, outline: Math.round(root.draftSubtitleOutline * root.subtitlePreviewScale)
                 })
                 coverEnabled: root.draftRemoveOriginalSubtitles
                 autoAlignToCover: !root.draftSubtitleManual
-                coverLayout: root.previewMedia.subtitleAutoCoverLayout || ({})
+                coverLayout: visible && coverEnabled && autoAlignToCover
+                    ? AppController.batchSubtitleCoverLayout(String(root.previewSource.videoId || ""),
+                        root.draftOutputFormat, fontLanguage, root.draftOriginalSubtitleRegion, appearance) : ({})
                 onAutoAlignmentEdited: function(enabled) { root.draftSubtitleManual = !enabled; }
                 onSubtitleAppearanceEdited: function(patch) {
                     root.draftSubtitleStyle = Object.assign({}, root.draftSubtitleStyle, patch);

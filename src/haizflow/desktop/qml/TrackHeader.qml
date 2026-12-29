@@ -68,7 +68,7 @@ Rectangle {
         : !rowStyle ? (selected ? Theme.sidebarSelected : Theme.surface)
         : selected ? Theme.surfaceMuted : titleHover.hovered ? Theme.sidebarHover : Theme.sidebar
     border.width: rowStyle ? 0 : 1
-    border.color: selected ? Theme.interactiveOutline : Theme.divider
+    border.color: selected ? Theme.selectionOutline : Theme.divider
 
     Rectangle {
         visible: root.rowStyle

@@ -1486,6 +1486,13 @@ Module {
             isReadonly: true
         }
         Property {
+            name: "selectedOutputSource"
+            type: "QUrl"
+            read: "selectedOutputSource"
+            notify: "selectedVideoChanged"
+            isReadonly: true
+        }
+        Property {
             name: "selectedOutputPath"
             type: "QString"
             read: "selectedOutputPath"
@@ -1885,6 +1892,11 @@ Module {
             name: "batchBackgroundMusicDraftReady"
             Parameter { name: "a1"; type: "QString" }
         }
+        Signal {
+            name: "batchBackgroundMusicFileReady"
+            Parameter { name: "projectKey"; type: "QString" }
+            Parameter { name: "path"; type: "QString" }
+        }
         Signal { name: "audioPreviewChanged" }
         Signal { name: "editorPreviewChanged" }
         Signal {
@@ -2043,6 +2055,10 @@ Module {
         }
         Method { name: "chooseBatchBackgroundMusic"; type: "QString" }
         Method {
+            name: "prepareBatchBackgroundMusicFile"; type: "QString"
+            Parameter { name: "path"; type: "QString" }
+        }
+        Method {
             name: "importBackgroundMusicFromLink"
             type: "bool"
             Parameter { name: "a1"; type: "QString" }
@@ -2138,6 +2154,14 @@ Module {
         Method {
             name: "batchPreviewMedia"; type: "QVariantMap"
             Parameter { name: "video_id"; type: "QString" }
+        }
+        Method {
+            name: "batchSubtitleCoverLayout"; type: "QVariantMap"
+            Parameter { name: "video_id"; type: "QString" }
+            Parameter { name: "output_format"; type: "QString" }
+            Parameter { name: "language"; type: "QString" }
+            Parameter { name: "region"; type: "QVariantMap" }
+            Parameter { name: "style"; type: "QVariantMap" }
         }
         Method {
             name: "sourceCoverPreviewMedia"; type: "QVariantMap"

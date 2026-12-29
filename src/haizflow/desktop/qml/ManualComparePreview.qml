@@ -1262,43 +1262,38 @@ Rectangle {
                         onClicked: root.ocrApplyRequested()
                     }
 
-                    PreviewActionButton {
-                        actionKind: "playback"
-                        active: root.fullscreenResult ? root.resultPlaying : root.inputPlaying
-                        onClicked: root.fullscreenResult
+                    PreviewTransport {
+                        objectName: "manualFullscreenTransport"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        color: Theme.surfaceElevated
+                        showFullscreen: false
+                        showStop: true
+                        showAudio: true
+                        showSeekSteps: true
+                        showSpeed: true
+                        showZoom: true
+                        canSeek: root.durationSeconds > 0
+                        duration: root.durationSeconds
+                        position: root.positionSeconds
+                        muted: root.fullscreenResult ? root.resultAudioMuted : root.inputAudioMuted
+                        playing: root.fullscreenResult ? root.resultPlaying : root.inputPlaying
+                        playbackSpeed: root.playbackSpeed
+                        zoomPercent: root.previewZoomPercent
+                        onPlaybackToggled: root.fullscreenResult
                             ? root.playOnly(resultPlayer)
                             : root.playOnly(inputPlayer)
-                    }
-                    PreviewActionButton {
-                        actionKind: "stop"
-                        onClicked: root.fullscreenResult
+                        onStopRequested: root.fullscreenResult
                             ? root.stopOnly(resultPlayer)
                             : root.stopOnly(inputPlayer)
-                    }
-                    PreviewActionButton {
-                        actionKind: "audio"
-                        active: root.fullscreenResult ? root.resultAudioMuted : root.inputAudioMuted
-                        onClicked: root.togglePaneAudio(!root.fullscreenResult)
-                    }
-                    PlaybackSpeedButton {
-                        objectName: "manualFullscreenSpeedButton"
-                        speed: root.playbackSpeed
-                        onEdited: function(value) { root.playbackSpeed = value; }
-                    }
-                    StudioSlider {
-                        id: fullscreenSeekSlider
-                        objectName: "manualFullscreenSeekSlider"
-                        Layout.fillWidth: true
-                        from: 0
-                        to: Math.max(0.1, root.durationSeconds)
-                        Binding on value {
-                            when: !fullscreenSeekSlider.pressed
-                            value: root.positionSeconds
-                            restoreMode: Binding.RestoreBindingOrValue
-                        }
-                        onPressedChanged: pressed ? root.beginScrub(value) : root.endScrub(value)
-                        onMoved: root.updateScrub(value)
-                        Accessible.name: qsTr("Vị trí xem trước")
+                        onMuteRequested: root.togglePaneAudio(!root.fullscreenResult)
+                        onSeekByRequested: offset => root.seekTo(Math.max(0,
+                            Math.min(root.durationSeconds, root.positionSeconds + offset)))
+                        onSpeedRequested: value => { root.playbackSpeed = value; }
+                        onZoomRequested: value => root.previewZoomRequested(value)
+                        onScrubStarted: value => root.beginScrub(value)
+                        onScrubbed: value => root.updateScrub(value)
+                        onScrubFinished: value => root.endScrub(value)
                     }
                 }
             }

@@ -18,7 +18,7 @@ Switch {
         color: root.checked ? Theme.interactive : Theme.surfaceStrong
         border.width: root.visualFocus ? 2 : 1
         border.color: root.visualFocus ? Theme.controlFocus
-            : root.checked ? Theme.interactiveOutline : Theme.outlineStrong
+            : root.checked ? Theme.selectionOutline : Theme.outlineStrong
 
         Rectangle {
             x: root.checked ? parent.width - width - 3 : 3

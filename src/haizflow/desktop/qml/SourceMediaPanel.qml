@@ -67,7 +67,7 @@ AppSurface {
         radius: Theme.radius
         color: root.dropActive ? Theme.interactiveMuted : Theme.video
         border.width: root.dropActive || AppController.videoPath.length > 0 ? 2 : 1
-        border.color: root.dropActive ? Theme.focus : AppController.videoPath.length > 0 ? Theme.outlineStrong : Theme.outline
+        border.color: root.dropActive ? Theme.controlFocus : AppController.videoPath.length > 0 ? Theme.outlineStrong : Theme.outline
         clip: true
 
         SourceVideoPlayer {

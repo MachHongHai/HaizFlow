@@ -35,7 +35,7 @@ Item {
         height: 8
         radius: 4
         color: pointer.pressed ? Theme.focus : Theme.surface
-        border.color: Theme.focus
+        border.color: Theme.selectionStroke
     }
     MouseArea {
         id: pointer

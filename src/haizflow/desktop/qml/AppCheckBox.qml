@@ -19,7 +19,7 @@ CheckBox {
         radius: Theme.radiusTiny
         color: root.checked ? Theme.interactive : Theme.input
         border.width: root.visualFocus ? 2 : 1
-        border.color: root.visualFocus ? Theme.controlFocus : root.checked ? Theme.interactive : Theme.outlineStrong
+        border.color: root.visualFocus ? Theme.controlFocus : root.checked ? Theme.selectionOutline : Theme.outlineStrong
 
         AppIcon {
             anchors.centerIn: parent

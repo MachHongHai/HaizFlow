@@ -107,7 +107,7 @@ Checkpoint OmniVoice hiện tại **giới hạn phi thương mại**. Không m�
 
 Bật **Duyệt phụ đề trước khi tạo giọng** trong **Cài đặt hàng loạt** hoặc trong cài đặt riêng của một video. Video chờ duyệt không chặn các video khác. Mở thẻ cần duyệt rồi bấm **Duyệt phụ đề** để tiếp tục lồng tiếng. Đổi cài đặt chung hoặc chạy lại cả lô không ghi đè bản đang chờ duyệt. Trong từng video, dùng **Nguồn / Kết quả** để xem lại và **Xuất SRT** để lưu phụ đề gốc, bản dịch hoặc cả hai.
 
-![Hàng đợi batch với kết quả từng video và nhãn cài đặt riêng](images/screenshots/batch-processing-1.0.6.png)
+![Hàng đợi batch với kết quả từng video và nhãn cài đặt riêng](images/screenshots/batch-processing.png)
 
 Bạn có thể đưa dự án khác được hỗ trợ vào hàng đợi khi một dự án đang xử lý. Vào hàng đợi không có nghĩa các bước nặng chạy đồng thời.
 
@@ -123,7 +123,7 @@ Với ảnh và video, dùng nút phóng to/thu nhỏ hoặc cuộn chuột tron
 
 Trong dự án, chọn **Thư viện** ở phần nhập nguồn, watermark ảnh/video hoặc nhạc nền. Bộ chọn chỉ hiện những tệp phù hợp. Mỗi dự án giữ bản sao của tài nguyên đã nhập; xóa một mục khỏi Thư viện không xóa tệp gốc hoặc bản đã nhập vào dự án.
 
-Trong **Tự động → Âm thanh → Thêm nhạc → Thư viện**, bạn có thể chọn cả tệp âm thanh lẫn video. Với video, HaizFlow lấy riêng track âm thanh. Hủy thao tác hoặc chọn video không có tiếng sẽ không thay nhạc nền hiện tại.
+Trong **Tự động** và **Cài đặt chung của Hàng loạt**, phần **Âm thanh → Thêm nhạc → Thư viện** cho phép chọn cả tệp âm thanh lẫn video. Với video, HaizFlow lấy riêng phần tiếng. Hủy thao tác hoặc chọn video không có tiếng sẽ không thay nhạc nền hiện tại. Trong Hàng loạt, nhạc mới chỉ được dùng sau khi bấm **Áp dụng**.
 
 **Tách giọng** dùng Demucs theo chế độ CPU/GPU của ứng dụng. Cài gói tương ứng trước khi chạy.
 
@@ -140,6 +140,8 @@ Nhập nhạc từ tệp hoặc liên kết được hỗ trợ. Bật **Lặp n
 Tiến trình video hiển thị trên thanh trạng thái của ứng dụng. Tiến trình tải/cài gói hiển thị trong Gói tài nguyên, không dùng chung thanh trạng thái video.
 
 ## Xem trước và xuất
+
+Các khung phát video trong Thủ công, Tự động, Hàng loạt, Thư viện và Duyệt phụ đề dùng chung thao tác tua 15 hoặc 30 giây, đổi tốc độ xem, thu phóng và mở toàn màn hình. Khi khung hẹp, mở **…** để tìm các nút phụ. Tốc độ xem và thu phóng không làm thay đổi video xuất.
 
 ### Thêm phụ đề và lớp ảnh
 

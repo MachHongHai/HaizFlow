@@ -6,7 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QPointF, Qt, QTranslator, QUrl, Signal, Slot
+from PySide6.QtCore import Property, Q_ARG, QMetaObject, QObject, QPointF, Qt, QTranslator, QUrl, Signal, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication, QInputMethodEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression
 from PySide6.QtQuick import QQuickItem
@@ -575,6 +575,12 @@ TranslationReviewDialog { id: review; Component.onCompleted: open() }
         self.assertEqual(editor.property("text"), "Hôm nay mình muốn kể một câu chuyện.")
         if preview := os.environ.get("HAIZFLOW_UI_PREVIEWS"):
             self.assertTrue(window.grabWindow().save(str(Path(preview) / "duyet-phu-de-dev.png")))
+        transport = self.child("subtitleReviewTransport")
+        self.assertTrue(QMetaObject.invokeMethod(transport, "speedRequested", Qt.DirectConnection, Q_ARG(float, 1.5)))
+        self.assertEqual(window.findChild(QObject, "subtitleReviewMediaPlayer").property("playbackRate"), 1.5)
+        self.assertEqual(window.findChild(QObject, "subtitleReviewMixPlayer").property("playbackRate"), 1.5)
+        self.assertTrue(QMetaObject.invokeMethod(transport, "seekByRequested", Qt.DirectConnection, Q_ARG(float, 15.0)))
+        self.assertGreaterEqual(transport.property("position"), 15.0)
         self.evaluate("review.close()")
         QTest.qWait(180)
 

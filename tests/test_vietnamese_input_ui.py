@@ -257,11 +257,29 @@ AppComboBox { objectName: "combo"; x: 300; y: 80; width: 250; model: ["Một", "
             field.setFocus(False)
             field.forceActiveFocus(Qt.TabFocusReason)
             QTest.qWait(10)
-            self.assertEqual(self.expression(field, "background.border.color").name(), "#b8b1a6")
+            self.assertEqual(self.expression(field, "background.border.color").name(), "#b8b8b8")
             self.assertEqual(self.expression(field, "background.border.width"), 2)
         directory = os.environ.get("HAIZFLOW_UI_PREVIEWS")
         if directory:
             self.window.grabWindow().save(str(Path(directory) / "neutral-focus-controls.png"))
+
+    def test_checked_preview_option_keeps_neutral_border_and_keyboard_focus(self):
+        self.create_window('''
+PreviewOptionToggle {
+    objectName: "previewOption"; x: 32; y: 24; width: 360
+    text: "Tự động nhận diện"; description: "Dùng vùng chữ đã nhận diện."
+}
+''')
+        option = self.window.findChild(QQuickItem, "previewOption")
+        pos = option.mapToScene(QPointF(140, option.height() / 2)).toPoint()
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, pos)
+        self.assertTrue(option.property("checked"))
+        self.assertEqual(self.expression(option, "background.border.color").name(), "#696969")
+        option.setFocus(False)
+        option.forceActiveFocus(Qt.TabFocusReason)
+        self.assertEqual(self.expression(option, "background.border.color").name(), "#b8b8b8")
+        QTest.keyClick(self.window, Qt.Key_Space)
+        self.assertFalse(option.property("checked"))
 
 
 def test_vietnamese_input_ui_in_isolated_process():
@@ -279,6 +297,7 @@ def test_all_shared_control_focus_outlines_are_neutral():
         "HomeActionButton", "IconButton", "InspectorSection", "ManualToolNavigator",
         "NavigationRail", "NavigationTabs", "ProjectCard", "SearchableLanguageCombo",
         "SegmentedControl", "SubtitleTextEditor", "TextColorStrip", "VoicePicker",
+        "PreviewOptionToggle", "MediaLibraryBrowser",
     )
     for control in controls:
         source = (QML_DIR / f"{control}.qml").read_text(encoding="utf-8")
@@ -287,9 +306,8 @@ def test_all_shared_control_focus_outlines_are_neutral():
             source = source.replace('root.tone === "selected" ? Theme.focus : Theme.textMuted', "")
         assert "Theme.focus" not in source, control
         assert "Theme.controlFocus" in source, control
-    # Keep the unrelated content selection markers, not a global theme rewrite.
     for overlay in ("OcrRegionOverlay", "SubtitleTransformOverlay", "WatermarkTransformOverlay"):
-        assert "Theme.focus" in (QML_DIR / f"{overlay}.qml").read_text(encoding="utf-8")
+        assert "Theme.selectionStroke" in (QML_DIR / f"{overlay}.qml").read_text(encoding="utf-8")
 
 
 if __name__ == "__main__":

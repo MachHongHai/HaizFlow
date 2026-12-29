@@ -138,6 +138,7 @@ ColumnLayout {
                     height: list.cellHeight - Theme.space8
                     padding: Theme.space4
                     highlighted: root.selectedId === modelData.id
+                    Accessible.selected: highlighted
                     Accessible.name: modelData.name
                     Accessible.description: root.kindLabel(modelData.kind)
                     onClicked: {
@@ -146,9 +147,9 @@ ColumnLayout {
                     }
                     background: Rectangle {
                         radius: Theme.radiusSmall
-                        color: row.highlighted ? Theme.sidebarSelected : row.hovered ? Theme.surfaceMuted : Theme.surfaceElevated
+                        color: row.highlighted ? Theme.surfaceStrong : row.hovered ? Theme.surfaceMuted : Theme.surfaceElevated
                         border.color: row.visualFocus ? Theme.controlFocus
-                            : row.highlighted ? Theme.interactiveOutline : Theme.divider
+                            : row.highlighted ? Theme.selectionOutline : Theme.divider
                         border.width: row.visualFocus ? 2 : 1
                     }
                     contentItem: ColumnLayout {
@@ -174,6 +175,23 @@ ColumnLayout {
                                 name: row.modelData.kind === "audio" ? "volume" : row.modelData.kind === "image" ? "image" : "video"
                                 iconColor: Theme.textMuted
                                 iconSize: Theme.iconSmall
+                            }
+                            Rectangle {
+                                visible: row.highlighted
+                                anchors.top: parent.top
+                                anchors.right: parent.right
+                                anchors.margins: Theme.space4
+                                width: 22
+                                height: width
+                                radius: Theme.radiusSmall
+                                color: Theme.captionOverlay
+                                AppIcon {
+                                    anchors.centerIn: parent
+                                    glyph: "\uE73E"
+                                    iconColor: Theme.text
+                                    iconSize: Theme.iconSmall
+                                    Accessible.ignored: true
+                                }
                             }
                             Rectangle {
                                 visible: Number(row.modelData.durationMs || 0) > 0

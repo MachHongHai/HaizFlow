@@ -160,6 +160,46 @@ def test_library_qml_filters_picks_and_plays_real_media(sample_media, tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_batch_video_music_is_an_audio_only_draft(sample_media, tmp_path, monkeypatch):
+    import json
+    from haizflow.desktop import project_import_controller as imports
+    from haizflow.services import project_store
+
+    _, silent_video, audio = sample_media
+    source = tmp_path / "with-audio.mp4"
+    subprocess.run([_binary("ffmpeg"), "-v", "error", "-i", str(silent_video), "-i", str(audio),
+                    "-c:v", "copy", "-c:a", "aac", "-shortest", str(source)], check=True, capture_output=True)
+    monkeypatch.setattr(imports, "TMP_DIR", str(tmp_path / "temp"))
+    monkeypatch.setattr(project_store, "get_project", lambda key: {"project_type": "batch"} if key == "batch" else None)
+    monkeypatch.setattr(project_store, "project_root_for_key", lambda _: str(tmp_path))
+    monkeypatch.setattr(project_store, "save_batch_settings", Mock(side_effect=AssertionError("Must stay a draft")))
+    warning = Mock()
+    monkeypatch.setattr(imports.QMessageBox, "warning", warning)
+    host = SimpleNamespace(_selected_project_key="batch", _selected_video_id="other", isBatchRunning=False,
+                           _background_music_import_busy=False, _media_import_events=Queue(),
+                           backgroundMusicImportChanged=Mock(), batchBackgroundMusicFileReady=Mock())
+    controller = imports.ProjectImportController(host)
+
+    assert controller.prepare_batch_background_music_file(str(audio)) == str(audio)
+    assert controller.prepare_batch_background_music_file(str(silent_video)) == ""
+    controller._finish_background_music_download(host._media_import_events.get(timeout=15))
+    warning.assert_called_once()
+    host.batchBackgroundMusicFileReady.emit.assert_not_called()
+    assert controller.prepare_batch_background_music_file(str(source)) == ""
+    event = host._media_import_events.get(timeout=15)
+    controller.cancel_background_music_link_import()
+    controller._finish_background_music_download(event)
+    host.batchBackgroundMusicFileReady.emit.assert_not_called()
+    assert controller.prepare_batch_background_music_file(str(source)) == ""
+    controller._finish_background_music_download(host._media_import_events.get(timeout=15))
+    project_key, path = host.batchBackgroundMusicFileReady.emit.call_args.args
+    assert project_key == "batch" and Path(path).suffix == ".flac" and Path(path).is_file()
+    metadata = subprocess.check_output([_binary("ffprobe"), "-v", "error", "-show_entries", "stream=codec_type",
+                                        "-of", "json", path], text=True)
+    assert json.loads(metadata)["streams"] == [{"codec_type": "audio"}]
+    assert not host._background_music_import_busy
+
+
 def exercise_qml(sample_media, library_root):
     import os
 
@@ -347,12 +387,29 @@ ApplicationWindow {{
         click(fullscreen)
         wait_for(lambda: not preview.property("fullscreen"))
         assert player.property("position") == playing_position and library_sink.videoFrame().isValid()
+        speed = preview.findChild(QObject, "previewTransportSpeed")
+        assert speed.isVisible()
+        click(speed)
+        speed_popup = preview.findChild(QObject, "previewSpeedPopup")
+        wait_for(lambda: speed_popup.property("opened"))
+        QTest.keyClick(window, Qt.Key_Right)
+        wait_for(lambda: player.property("playbackRate") == pytest.approx(1.05))
+        QTest.keyClick(window, Qt.Key_Escape)
+        wait_for(lambda: not speed_popup.property("opened"))
+        assert player.property("position") == playing_position
+        click(fullscreen)
+        wait_for(lambda: preview.property("fullscreen"))
+        assert player.property("playbackRate") == pytest.approx(1.05) and player.property("position") == playing_position
+        click(fullscreen)
+        wait_for(lambda: not preview.property("fullscreen"))
         browser.setProperty("selectedId", library_ids[2])
         assert not player.property("source").isValid()
         assert not fullscreen.isVisible() and not zoom_in.isVisible()
+        assert not speed.isVisible()
         assert preview.property("zoomPercent") == 100
         browser.findChild(QObject, "libraryPreviewPlay").clicked.emit()
         wait_for(lambda: player.property("hasAudio") and player.property("duration") > 0)
+        assert player.property("playbackRate") == 1
         window.setProperty("verifyOverlay", True)
         def visual(name, item=None):
             item = window.contentItem() if item is None else item

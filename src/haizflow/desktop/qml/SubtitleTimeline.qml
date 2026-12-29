@@ -1254,10 +1254,10 @@ Rectangle {
                                     : String(modelData.kind || "") === "audio"
                                         ? Theme.interactiveMuted : Theme.warningMuted
                                 border.width: selected ? 2 : 1
-                                border.color: selected ? Theme.focus : root.quickActions
+                                border.color: selected ? Theme.selectionStroke : root.quickActions
                                     ? Qt.alpha(layerTrack.clipStroke, 0.64)
                                     : String(modelData.kind || "") === "voice"
-                                        ? Theme.success : Theme.interactiveOutline
+                                        ? Theme.success : Theme.selectionOutline
                                 opacity: Boolean(modelData.enabled) && Boolean(layerTrack.modelData.visible) ? 1 : 0.45
                                 activeFocusOnTab: layerTrack.hasMediaMenu
                                 Accessible.role: Accessible.Button
@@ -1724,7 +1724,7 @@ Rectangle {
                                 anchors.fill: parent
                                 visible: sourceClip.activeFocus || root.selectedClipIds.includes(sourceClip.clipId)
                                 color: "transparent"
-                                border.color: Theme.focus
+                                border.color: Theme.selectionStroke
                                 border.width: 1
                             }
 
@@ -1843,7 +1843,7 @@ Rectangle {
                         color: Theme.interactiveMuted
                         opacity: !root.quickActions || root.trackById("subtitles").visible ? 1 : 0.45
                         border.width: sourceIndex === root.selectedIndex ? 2 : 1
-                        border.color: sourceIndex === root.selectedIndex ? Theme.focus : Theme.interactiveOutline
+                        border.color: sourceIndex === root.selectedIndex ? Theme.selectionStroke : Theme.selectionOutline
                         z: editingTiming || sourceIndex === root.selectedIndex ? 3 : 2
                         activeFocusOnTab: true
                         Accessible.role: Accessible.Button
@@ -1992,7 +1992,7 @@ Rectangle {
                             width: 9
                             radius: Theme.radiusTiny
                             color: clip.sourceIndex === root.selectedIndex || leftResize.containsMouse ? Theme.interactive
-                                : root.quickActions ? Qt.alpha(Theme.interactive, 0.2) : Theme.interactiveOutline
+                                : root.quickActions ? Qt.alpha(Theme.interactive, 0.2) : Theme.selectionOutline
 
                             MouseArea {
                                 id: leftResize
@@ -2026,7 +2026,7 @@ Rectangle {
                             width: 9
                             radius: Theme.radiusTiny
                             color: clip.sourceIndex === root.selectedIndex || rightResize.containsMouse ? Theme.interactive
-                                : root.quickActions ? Qt.alpha(Theme.interactive, 0.2) : Theme.interactiveOutline
+                                : root.quickActions ? Qt.alpha(Theme.interactive, 0.2) : Theme.selectionOutline
 
                             MouseArea {
                                 id: rightResize

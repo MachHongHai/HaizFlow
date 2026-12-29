@@ -4,7 +4,7 @@
 
 MCP lets a compatible agent work with HaizFlow projects, subtitles, processing, downloads and publishing. Keep HaizFlow open while using the connection.
 
-![MCP settings with connection controls and the agent setup guide](images/screenshots/mcp-settings-1.0.6.png)
+![MCP settings with connection controls and the agent setup guide](images/screenshots/mcp-settings.png)
 
 ## Connect in four steps
 

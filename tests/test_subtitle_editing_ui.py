@@ -2540,6 +2540,7 @@ function readDraft() { return currentDraft(); }
         window = self.create_window(f'''
             property string openedProjectKey: "batch-a"
             property bool replaceOverrides: false
+            property bool musicExtractionPending: false
             property var settingOverrides: [{{ videoId: "vid-a" }}]
             property string baselineSettings: JSON.stringify({{ outputSpeed: 1 }})
             property real draftSpeed: 1
@@ -2560,6 +2561,10 @@ function readDraft() { return currentDraft(); }
         self.assertTrue(window.saveDraft())
         self.assertEqual(window.property("writes").toVariant(), [])
         window.setProperty("draftSpeed", 1.25)
+        window.setProperty("musicExtractionPending", True)
+        self.assertFalse(window.saveDraft())
+        self.assertEqual(window.property("writes").toVariant(), [])
+        window.setProperty("musicExtractionPending", False)
         self.assertTrue(window.saveDraft())
         self.assertEqual(window.property("writes").toVariant(), [False])
         window.setProperty("replaceOverrides", True)
@@ -2933,13 +2938,18 @@ function openPreview() { dialog.openWithLayout(68, 50, 70, 35, 12); }
             self.assertIsNotNone(handle)
             self.assertAlmostEqual(handle.x() + handle.width()/2, selection.width(), delta=.1)
             words_before = len(overlay.property("sampleText").split())
+            handle = find_visual(window.contentItem(), "subtitleBoxHandle_-1_0")
+            self.assertIsNotNone(handle)
             start = handle.mapToScene(QPointF(handle.width()/2, handle.height()/2)).toPoint()
+            wider = start - QPointF(overlay.property("videoRect").width() * .45, 0).toPoint()
             QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
-            QTest.mouseMove(window, start + QPointF(75, 0).toPoint(), 150)
+            QTest.mouseMove(window, wider, 150)
             self.assertEqual(window.property("commits"), 1)
-            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, start + QPointF(75, 0).toPoint())
+            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, wider)
             QTest.qWait(160)
-            self.assertGreater(len(overlay.property("sampleText").split()), words_before)
+            self.assertGreater(len(overlay.property("sampleText").split()), words_before,
+                               (overlay.property("boxWidthPercent"), overlay.property("boxHeightPercent"),
+                                overlay.property("videoRect"), window.property("commits")))
             self.assertEqual(dialog.property("draftFontSize"), 68)
             self.assertEqual(dialog.property("draftBoxWidth"), window.property("lastWidth"))
             self.assertNotIn("\n", overlay.property("sampleText"))
@@ -2979,6 +2989,41 @@ function openPreview() { dialog.openWithLayout(68, 50, 70, 35, 12); }
             self.assertTrue(dialog.property("layoutLocked"))
             self.assertTrue(overlay.property("editing"))
             self.assertTrue(bold.isEnabled())
+            from PySide6.QtMultimedia import QMediaPlayer
+            from haizflow.utils.ffmpeg import _binary
+            video_directory = tempfile.TemporaryDirectory()
+            self.addCleanup(video_directory.cleanup)
+            sample_video = Path(video_directory.name) / "sample.mp4"
+            subprocess.run([_binary("ffmpeg"), "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=size=180x320:rate=15:duration=3", "-c:v", "libx264",
+                            str(sample_video)], check=True, capture_output=True, timeout=15)
+            dialog.setProperty("previewVideoSource", QUrl.fromLocalFile(str(sample_video)))
+            player = window.findChild(QQuickItem, "autoSubtitlePreviewPlayer")
+            media = player.findChild(QMediaPlayer, "sourcePreviewMediaPlayer")
+            transport = player.findChild(QObject, "sourcePreviewTransport")
+            for _ in range(30):
+                if player.property("inlineFrameReady") and not player.property("priming"):
+                    break
+                QTest.qWait(50)
+            self.assertTrue(player.property("inlineFrameReady"))
+            self.assertEqual(media.position(), 0)
+            self.assertTrue(transport.property("showSeekSteps") and transport.property("showSpeed")
+                            and transport.property("showZoom") and transport.property("showFullscreen"))
+            play = transport.findChild(QQuickItem, "previewPlayButton")
+            play_point = play.mapToScene(QPointF(play.width() / 2, play.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, play_point)
+            for _ in range(20):
+                if media.position() >= 150:
+                    break
+                QTest.qWait(50)
+            self.assertTrue(player.property("playing"))
+            self.assertGreaterEqual(media.position(), 150)
+            self.assertTrue(overlay.isVisible())
+            self.assertFalse(overlay.property("editing"))
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, play_point)
+            QTest.qWait(80)
+            self.assertFalse(player.property("playing"))
+            self.assertTrue(overlay.property("editing"))
             dialog.close()
             QTest.qWait(80)
             self.assertEqual(controller.renderer.frame, {})

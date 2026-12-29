@@ -284,6 +284,8 @@ class ProjectImportController:
         host._background_music_import_busy = False
         temporary_directory = str(event.get("temporary_directory") or "")
         local = bool(task.get("local_source"))
+        owns_local_draft = local and (host._selected_project_key == task.get("project_key")
+                                      if task.get("target") == "batch" else host._selected_video_id == task.get("video_id"))
         try:
             if local and self._background_music_cancel.is_set():
                 host._background_music_import_status = ""
@@ -291,7 +293,7 @@ class ProjectImportController:
             error = str(event.get("error") or "")
             if error:
                 host._background_music_import_status = error
-                if local and host._selected_video_id == task["video_id"]:
+                if local and owns_local_draft:
                     QMessageBox.warning(None, "Background music", error)
                 return
             if task.get("target") == "manual-audio":
@@ -310,6 +312,12 @@ class ProjectImportController:
                     host._background_music_import_status = "The batch project is no longer available."
                     return
                 source_path = str(event.get("path") or "")
+                if local:
+                    from haizflow.services.batch_settings import stage_asset
+                    destination = stage_asset(project_key_value, "backgroundMusicPath", source_path)
+                    host._background_music_import_status = "Background music imported"
+                    host.batchBackgroundMusicFileReady.emit(project_key_value, destination)
+                    return
                 suffix = os.path.splitext(source_path)[1].lower() or ".m4a"
                 assets_directory = os.path.join(project_store.project_root_for_key(project_key_value), ".batch-assets")
                 os.makedirs(assets_directory, exist_ok=True)
@@ -379,7 +387,7 @@ class ProjectImportController:
             host._background_music_import_status = "Background music imported"
         except (OSError, RuntimeError, ValueError) as exc:
             host._background_music_import_status = str(exc)
-            if local and host._selected_video_id == task["video_id"]:
+            if local and owns_local_draft:
                 QMessageBox.warning(None, "Background music", str(exc))
         finally:
             if temporary_directory:
@@ -525,7 +533,7 @@ class ProjectImportController:
         return True
 
     def cancel_background_music_link_import(self) -> None:
-        if self._background_music_thread and (self.music_extraction_video_id or self._background_music_thread.is_alive()):
+        if self._background_music_task and self._background_music_thread:
             self._background_music_cancel.set()
             self._host._background_music_import_status = "Cancelling background music download"
             self._host.backgroundMusicImportChanged.emit()
@@ -1241,13 +1249,14 @@ class ProjectImportController:
 
     def choose_batch_background_music(self) -> str:
         """Choose a batch music source without mutating any video draft."""
+        from haizflow.services.source_media import SOURCE_AUDIO_EXTENSIONS
+
+        patterns = " ".join(f"*{ext}" for ext in sorted(SOURCE_AUDIO_EXTENSIONS | SOURCE_VIDEO_EXTENSIONS))
         path, _ = QFileDialog.getOpenFileName(
             None,
             "Choose background music for the batch",
             self._media_dialog_directory(),
-            "Audio or video files "
-            "(*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.opus *.wma *.mp4 *.mov *.mkv *.webm *.avi);;"
-            "All files (*.*)",
+            f"Audio or video files ({patterns});;All files (*.*)",
         )
         if not path:
             return ""
@@ -1256,6 +1265,37 @@ class ProjectImportController:
             QMessageBox.warning(None, "Background music", "Choose an available audio or video file.")
             return ""
         return path
+
+    def prepare_batch_background_music_file(self, path: str) -> str:
+        """Return an audio file, or queue one extraction for the batch draft."""
+        host = self._host
+        if not path or host._background_music_import_busy or host.isBatchRunning:
+            return ""
+        project_key = host._selected_project_key
+        project = project_store.get_project(project_key)
+        if not project or project_store.normalize_project_type(project.get("project_type")) != "batch":
+            return ""
+        path = os.path.abspath(path)
+        if not os.path.isfile(path) or os.path.getsize(path) <= 0:
+            QMessageBox.warning(None, "Background music", "Choose an available audio or video file.")
+            return ""
+        if Path(path).suffix.lower() not in SOURCE_VIDEO_EXTENSIONS:
+            return path
+        task = {"task_id": uuid.uuid4().hex, "target": "batch",
+                "project_key": project_key, "local_source": path}
+        self._background_music_task = task
+        self._background_music_cancel = threading.Event()
+        host._background_music_import_busy = True
+        host._background_music_import_status = "Extracting audio from video."
+        host.backgroundMusicImportChanged.emit()
+        self._background_music_thread = threading.Thread(
+            target=self._run_background_music_download,
+            args=(task, self._background_music_cancel),
+            name="haizflow-batch-background-music-extract",
+            daemon=True,
+        )
+        self._background_music_thread.start()
+        return ""
 
     def set_background_music(self, path: str) -> bool:
         host = self._host

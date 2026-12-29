@@ -72,6 +72,7 @@ def test_preview_sources_keep_import_order_dimensions_and_never_select_or_edit(t
         sources = ProjectCommandsController(host).batch_preview_sources()
     assert [item["videoId"] for item in sources] == ["first", "second"]
     assert [(item["videoWidth"], item["videoHeight"]) for item in sources] == [(1920, 1080), (1080, 1920)]
+    assert all(item["videoSource"] == source.as_uri() for item in sources)
     assert videos == saved
     host.selectVideo.assert_not_called()
     assert host._selected_video_id == "second"

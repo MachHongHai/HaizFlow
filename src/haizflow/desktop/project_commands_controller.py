@@ -984,6 +984,7 @@ class ProjectCommandsController:
                         for key in host._batch_video_ids], jobs)
 
     def batch_preview_sources(self) -> list[dict]:
+        from PySide6.QtCore import QUrl
         from haizflow.desktop.media import thumbnail_source
 
         sources = []
@@ -992,6 +993,7 @@ class ProjectCommandsController:
             if not video or not os.path.isfile(str(video.files.get("video_input") or "")):
                 continue
             sources.append({"videoId": key, "fileName": video.original_filename,
+                            "videoSource": QUrl.fromLocalFile(os.path.abspath(video.files["video_input"])).toString(),
                             "thumbnailSource": thumbnail_source(video.files.get("thumbnail") or ""),
                             "videoWidth": video.video_width, "videoHeight": video.video_height})
         return sources

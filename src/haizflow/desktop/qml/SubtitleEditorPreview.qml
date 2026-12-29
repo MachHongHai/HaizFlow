@@ -16,6 +16,10 @@ Rectangle {
     property real position: 0
     property real duration: 1
     property bool playing: false
+    property bool canSeek: true
+    property bool muted: false
+    property real playbackSpeed: 1
+    property real zoomPercent: 100
     property alias videoOutput: editorVideoOutput
 
     signal playbackToggled()
@@ -23,6 +27,11 @@ Rectangle {
     signal scrubbed(real position)
     signal scrubFinished(real position)
     signal fullscreenRequested()
+    signal seekByRequested(real offset)
+    signal speedRequested(real speed)
+    signal zoomRequested(real percent)
+    signal muteRequested()
+    signal stopRequested()
 
     color: Theme.video
     radius: Theme.radiusSmall
@@ -69,21 +78,28 @@ Rectangle {
                 }
             }
 
-            Image {
+            PreviewViewport {
+                id: viewport
                 anchors.fill: parent
-                source: root.thumbnailSource
-                sourceSize.width: 1280
-                sourceSize.height: 720
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-                visible: !root.previewReady && status === Image.Ready
-                z: 1
-            }
+                zoomPercent: root.zoomPercent
+                onZoomRequested: percent => root.zoomRequested(percent)
 
-            VideoOutput {
-                id: editorVideoOutput
-                anchors.fill: parent
-                fillMode: VideoOutput.PreserveAspectFit
+                Image {
+                    anchors.fill: parent
+                    source: root.thumbnailSource
+                    sourceSize.width: 1280
+                    sourceSize.height: 720
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    visible: !root.previewReady && status === Image.Ready
+                    z: 1
+                }
+
+                VideoOutput {
+                    id: editorVideoOutput
+                    anchors.fill: parent
+                    fillMode: VideoOutput.PreserveAspectFit
+                }
             }
 
             Rectangle {
@@ -138,15 +154,31 @@ Rectangle {
         }
 
         PreviewTransport {
+            objectName: "subtitleReviewTransport"
             Layout.fillWidth: true
             position: root.position
             duration: root.duration
             playing: root.playing
+            canSeek: root.canSeek
+            canStop: root.canSeek
+            showStop: true
+            showAudio: true
+            muted: root.muted
+            showSeekSteps: true
+            showSpeed: true
+            playbackSpeed: root.playbackSpeed
+            showZoom: true
+            zoomPercent: root.zoomPercent
             onPlaybackToggled: root.playbackToggled()
             onScrubStarted: function(value) { root.scrubStarted(value); }
             onScrubbed: function(value) { root.scrubbed(value); }
             onScrubFinished: function(value) { root.scrubFinished(value); }
             onFullscreenRequested: root.fullscreenRequested()
+            onSeekByRequested: offset => root.seekByRequested(offset)
+            onSpeedRequested: speed => root.speedRequested(speed)
+            onZoomRequested: percent => viewport.setZoom(percent)
+            onMuteRequested: root.muteRequested()
+            onStopRequested: root.stopRequested()
         }
     }
 }

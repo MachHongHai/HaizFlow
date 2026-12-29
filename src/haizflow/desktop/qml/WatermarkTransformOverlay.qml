@@ -273,7 +273,7 @@ Item {
             height: mark.height + 6
             color: "transparent"
             border.width: root.editing ? 1 : 0
-            border.color: Theme.focus
+            border.color: Theme.selectionStroke
             radius: Theme.radiusTiny
             visible: root.editing
             activeFocusOnTab: root.interactive

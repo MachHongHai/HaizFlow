@@ -26,7 +26,7 @@ Rectangle {
         : tone === "warning" ? Theme.warningMuted
         : tone === "success" ? Theme.successMuted : Theme.interactiveMuted
     border.width: dismissed ? 0 : 1
-    border.color: root.accent
+    border.color: root.tone === "danger" || root.tone === "success" ? root.accent : Theme.outlineStrong
     radius: Theme.radiusSmall
 
     RowLayout {

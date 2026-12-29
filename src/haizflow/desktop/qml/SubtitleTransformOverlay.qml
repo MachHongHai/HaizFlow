@@ -229,7 +229,7 @@ Item {
                 : rasterY - glyphPadding
             color: "transparent"
             border.width: root.editing && root.livePreviewVisible ? 1 : 0
-            border.color: root.editing ? Theme.focus : Theme.outlineStrong
+            border.color: root.editing ? Theme.selectionStroke : Theme.outlineStrong
             radius: Theme.radiusTiny
             activeFocusOnTab: root.interactive
             Accessible.role: Accessible.Slider

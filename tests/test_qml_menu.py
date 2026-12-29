@@ -1105,7 +1105,7 @@ ApplicationWindow {{
 
         self.assertIn("id: previewPrimeTimer", editor)
         self.assertIn("playbackRate = 0.25", editor)
-        self.assertIn("videoPlayer.playbackRate = 1.0", editor)
+        self.assertIn("videoPlayer.playbackRate = root.playbackSpeed", editor)
         self.assertIn("function acceptPreviewFrame(fullscreenFrame)", editor)
         self.assertIn("function onVideoFrameChanged()", editor)
         self.assertIn("A timeout is cleanup, not proof that a frame exists", editor)

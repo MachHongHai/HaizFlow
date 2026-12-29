@@ -24,6 +24,7 @@ FloatingToolDialog {
     readonly property bool hasAutoGeometry: layoutLocked && Number(coverLayout.boxWidthPercent) > 0
     property var previewMedia: AppController.reviewPreviewMedia || ({})
     property url previewSource: AppController.videoThumbnailSource
+    property url previewVideoSource: AppController.selectedInputSource || ""
     readonly property int sourceWidth: Number(previewMedia.videoWidth || 1920)
     readonly property int sourceHeight: Number(previewMedia.videoHeight || 1080)
 
@@ -133,21 +134,24 @@ FloatingToolDialog {
 
     expandedWidth: 1100
     expandedHeight: 760
+    modal: true
     toolTitle: qsTr("Chỉnh phụ đề")
-    toolSubtitle: qsTr("Kéo để đặt vị trí · Kéo góc để đổi cỡ")
+    toolSubtitle: qsTr("Kiểu chữ và vị trí")
 
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.space16
         spacing: Theme.space12
 
-        StudioCheckBox {
+        PreviewOptionToggle {
             objectName: "subtitleAutoCoverCheck"
             Layout.fillWidth: true
             visible: root.coverEnabled
             enabled: root.editable
-            text: qsTr("Tự căn vị trí phụ đề theo vùng che")
+            text: qsTr("Tự động căn chỉnh phụ đề")
             checked: root.autoAlignToCover
+            description: checked ? qsTr("Căn vị trí theo vùng che. Vẫn chỉnh được phông chữ và màu.")
+                : qsTr("Kéo phụ đề để đổi vị trí, kéo các góc để đổi cỡ.")
             onToggled: root.autoAlignmentEdited(checked)
         }
 
@@ -155,33 +159,24 @@ FloatingToolDialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: Theme.space16
-            Rectangle {
+            SourceVideoPlayer {
+                id: previewPlayer
+                objectName: "autoSubtitlePreviewPlayer"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 240
                 Layout.minimumHeight: 220
-                radius: Theme.radiusSmall
-                color: Theme.video
-                border.width: 1
-                border.color: Theme.outline
-                clip: true
-
-                Image {
-                    id: previewImage
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    source: root.previewSource
-                    sourceSize.width: 1280
-                    sourceSize.height: 720
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true
-                }
+                source: root.visible ? root.previewVideoSource : ""
+                thumbnailSource: root.previewSource
+                primeOnLoad: true
 
                 SubtitleTransformOverlay {
                     id: transform
                     objectName: "autoSubtitleTransformOverlay"
+                    parent: previewPlayer.pictureOverlay
                     anchors.fill: parent
-                    videoRect: Qt.rect(previewImage.x + (previewImage.width - previewImage.paintedWidth) / 2, previewImage.y + (previewImage.height - previewImage.paintedHeight) / 2, previewImage.paintedWidth, previewImage.paintedHeight)
+                    videoRect: previewPlayer.videoRect
+                    backgroundDismissEnabled: false
                     sampleText: AppController.subtitleSampleText(root.longSampleText, fontSize, boxWidthPercent, boxHeightPercent, root.sourceWidth, root.sourceHeight, root.draftAppearance)
                     sprite: root.previewSprite(root.sampleRenderer ? root.sampleRenderer.frame : ({}))
                     sampleFontFamily: String(root.sampleFontSpec.family || "Bangers")
@@ -198,8 +193,8 @@ FloatingToolDialog {
                     boxHeightPercent: root.hasAutoGeometry ? Number(root.coverLayout.boxHeightPercent ?? root.draftBoxHeight) : root.draftBoxHeight
                     referenceWidthPixels: root.sourceWidth
                     referenceHeightPixels: root.sourceHeight
-                    interactive: root.editable
-                    editing: root.editable
+                    interactive: root.editable && !previewPlayer.playing
+                    editing: interactive
                     onLayoutPreviewChanged: function (fontSize, positionX, positionY, boxWidth, boxHeight) {
                         root.draftFontSize = fontSize;
                         root.draftPositionX = positionX;

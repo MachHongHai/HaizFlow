@@ -15,6 +15,15 @@ Item {
     signal backgroundTapped()
     clip: true
 
+    function transformedRect(rect) {
+        return Qt.rect(rect.x * zoomFactor + panX + (1 - zoomFactor) * width / 2,
+                       rect.y * zoomFactor + panY + (1 - zoomFactor) * height / 2,
+                       rect.width * zoomFactor, rect.height * zoomFactor);
+    }
+    function setZoom(percent) {
+        zoomAt(width / 2, height / 2, percent);
+    }
+
     function clampPan() {
         const limitX = Math.max(0, (zoomFactor - 1) * width / 2);
         const limitY = Math.max(0, (zoomFactor - 1) * height / 2);

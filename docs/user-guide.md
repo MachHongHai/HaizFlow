@@ -105,7 +105,7 @@ The current OmniVoice checkpoint is **noncommercial**. Do not assume it can be u
 
 Enable **Review subtitles before dubbing** in **Batch settings** or for an individual video. Other videos continue while a video awaits review. Open its card and choose **Review subtitles** to resume dubbing. Changing shared settings or rerunning the batch leaves pending reviews intact. In each video, switch between **Source** and **Result**, or use **Export SRT** for the original subtitles, the translation, or both.
 
-![Batch queue with per-video results and individual settings](images/screenshots/batch-processing-1.0.6.png)
+![Batch queue with per-video results and individual settings](images/screenshots/batch-processing.png)
 
 You can queue another supported project while one is processing. Queued does not mean all heavy tasks run at once.
 
@@ -121,7 +121,7 @@ For images and videos, use the zoom buttons or scroll over the preview. Drag to 
 
 Select **Library** when choosing a project source, image/video watermark, or background music. The picker only shows compatible files. Projects keep their own copies, so removing an item from the library does not remove the original or affect projects that already imported it.
 
-In **Automatic → Audio → Add music → Library**, select either an audio file or a video. HaizFlow extracts only the video's audio track. Canceling or selecting a video without audio leaves your current background music in place.
+In **Automatic** and **Batch settings**, use **Audio → Add music → Library** to choose an audio file or a video. HaizFlow extracts only the video's audio track. Canceling or selecting a silent video leaves the current music in place. Batch changes take effect only after you choose **Apply**.
 
 Vocal separation uses Demucs according to the app's CPU/GPU mode. Install its matching pack before running it.
 
@@ -138,6 +138,8 @@ Import music from a file or supported link. Enable music looping to cover the vi
 Video-processing status appears in the app status strip. Resource download/install progress stays on the Resource packs page rather than sharing the video strip.
 
 ## Preview and export
+
+Video previews in Manual, Automatic, Batch, the Library and subtitle review share the same playback controls: skip by 15 or 30 seconds, adjust playback speed, zoom and enter full screen. In a narrow preview, open **…** for extra controls. Preview speed and zoom do not change the exported video.
 
 ### One video source per project
 

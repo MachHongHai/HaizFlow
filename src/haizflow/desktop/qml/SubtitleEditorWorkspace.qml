@@ -20,6 +20,10 @@ ColumnLayout {
     property real previewProgress: 0
     property string previewStatusText: ""
     property bool playing: false
+    property bool canSeek: true
+    property bool muted: false
+    property real playbackSpeed: 1
+    property real zoomPercent: 100
     property bool canUndo: false
     property bool canRedo: false
     property bool canCommit: false
@@ -32,6 +36,11 @@ ColumnLayout {
     signal scrubbed(real position)
     signal scrubFinished(real position)
     signal fullscreenRequested()
+    signal seekByRequested(real offset)
+    signal speedRequested(real speed)
+    signal zoomRequested(real percent)
+    signal muteRequested()
+    signal stopRequested()
     signal previousRequested()
     signal nextRequested()
     signal textCommitted(string value)
@@ -104,11 +113,20 @@ ColumnLayout {
                 position: root.position
                 duration: root.duration
                 playing: root.playing
+                canSeek: root.canSeek
+                muted: root.muted
+                playbackSpeed: root.playbackSpeed
+                zoomPercent: root.zoomPercent
                 onPlaybackToggled: root.playbackToggled()
                 onScrubStarted: function(value) { root.scrubStarted(value) }
                 onScrubbed: function(value) { root.scrubbed(value) }
                 onScrubFinished: function(value) { root.scrubFinished(value) }
                 onFullscreenRequested: root.fullscreenRequested()
+                onSeekByRequested: offset => root.seekByRequested(offset)
+                onSpeedRequested: speed => root.speedRequested(speed)
+                onZoomRequested: percent => root.zoomRequested(percent)
+                onMuteRequested: root.muteRequested()
+                onStopRequested: root.stopRequested()
             }
 
             SubtitleEditorInspector {

@@ -17,6 +17,7 @@ Rectangle {
     property bool playbackFailed: false
     property bool resumeAfterScrub: false
     property real zoomPercent: 100
+    property real playbackSpeed: 1
     property Window fullscreenWindow: null
     property int previousVisibility: Window.Windowed
     property alias headerActions: actions.data
@@ -134,6 +135,7 @@ Rectangle {
         id: player
         objectName: "libraryMediaPlayer"
         videoOutput: output
+        playbackRate: root.media.kind === "video" ? root.playbackSpeed : 1
         audioOutput: DefaultAudioOutput {
             id: previewAudio
             volume: .7
@@ -301,6 +303,9 @@ Rectangle {
             showFullscreen: false
             showStop: true
             showAudio: true
+            showSeekSteps: root.media.kind === "video"
+            showSpeed: root.media.kind === "video"
+            playbackSpeed: root.playbackSpeed
             position: root.positionMs / 1000
             duration: root.durationMs / 1000
             playing: root.playing
@@ -310,6 +315,11 @@ Rectangle {
             onPlaybackToggled: root.togglePlayback()
             onStopRequested: root.stop()
             onMuteRequested: previewAudio.muted = !previewAudio.muted
+            onSeekByRequested: offset => {
+                if (player.seekable)
+                    player.position = Math.round(Math.max(0, Math.min(root.durationMs, player.position + offset * 1000)));
+            }
+            onSpeedRequested: speed => root.playbackSpeed = speed
             onScrubStarted: position => {
                 root.resumeAfterScrub = root.playing;
                 if (root.resumeAfterScrub)

@@ -36,11 +36,6 @@ FloatingToolDialog {
         else
             errorText = qsTr("Không thể lưu. Video đã thay đổi hoặc đang xử lý.");
     }
-    onOpened: {
-        if (!sourcePlayer.inlineFrameReady)
-            Qt.callLater(sourcePlayer.refreshPausedFrame);
-    }
-
     Connections {
         target: root.controller
         function onSelectedVideoChanged() {
@@ -57,25 +52,17 @@ FloatingToolDialog {
         anchors.fill: parent
         anchors.margins: Theme.space16
         spacing: Theme.space12
-        RowLayout {
+        PreviewOptionToggle {
+            objectName: "sourceCoverAutomatic"
             Layout.fillWidth: true
-            AppCheckBox {
-                objectName: "sourceCoverAutomatic"
-                text: qsTr("Tự động nhận diện")
-                checked: root.automatic
-                onToggled: root.automatic = checked
-            }
-            Item { Layout.fillWidth: true }
-        }
-        Text {
-            Layout.fillWidth: true
-            visible: root.automatic && !root.visibleRegion.width_percent
-            text: root.media.noStableRegion
-                ? qsTr("Lần xử lý trước không tìm thấy vùng chữ ổn định. Tắt tự động nhận diện để tự khoanh vùng.")
-                : qsTr("Vùng che tự động được xác định khi xử lý.")
-            color: Theme.textMuted
-            font.pixelSize: TypeScale.label
-            wrapMode: Text.Wrap
+            text: qsTr("Tự động nhận diện")
+            checked: root.automatic
+            description: !root.automatic ? qsTr("Kéo khung trên video để chỉnh vùng che.")
+                : root.visibleRegion.width_percent ? qsTr("Đang xem vùng chữ đã nhận diện.")
+                : root.media.noStableRegion
+                    ? qsTr("Lần trước không tìm thấy vùng chữ ổn định. Bỏ chọn để khoanh vùng bằng tay.")
+                    : qsTr("Vùng chữ sẽ được xác định khi xử lý video.")
+            onToggled: root.automatic = checked
         }
         SourceVideoPlayer {
             id: sourcePlayer
@@ -84,18 +71,17 @@ FloatingToolDialog {
             Layout.fillHeight: true
             source: root.visible ? root.media.videoSource || "" : ""
             thumbnailSource: root.media.thumbnailSource || ""
-            showFullscreen: false
             primeOnLoad: true
             OcrRegionOverlay {
                 id: regionOverlay
                 objectName: "sourceCoverRegion"
-                z: 2
+                parent: sourcePlayer.pictureOverlay
                 anchors.fill: parent
                 videoRect: sourcePlayer.videoRect
                 region: root.visibleRegion
                 interactive: true
-                enabled: !root.automatic
-                editing: !root.automatic
+                enabled: !root.automatic && !sourcePlayer.playing
+                editing: enabled
                 showOutline: true
                 onRegionEdited: function(region) { root.draftRegion = region; }
             }

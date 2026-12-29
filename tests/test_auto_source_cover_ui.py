@@ -17,6 +17,7 @@ def test_source_cover_dialog_controls_and_preview(mode):
 def exercise(mode):
     from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QPoint, Property, Qt, QUrl, Signal, Slot
     from PySide6.QtGui import QGuiApplication, QFont, QFontDatabase
+    from PySide6.QtMultimedia import QMediaPlayer
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     from PySide6.QtQuick import QQuickItem
     from PySide6.QtTest import QTest
@@ -87,19 +88,35 @@ ApplicationWindow {
         assert QMetaObject.invokeMethod(window, "showDialog", Qt.DirectConnection,
             Q_ARG("QVariant", video.as_uri()), Q_ARG("QVariant", mode))
         QTest.qWait(800)
-    show()
     dialog = window.findChild(QObject, "dialog")
     region = window.findChild(QObject, "sourceCoverRegion")
     checkbox = window.findChild(QObject, "sourceCoverAutomatic")
+    player = window.findChild(QQuickItem, "sourceCoverPlayer")
+    media_player = player.findChild(QMediaPlayer, "sourcePreviewMediaPlayer")
+    states = []
+    media_player.playbackStateChanged.connect(states.append)
+    show()
     assert dialog.property("automatic")
     assert not region.property("enabled")
-    player = window.findChild(QQuickItem, "sourceCoverPlayer")
     for _ in range(40):
         if player.property("inlineFrameReady") and not player.property("priming"):
             break
         QTest.qWait(50)
     assert player.property("inlineFrameReady")
     assert not player.property("playing"), "Opening must remain paused, not autoplay"
+    sink = player.findChild(QObject, "sourcePreviewVideoOutput").property("videoSink")
+    paused_frame = sink.videoFrame().startTime()
+    assert sink.videoFrame().isValid() and media_player.position() == 0
+    assert states.count(QMediaPlayer.PlayingState) <= 1
+    QTest.qWait(480)
+    assert sink.videoFrame().startTime() == paused_frame and media_player.position() == 0
+    assert states.count(QMediaPlayer.PlayingState) <= 1
+    assert QMetaObject.invokeMethod(player, "openFullscreen", Qt.DirectConnection)
+    QTest.qWait(120)
+    assert player.property("fullscreen") and sink.videoFrame().startTime() == paused_frame
+    assert QMetaObject.invokeMethod(player, "closeFullscreen", Qt.DirectConnection)
+    QTest.qWait(140)
+    assert not player.property("fullscreen") and states.count(QMediaPlayer.PlayingState) <= 1
     assert QMetaObject.invokeMethod(checkbox, "toggle", Qt.DirectConnection)
     assert QMetaObject.invokeMethod(checkbox, "toggled", Qt.DirectConnection)
     QTest.qWait(50)
@@ -110,6 +127,12 @@ ApplicationWindow {
                    for obj in player.findChildren(QObject)), "Preview must show source pixels, never apply coverage"
     edited = dict(x_percent=15, y_percent=55, width_percent=65, height_percent=15)
     assert QMetaObject.invokeMethod(region, "regionEdited", Qt.DirectConnection, Q_ARG("QVariant", edited))
+    transport = player.findChild(QObject, "sourcePreviewTransport")
+    expected_width = player.property("videoRect").width() * 1.5
+    assert QMetaObject.invokeMethod(transport, "zoomRequested", Qt.DirectConnection, Q_ARG(float, 150.0))
+    assert abs(region.property("videoRect").width() - expected_width) < 0.1
+    assert dialog.property("draftRegion") == edited
+    assert QMetaObject.invokeMethod(transport, "zoomRequested", Qt.DirectConnection, Q_ARG(float, 100.0))
     # Prove movement is not just a decorative box: focus + arrow uses Manual's code.
     rect = player.property("videoRect")
     point = player.mapToScene(QPoint(int(rect.x() + rect.width() * .4), int(rect.y() + rect.height() * .6)))

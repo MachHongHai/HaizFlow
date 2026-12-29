@@ -118,8 +118,6 @@ InspectorPanel {
             }
             onCloneVoiceRequested: voiceCloneDialogLoader.invoke("openForSelectedVideo", [])
             onSpeakerModeEdited: function(value) { AppController.speakerMode = value; root.scheduleVideoSettingsSave() }
-            onRemoveOriginalSubtitlesEdited: function(value) { AppController.removeOriginalSubtitles = value; root.scheduleVideoSettingsSave() }
-            onSubtitleRemovalModeEdited: function(value) { AppController.originalSubtitleRemovalMode = value; root.scheduleVideoSettingsSave() }
             onCoverModeEdited: mode => {
                 if (mode !== "keep")
                     AppController.originalSubtitleRemovalMode = mode

@@ -9,7 +9,7 @@
 - [Kết nối API dịch](translation-api.vi.md): chọn key, chọn model theo dự án và dùng máy chủ cục bộ tương thích.
 - [Kết nối AI agent](mcp.vi.md): hướng dẫn MCP có ảnh, quyền thao tác và kiểm tra kết nối.
 - [Trợ giúp](support.vi.md): quản lý gói, API key, dữ liệu và liên hệ hỗ trợ.
-- [Điểm mới 1.0.6](release-notes-1.0.6.md): các cải tiến và cập nhật trong app từ 1.0.2.
+- [Điểm mới 1.0.9](release-notes-1.0.9.md): các cải tiến và cập nhật trong app từ 1.0.2.
 
 ## Dành cho người phát triển và bảo trì
 

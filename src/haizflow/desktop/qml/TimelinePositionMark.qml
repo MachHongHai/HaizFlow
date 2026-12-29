@@ -116,7 +116,7 @@ IconButton {
             height: 8
             rotation: 45
             color: root.current || root.dragging ? Theme.focus : Theme.surface
-            border.color: root.current || root.dragging || root.hovered ? Theme.focus : Theme.textMuted
+            border.color: root.current || root.dragging || root.hovered ? Theme.selectionStroke : Theme.textMuted
         }
     }
 }

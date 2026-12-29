@@ -1,5 +1,5 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
 
@@ -87,8 +87,6 @@ GridLayout {
     signal ttsVoicePreviewRequested(string value)
     signal cloneVoiceRequested()
     signal speakerModeEdited(string value)
-    signal removeOriginalSubtitlesEdited(bool value)
-    signal subtitleRemovalModeEdited(string value)
     signal subtitleLayoutRequested()
     signal sourceCoverRequested()
     signal audioSeparationEdited(bool value)
@@ -343,7 +341,6 @@ GridLayout {
                 OutputFrameSettings {
                     parent: root.compactWorkspace ? compactOutput : legacyOutput
                     Layout.fillWidth: true
-                    compact: !root.compactWorkspace
                     editable: root.editable
                     outputFormat: root.outputFormat
                     showSpeed: true
@@ -352,68 +349,13 @@ GridLayout {
                     onEdited: function(value) { root.outputFormatEdited(value); }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: !root.compactWorkspace
-                    SettingLabel {
-                        Layout.fillWidth: true
-                        text: qsTr("Phụ đề gốc")
-                    }
-                    StudioButton {
-                        objectName: root.compactWorkspace ? "" : "sourceCoverButton"
-                        text: qsTr("Chỉnh vùng che")
-                        enabled: root.editable && root.hasSource && root.removeOriginalSubtitles
-                        onClicked: root.sourceCoverRequested()
-                    }
-                    StudioButton {
-                        text: qsTr("Chỉnh phụ đề")
-                        enabled: root.editable && root.hasSource
-                        onClicked: root.subtitleLayoutRequested()
-                    }
-                }
-                SegmentedControl {
-                    Layout.fillWidth: true
-                    visible: !root.compactWorkspace
-                    Layout.preferredHeight: 38
-                    enabled: root.editable
-                    currentValue: root.removeOriginalSubtitles ? "remove" : "keep"
-                    options: [
-                        { "label": qsTr("Che phụ đề gốc"), "value": "remove" },
-                        { "label": qsTr("Giữ nguyên video gốc"), "value": "keep" }
-                    ]
-                    onActivated: function(value) { root.removeOriginalSubtitlesEdited(value === "remove") }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: !root.compactWorkspace && root.removeOriginalSubtitles
-                    spacing: Theme.space8
-                    SettingLabel {
-                        text: qsTr("Cách xóa")
-                        helpText: qsTr("Làm mờ làm nhòe chữ được nhận diện. Vá nền dùng vùng ảnh sạch lân cận để lấp chữ.")
-                    }
-                    SegmentedControl {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 38
-                        enabled: root.editable
-                        currentValue: root.subtitleRemovalMode
-                        options: [
-                            { "label": qsTr("Làm mờ"), "value": "blur" },
-                            { "label": qsTr("Vá nền lân cận"), "value": "patch" }
-                        ]
-                        onActivated: function(value) { root.subtitleRemovalModeEdited(value) }
-                    }
-                }
-
                 SettingLabel {
                     Layout.fillWidth: true
-                    visible: root.compactWorkspace
                     text: qsTr("Che phụ đề gốc")
                 }
                 Loader {
                     Layout.fillWidth: true
-                    visible: root.compactWorkspace
-                    active: root.compactWorkspace && root.openSection === "visual"
+                    active: !root.compactWorkspace || root.openSection === "visual"
                     sourceComponent: SubtitleCoverPicker {
                         enabled: root.editable
                         currentMode: root.coverMode
@@ -424,19 +366,18 @@ GridLayout {
                     }
                 }
                 StudioButton {
-                    objectName: root.compactWorkspace ? "sourceCoverButton" : ""
+                    objectName: "sourceCoverButton"
                     Layout.fillWidth: true
-                    visible: root.compactWorkspace && root.removeOriginalSubtitles
+                    visible: root.removeOriginalSubtitles
                     enabled: root.editable && root.hasSource
                     text: qsTr("Chỉnh vùng che")
                     onClicked: root.sourceCoverRequested()
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: root.compactWorkspace
                     SettingLabel {
                         Layout.fillWidth: true
-                        text: qsTr("Phụ đề mới")
+                        text: qsTr("Phụ đề")
                     }
                     StudioButton {
                         text: qsTr("Chỉnh kiểu chữ")
@@ -528,11 +469,8 @@ GridLayout {
                         Layout.fillWidth: true
                         text: qsTr("Nhạc nền")
                     }
-                    StudioButton { visible: !root.compactWorkspace; text: qsTr("Tệp"); enabled: root.editable; onClicked: root.backgroundMusicFileRequested() }
-                    MediaLibraryButton { visible: !root.compactWorkspace; usage: "audio"; enabled: root.editable; onMediaChosen: path => root.backgroundMusicLibraryChosen(path) }
-                    StudioButton { visible: !root.compactWorkspace; text: qsTr("Liên kết"); enabled: root.editable; onClicked: root.backgroundMusicLinkRequested() }
                     AutoMusicButton {
-                        visible: root.compactWorkspace
+                        objectName: "processingMusicButton"
                         enabled: root.musicEditable
                         hasMusic: root.musicName.length > 0
                         ownerKey: root.workspaceOwner
@@ -567,10 +505,9 @@ GridLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    visible: !root.compactWorkspace || root.musicName.length > 0
-                    text: root.backgroundMusicPath.length > 0
-                        ? (root.compactWorkspace ? root.musicName : root.backgroundMusicPath) : qsTr("Chưa có nhạc nền")
-                    color: root.backgroundMusicPath.length > 0 ? Theme.text : Theme.textMuted
+                    visible: root.musicName.length > 0
+                    text: root.musicName
+                    color: Theme.text
                     font.pixelSize: Theme.label
                     elide: Text.ElideMiddle
                 }
@@ -578,7 +515,7 @@ GridLayout {
                 MusicPlaybackSettings {
                     Layout.fillWidth: true
                     compact: root.availableHeight < 580
-                    visible: root.showMusicPlaybackSettings && (!root.compactWorkspace || root.musicName.length > 0)
+                    visible: root.showMusicPlaybackSettings && root.musicName.length > 0
                     editable: root.editable
                     hasMusic: root.backgroundMusicPath.length > 0
                     loopMusic: root.backgroundMusicLoop

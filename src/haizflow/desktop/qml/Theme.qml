@@ -38,10 +38,11 @@ QtObject {
     readonly property color interactiveHover: "#D4A16B"
     readonly property color interactivePressed: "#A9784A"
     readonly property color interactiveMuted: "#33271D"
-    readonly property color interactiveOutline: "#7B5B3C"
+    readonly property color selectionOutline: "#696969"
+    readonly property color selectionStroke: "#ECECEC"
     readonly property color focus: "#E2B47F"
     // Neutral keyboard focus for controls; copper still marks selected content.
-    readonly property color controlFocus: "#B8B1A6"
+    readonly property color controlFocus: "#B8B8B8"
 
     readonly property color amber: "#C29A57"
     readonly property color amberMuted: "#3B3020"
@@ -64,7 +65,7 @@ QtObject {
     readonly property color timelineVisualFill: "#312A3B"
     readonly property color timelineAudio: "#80AD9B"
     readonly property color timelineAudioFill: "#23372F"
-    readonly property color timelineMask: "#C2A47D"
+    readonly property color timelineMask: "#969696"
     readonly property color timelineMaskFill: "#3A3024"
     readonly property color titlePreviewTop: "#332D3B"
     readonly property color titlePreviewBottom: "#171723"

@@ -84,6 +84,22 @@ def test_negative_cover_result_requires_a_valid_source_stamp(video, tmp_path):
     assert source_cover.scan_preview(video, str(tmp_path)) == ({}, False)
 
 
+def test_batch_alignment_preview_uses_draft_region_without_overwriting_video(video, tmp_path):
+    cache = tmp_path / "ocr.json"
+    cache.write_text(json.dumps({"region": REGION}), encoding="utf-8")
+    video_store.update_video(video.video_id, files={**video.files, "ocr_region": str(cache)})
+    host = SimpleNamespace(_selected_project_key=video.project_key, _batch_video_ids=[video.video_id])
+    before = video_store.get_video(video.video_id).model_dump()
+    detected = HaizFlowController.batchSubtitleCoverLayout(host, video.video_id, "keep_ratio", "vi", {}, {})
+    edited = HaizFlowController.batchSubtitleCoverLayout(
+        host, video.video_id, "keep_ratio", "vi", {**REGION, "y_percent": 23}, {})
+    portrait = HaizFlowController.batchSubtitleCoverLayout(
+        host, video.video_id, "blur_background_9_16", "vi", REGION, {})
+    assert edited["positionYPercent"] < detected["positionYPercent"]
+    assert (portrait["outputWidth"], portrait["outputHeight"]) == (1080, 1920)
+    assert video_store.get_video(video.video_id).model_dump() == before
+
+
 def test_manual_override_bypasses_ocr_but_automatic_uses_existing_scan(video, tmp_path):
     reporter = Mock()
     video.original_subtitle_region_override = REGION

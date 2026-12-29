@@ -403,7 +403,7 @@ Item {
                     anchors.margins: -5
                     color: "transparent"
                     border.width: 1
-                    border.color: Theme.focus
+                    border.color: Theme.selectionStroke
                     radius: Theme.radiusTiny
                 }
 

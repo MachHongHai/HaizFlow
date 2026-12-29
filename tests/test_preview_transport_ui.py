@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from PySide6.QtCore import QMetaObject, QObject, QPointF, Qt, QUrl
+from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QPointF, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow
@@ -182,6 +182,64 @@ class PreviewTransportUiTests(unittest.TestCase):
         QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, point)
         QTest.qWait(100)
         self.assertTrue(mix.property("collapsed"))
+
+    def test_shared_transport_moves_secondary_controls_to_the_compact_menu(self):
+        component = QQmlComponent(self.engine)
+        component.setData((f'import QtQuick\nimport "{QML_DIR.as_uri()}"\n' + '''
+            PreviewTransport {
+                width: 330
+                height: implicitHeight
+                showSeekSteps: true
+                showZoom: true
+                showSpeed: true
+                duration: 90
+                onSeekByRequested: offset => { position += offset; }
+                onZoomRequested: percent => { zoomPercent = percent; }
+            }
+        ''').encode(), QUrl())
+        self.assertTrue(component.isReady(), [error.toString() for error in component.errors()])
+        transport = component.create()
+        transport.setParent(self.window)
+        transport.setParentItem(self.window.contentItem())
+        transport.setPosition(QPointF(12, 400))
+        transport.setZ(100)
+        QTest.qWait(60)
+
+        def click(item):
+            self.assertIsNotNone(item)
+            self.assertTrue(item.isVisible() and item.isEnabled())
+            point = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+            QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, point)
+            QTest.qWait(90)
+
+        options = self.child(transport, "previewTransportOptions")
+        self.assertTrue(self.child(transport, "previewTransportSpeed").isVisible())
+        self.assertGreater(self.child(transport, "previewTransportSeekSlider").width(), 90)
+        click(options)
+        click(self.child(self.window.contentItem(), "previewSeekAction15"))
+        self.assertEqual(transport.property("position"), 15)
+        click(options)
+        click(self.child(self.window.contentItem(), "previewSeekAction30"))
+        self.assertEqual(transport.property("position"), 45)
+        click(options)
+        click(self.child(self.window.contentItem(), "previewTransportZoomInAction"))
+        self.assertEqual(transport.property("zoomPercent"), 125)
+
+    def test_manual_fullscreen_uses_shared_transport_without_resetting_playhead(self):
+        self.item.restore(42)
+        self.assertTrue(QMetaObject.invokeMethod(
+            self.preview, "openFullscreen", Qt.DirectConnection, Q_ARG("QVariant", True)))
+        QTest.qWait(60)
+        transport = self.preview.findChild(QQuickItem, "manualFullscreenTransport")
+        self.assertTrue(transport.isVisible())
+        self.assertEqual(transport.property("position"), 42)
+        self.assertTrue(QMetaObject.invokeMethod(
+            transport, "speedRequested", Qt.DirectConnection, Q_ARG(float, 1.5)))
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        QTest.qWait(75)
+        self.assertFalse(transport.isVisible())
+        self.assertEqual(self.preview.property("playbackSpeed"), 1.5)
+        self.assertEqual(self.preview.property("positionSeconds"), 42)
 
     def test_compact_and_wide_preview_controls_fit_in_both_modes(self):
         monitor = self.child(self.preview, "manualMonitorToolbar")

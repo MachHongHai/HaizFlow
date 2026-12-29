@@ -4,7 +4,7 @@
 
 MCP cho phép agent tương thích làm việc với dự án, phụ đề, xử lý video, tải xuống và đăng bài trong HaizFlow. Giữ HaizFlow mở trong lúc dùng kết nối.
 
-![Cài đặt MCP với nút kết nối và hướng dẫn thiết lập agent](images/screenshots/mcp-settings-1.0.6.png)
+![Cài đặt MCP với nút kết nối và hướng dẫn thiết lập agent](images/screenshots/mcp-settings.png)
 
 ## Kết nối trong bốn bước
 

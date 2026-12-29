@@ -40,6 +40,9 @@ FloatingToolDialog {
     property bool previewScrubbing: false
     property bool previewStatusVisible: false
     property bool videoFullscreen: false
+    property real playbackSpeed: 1
+    property real previewZoomPercent: 100
+    property bool previewMuted: false
     property string pendingApprovalPayload: ""
     readonly property var selectedSegment: selectedIndex >= 0 && selectedIndex < segments.length ? segments[selectedIndex] : null
     readonly property real contentDuration: {
@@ -143,8 +146,18 @@ FloatingToolDialog {
         playbackRequested = true;
         previewPrimeTimer.stop();
         previewFramePriming = false;
-        videoPlayer.playbackRate = 1.0;
+        videoPlayer.playbackRate = playbackSpeed;
         videoPlayer.play();
+    }
+
+    function stopPlayback() {
+        playbackRequested = false;
+        previewPrimeTimer.stop();
+        previewFramePriming = false;
+        videoPlayer.pause();
+        videoPlayer.playbackRate = playbackSpeed;
+        seekTo(0);
+        syncPreviewAudio(true);
     }
 
     function acceptPreviewFrame(fullscreenFrame) {
@@ -154,7 +167,7 @@ FloatingToolDialog {
         if (previewFramePriming) {
             previewPrimeTimer.stop();
             videoPlayer.pause();
-            videoPlayer.playbackRate = 1.0;
+            videoPlayer.playbackRate = playbackSpeed;
             timelinePosition = usingRenderedPreview
                 ? Number(AppController.editorPreviewStart || 0) + Number(videoPlayer.position || 0) / 1000
                 : Number(videoPlayer.position || 0) / 1000;
@@ -169,7 +182,7 @@ FloatingToolDialog {
         previewReady = false;
         previewPrimeTimer.stop();
         if (playbackRequested) {
-            videoPlayer.playbackRate = 1.0;
+            videoPlayer.playbackRate = playbackSpeed;
             if (videoPlayer.playbackState !== MediaPlayer.PlayingState)
                 videoPlayer.play();
             return;
@@ -191,7 +204,7 @@ FloatingToolDialog {
         playbackRequested = false;
         previewScrubbing = false;
         previewStatusVisible = false;
-        videoPlayer.playbackRate = 1.0;
+        videoPlayer.playbackRate = playbackSpeed;
         videoPlayer.stop();
         stopPreviewAudio();
         videoPlayer.source = "";
@@ -486,6 +499,9 @@ FloatingToolDialog {
         previewScrubbing = false;
         previewStatusVisible = false;
         videoFullscreen = false;
+        playbackSpeed = 1;
+        previewZoomPercent = 100;
+        previewMuted = false;
         pendingApprovalPayload = "";
         const publishedSource = String(previewMedia.renderedVideoSource || "");
         videoPlayer.source = publishedSource.length > 0 ? publishedSource : AppController.selectedInputSource;
@@ -503,6 +519,11 @@ FloatingToolDialog {
         AppController.releaseEditorPreview();
     }
     onVideoFullscreenChanged: Qt.callLater(root.refreshVideoSink)
+    onPlaybackSpeedChanged: {
+        if (!previewFramePriming)
+            videoPlayer.playbackRate = playbackSpeed;
+        syncPreviewAudio(true);
+    }
 
     SubtitleEditorWorkspace {
         id: editorWorkspace
@@ -521,6 +542,10 @@ FloatingToolDialog {
         previewStatusText: root.previewStatusText()
         playing: root.playbackRequested
             && videoPlayer.playbackState === MediaPlayer.PlayingState
+        canSeek: videoPlayer.seekable && !root.approvalInProgress
+        muted: root.previewMuted
+        playbackSpeed: root.playbackSpeed
+        zoomPercent: root.previewZoomPercent
         canUndo: root.undoStack.length > 0
         canRedo: root.redoStack.length > 0
         canCommit: root.segments.length > 0 && !root.approvalInProgress
@@ -530,6 +555,11 @@ FloatingToolDialog {
         onScrubbed: function(position) { root.scrubPreview(position) }
         onScrubFinished: function(position) { root.endPreviewScrub(position) }
         onFullscreenRequested: root.videoFullscreen = true
+        onSeekByRequested: offset => root.seekTo(root.playheadSeconds + offset)
+        onSpeedRequested: speed => root.playbackSpeed = speed
+        onZoomRequested: percent => root.previewZoomPercent = percent
+        onMuteRequested: root.previewMuted = !root.previewMuted
+        onStopRequested: root.stopPlayback()
         onPreviousRequested: root.selectAdjacent(-1)
         onNextRequested: root.selectAdjacent(1)
         onTextCommitted: function(value) { root.editSelected("text", value) }
@@ -558,11 +588,20 @@ FloatingToolDialog {
         duration: root.contentDuration
         playing: root.playbackRequested
             && videoPlayer.playbackState === MediaPlayer.PlayingState
+        canSeek: videoPlayer.seekable && !root.approvalInProgress
+        muted: root.previewMuted
+        playbackSpeed: root.playbackSpeed
+        zoomPercent: root.previewZoomPercent
         onPlaybackToggled: root.togglePreviewPlayback()
         onScrubStarted: function(position) { root.beginPreviewScrub(position) }
         onScrubbed: function(position) { root.scrubPreview(position) }
         onScrubFinished: function(position) { root.endPreviewScrub(position) }
         onCloseRequested: root.videoFullscreen = false
+        onSeekByRequested: offset => root.seekTo(root.playheadSeconds + offset)
+        onSpeedRequested: speed => root.playbackSpeed = speed
+        onZoomRequested: percent => root.previewZoomPercent = percent
+        onMuteRequested: root.previewMuted = !root.previewMuted
+        onStopRequested: root.stopPlayback()
     }
 
     Connections {
@@ -605,9 +644,10 @@ FloatingToolDialog {
 
     MediaPlayer {
         id: videoPlayer
+        objectName: "subtitleReviewMediaPlayer"
         videoOutput: root.videoFullscreen ? fullscreenPreview.videoOutput : editorWorkspace.videoOutput
         audioOutput: DefaultAudioOutput {
-            volume: root.previewFramePriming || root.usesExternalAudio
+            volume: root.previewMuted || root.previewFramePriming || root.usesExternalAudio
                 ? 0 : (root.usingPublishedOutput ? 1 : Number(root.previewMedia.videoVolume || 0.6))
         }
         onDurationChanged: {
@@ -625,7 +665,7 @@ FloatingToolDialog {
                 root.timelinePosition = root.pendingPreviewPosition;
                 root.setExternalAudioPosition(root.pendingPreviewPosition * 1000, true);
                 if (root.playbackRequested) {
-                    playbackRate = 1.0;
+                    playbackRate = root.playbackSpeed;
                     play();
                 } else if (!root.previewFramePriming) {
                     // Windows Media Foundation does not always decode a frame
@@ -663,8 +703,11 @@ FloatingToolDialog {
 
     MediaPlayer {
         id: finalMixPlayer
+        objectName: "subtitleReviewMixPlayer"
         source: root.previewMixSource
+        playbackRate: root.playbackSpeed
         audioOutput: DefaultAudioOutput {
+            muted: root.previewMuted
             volume: 1
         }
         onMediaStatusChanged: {
@@ -678,7 +721,9 @@ FloatingToolDialog {
     MediaPlayer {
         id: voicePlayer
         source: String(root.previewMedia.voiceSource || "")
+        playbackRate: root.playbackSpeed
         audioOutput: DefaultAudioOutput {
+            muted: root.previewMuted
             volume: Number(root.previewMedia.ttsVolume || 1)
         }
     }
@@ -686,7 +731,9 @@ FloatingToolDialog {
     MediaPlayer {
         id: backgroundPlayer
         source: String(root.previewMedia.backgroundSource || "")
+        playbackRate: root.playbackSpeed
         audioOutput: DefaultAudioOutput {
+            muted: root.previewMuted
             volume: Number(root.previewMedia.backgroundVolume || 0.6)
         }
     }
@@ -694,8 +741,10 @@ FloatingToolDialog {
     MediaPlayer {
         id: musicPlayer
         source: String(root.previewMedia.musicSource || "")
+        playbackRate: root.playbackSpeed
         loops: MediaPlayer.Infinite
         audioOutput: DefaultAudioOutput {
+            muted: root.previewMuted
             volume: Number(root.previewMedia.musicVolume || 0.3)
         }
     }
@@ -727,7 +776,7 @@ FloatingToolDialog {
             if (!root.previewFramePriming)
                 return
             videoPlayer.pause()
-            videoPlayer.playbackRate = 1.0
+            videoPlayer.playbackRate = root.playbackSpeed
             root.previewFramePriming = false
             // A timeout is cleanup, not proof that a frame exists. Keep the
             // thumbnail over the sink instead of revealing a black surface.

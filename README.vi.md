@@ -40,25 +40,25 @@ Xem trước video, chỉnh phụ đề và chọn giọng đọc phù hợp tr�
 
 Tìm dự án gần đây, lọc theo loại và tạo dự án mới.
 
-![Trang chủ HaizFlow với các thẻ dự án và bộ lọc tìm kiếm](docs/images/screenshots/home-2026-10-11.png)
+![Trang chủ HaizFlow với các thẻ dự án và bộ lọc tìm kiếm](docs/images/screenshots/home.png)
 
 ### Xử lý tự động
 
 Chọn model nhận dạng, dịch và giọng đọc; thiết lập che phụ đề, âm thanh, nhạc nền và watermark.
 
-![Trang xử lý tự động với video nguồn và các thiết lập ngôn ngữ, giọng đọc](docs/images/screenshots/automatic-2026-10-14.png)
+![Trang Tự động với video nguồn, minh họa che phụ đề và các lựa chọn khung hình](docs/images/screenshots/automatic.png)
 
 ### Trình sửa thủ công
 
 So sánh video nguồn và kết quả, chạy từng bước độc lập, chia đoạn trên timeline Kết quả, nhập SRT và xuất phụ đề gốc hoặc đã dịch để dùng trong phần mềm khác.
 
-![Trình sửa thủ công với preview, bảng xử lý và timeline phụ đề, âm thanh](docs/images/screenshots/manual-editor-2026-10-14.png)
+![Trình sửa Thủ công với mẫu chữ Phần 1 và các hàng phụ đề, giọng đọc trên timeline](docs/images/screenshots/manual-editor.png)
 
 ### Xử lý hàng loạt
 
 Quản lý các thẻ video trong một hàng đợi, áp dụng cài đặt chung, xem cài đặt riêng và chọn phạm vi xử lý/xử lý lại. Tiến trình hiển thị gọn ở hàng thao tác dưới cùng và từng thẻ video.
 
-![Dự án hàng loạt với năm video hoàn tất, nhãn cài đặt riêng và hàng tiến trình gọn](docs/images/screenshots/batch-processing-1.0.6.png)
+![Dự án hàng loạt với năm video hoàn tất, nhãn cài đặt riêng và hàng tiến trình gọn](docs/images/screenshots/batch-processing.png)
 
 ### API dịch
 
@@ -70,7 +70,7 @@ Chọn API sử dụng tại **Cài đặt → API Key**. Trong từng dự án,
 
 Mở **Cài đặt → MCP** để bật kết nối cục bộ, xem quyền và sao chép thông tin kết nối cho agent. **Kiểm tra HaizFlow** kiểm tra phía app; cần thử lại từ agent để xác nhận cả hai phía.
 
-![Cài đặt MCP với nút bật kết nối cục bộ và hướng dẫn kết nối agent theo từng bước](docs/images/screenshots/mcp-settings-1.0.6.png)
+![Cài đặt MCP với nút bật kết nối cục bộ và hướng dẫn kết nối agent theo từng bước](docs/images/screenshots/mcp-settings.png)
 
 ### Tải xuống
 

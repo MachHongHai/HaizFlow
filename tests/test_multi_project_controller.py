@@ -847,7 +847,7 @@ class MultiProjectControllerTests(unittest.TestCase):
         self.assertIn("AppController.chooseBatchBackgroundMusic()", settings)
         self.assertIn('batchBackgroundMusicLinkDialogLoader.invoke("open", [])', settings)
         self.assertIn("ProcessingSettingsForm", settings)
-        self.assertIn('text: qsTr("Chỉnh phụ đề")', shared_settings)
+        self.assertIn('text: qsTr("Chỉnh kiểu chữ")', shared_settings)
         self.assertIn("enabled: root.editable && root.hasSource", shared_settings)
         self.assertIn("BatchAudioMixDialog", settings)
         self.assertIn('batchAudioMixDialogLoader.invoke("open", [])', settings)

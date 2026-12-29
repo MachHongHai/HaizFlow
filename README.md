@@ -40,25 +40,25 @@ The screenshots show the Vietnamese interface. Options and version labels may di
 
 Find recent projects, filter by project type and create a new project.
 
-![HaizFlow home page with project cards and search filters](docs/images/screenshots/home-2026-10-11.png)
+![HaizFlow home page with project cards and search filters](docs/images/screenshots/home.png)
 
 ### Automatic processing
 
-Choose recognition, translation and voice models, then configure subtitle coverage, audio, background music and watermark settings.
+Choose your models and voices, then open the subtitle and picture settings to compare examples for Keep, Blur and Patch or choose a 9:16 frame. Play the source while finding the cover area or checking subtitle placement.
 
-![Automatic processing page with source preview, language and voice settings](docs/images/screenshots/automatic-2026-10-14.png)
+![Automatic processing page with source preview, language and voice settings](docs/images/screenshots/automatic.png)
 
 ### Manual editor
 
-Review source and result previews, run individual processing steps, split the Result timeline into clips, import SRT captions and export original or translated SRT for other editors.
+Edit one source with separate title, subtitle, voice and media layers. Add an opening title such as “Part 1,” reorder layers and export original or translated SRT.
 
-![Manual editor with video preview, processing panel and subtitle and audio timeline](docs/images/screenshots/manual-editor-2026-10-14.png)
+![Manual editor with video preview, processing panel and subtitle and audio timeline](docs/images/screenshots/manual-editor.png)
 
 ### Batch processing
 
-Manage video cards in one queue, apply shared settings, see individual overrides and choose which videos to process or rerun. Progress stays in the compact bottom row and each video card.
+Set common options for the queue, including subtitle coverage, output framing and background music. Per-video settings stay in place unless you choose to overwrite them. Progress stays in the compact bottom row and on each video card.
 
-![Batch project with five completed videos, individual-settings badge and compact progress controls](docs/images/screenshots/batch-processing-1.0.6.png)
+![Batch project with five completed videos, individual-settings badge and compact progress controls](docs/images/screenshots/batch-processing.png)
 
 ### Translation APIs
 
@@ -70,7 +70,7 @@ Choose the API key to use in **Settings → API Key**. Inside each project, open
 
 Open **Settings → MCP** to enable the local connection, review permissions and copy the connection details for your agent. **Check HaizFlow** tests the app's connection; verify it separately from the agent too.
 
-![MCP settings with local connection switch and a step-by-step agent connection guide](docs/images/screenshots/mcp-settings-1.0.6.png)
+![MCP settings with local connection switch and a step-by-step agent connection guide](docs/images/screenshots/mcp-settings.png)
 
 ### Downloads
 

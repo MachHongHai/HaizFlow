@@ -3067,6 +3067,16 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>PreviewTransport</name>
+    <message><source>Tùy chọn xem trước</source><translation>Preview options</translation></message>
+    <message><source>Dừng</source><translation>Stop</translation></message>
+    <message><source>Tua lùi %1 giây</source><translation>Jump back %1 seconds</translation></message>
+    <message><source>Tua tới %1 giây</source><translation>Jump forward %1 seconds</translation></message>
+    <message><source>Thu nhỏ khung xem</source><translation>Zoom preview out</translation></message>
+    <message><source>Phóng to khung xem</source><translation>Zoom preview in</translation></message>
+    <message><source>Vừa khung</source><translation>Fit to view</translation></message>
+    <message><source>%1%</source><translation>%1%</translation></message>
+    <message><source>Bật tiếng xem trước</source><translation>Unmute preview</translation></message>
+    <message><source>Chỉ tắt tiếng xem trước</source><translation>Mute preview only</translation></message>
     <message>
         <location filename="../qml/PreviewTransport.qml" line="+32"/>
         <source>Tạm dừng</source>
@@ -3109,7 +3119,7 @@ Author and owner of HaizFlow.</translation>
     <message><source>Giữ phụ đề gốc</source><translation>Keep original subtitles</translation></message>
     <message><source>Làm mờ phụ đề gốc</source><translation>Blur original subtitles</translation></message>
     <message><source>Vá nền phụ đề gốc</source><translation>Patch over original subtitles</translation></message>
-    <message><source>Phụ đề mới</source><translation>New subtitles</translation></message>
+    <message><source>Phụ đề</source><translation>Subtitles</translation></message>
     <message><source>Chỉnh kiểu chữ</source><translation>Edit subtitle style</translation></message>
     <message><source>%1 · Có nhạc nền</source><translation>%1 · Background music</translation></message>
     <message><source>Chỉnh âm lượng</source><translation>Adjust volume</translation></message>
@@ -4664,6 +4674,10 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SubtitlePreviewDialog</name>
+    <message><source>Kiểu chữ và vị trí</source><translation>Style and position</translation></message>
+    <message><source>Tự động căn chỉnh phụ đề</source><translation>Align subtitles automatically</translation></message>
+    <message><source>Căn vị trí theo vùng che. Vẫn chỉnh được phông chữ và màu.</source><translation>Use the cover area for placement. Font and color stay editable.</translation></message>
+    <message><source>Kéo phụ đề để đổi vị trí, kéo các góc để đổi cỡ.</source><translation>Drag the subtitle to move it, or drag a corner to resize it.</translation></message>
     <message><source>Kéo để đặt vị trí · Kéo góc để đổi cỡ</source><translation>Drag to position · Drag a corner to resize</translation></message>
     <message><source>Chỉnh phụ đề</source><translation>Edit subtitles</translation></message>
     <message><source>Phụ đề được căn theo vùng che khi xử lý</source><translation>Subtitles follow the covered region during processing</translation></message>
@@ -6617,6 +6631,10 @@ Author and owner of HaizFlow.</translation>
     <message><source>Chỉnh vùng che</source><translation>Edit cover area</translation></message>
     <message><source>Video nguồn</source><translation>Source video</translation></message>
     <message><source>Tự động nhận diện</source><translation>Detect automatically</translation></message>
+    <message><source>Kéo khung trên video để chỉnh vùng che.</source><translation>Drag the box on the video to adjust the cover area.</translation></message>
+    <message><source>Đang xem vùng chữ đã nhận diện.</source><translation>Showing the previously detected text area.</translation></message>
+    <message><source>Lần trước không tìm thấy vùng chữ ổn định. Bỏ chọn để khoanh vùng bằng tay.</source><translation>No stable text area was found last time. Uncheck to draw one yourself.</translation></message>
+    <message><source>Vùng chữ sẽ được xác định khi xử lý video.</source><translation>The text area will be detected during processing.</translation></message>
     <message><source>Lần xử lý trước không tìm thấy vùng chữ ổn định. Tắt tự động nhận diện để tự khoanh vùng.</source><translation>The last run did not find a stable text area. Turn off automatic detection to draw the area yourself.</translation></message>
     <message><source>Vùng che tự động được xác định khi xử lý.</source><translation>The cover area is detected during processing.</translation></message>
     <message><source>Không thể lưu. Video đã thay đổi hoặc đang xử lý.</source><translation>Could not save. The video has changed or is being processed.</translation></message>

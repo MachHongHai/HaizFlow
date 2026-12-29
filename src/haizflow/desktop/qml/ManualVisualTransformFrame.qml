@@ -83,7 +83,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "transparent"
-        border.color: Theme.focus
+        border.color: Theme.selectionStroke
         border.width: 1
         Accessible.ignored: true
     }

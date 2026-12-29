@@ -20,7 +20,7 @@ Rectangle {
     radius: handleKind === "rotation" ? width / 2 : 2
     color: hit.pressed || hit.containsMouse ? Theme.focus
         : handleKind === "rotation" ? Theme.surfaceElevated : Theme.text
-    border.color: handleKind === "rotation" ? Theme.focus : Theme.surface
+    border.color: handleKind === "rotation" ? Theme.selectionStroke : Theme.surface
     border.width: 1
     Accessible.ignored: true // Both values are keyboard-editable in the inspector.
 
