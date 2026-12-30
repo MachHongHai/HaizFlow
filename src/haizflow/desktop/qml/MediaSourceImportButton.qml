@@ -11,11 +11,13 @@ StudioButton {
     signal libraryMediaChosen(string path)
 
     property bool menuWasOpenOnPress: false
+    property bool includeLibrary: true
 
     text: qsTr("Nhập nguồn")
     iconGlyph: "\uE710"
     variant: "secondary"
-    toolTipText: qsTr("Nhập từ tệp, thư viện, liên kết hoặc dự án tải xuống")
+    toolTipText: includeLibrary ? qsTr("Nhập từ tệp, thư viện, liên kết hoặc dự án tải xuống")
+        : qsTr("Thêm từ tệp, liên kết hoặc dự án tải xuống")
     showToolTip: !sourceMenu.visible
     onVisibleChanged: if (!visible) sourceMenu.close()
     onEnabledChanged: if (!enabled) sourceMenu.close()
@@ -42,6 +44,7 @@ StudioButton {
 
     Menu {
         id: sourceMenu
+        objectName: "mediaSourceMenu"
 
         width: 224
         y: root.height + Theme.space4
@@ -56,12 +59,14 @@ StudioButton {
         }
 
         AppMenuItem {
+            objectName: "mediaSourceFromFile"
             text: qsTr("Tệp")
             iconGlyph: "\uE8B7"
             onTriggered: root.fileRequested()
         }
 
         AppMenuItem {
+            objectName: "mediaSourceFromLink"
             text: qsTr("Liên kết")
             iconGlyph: "\uE71B"
             onTriggered: root.linkRequested()
@@ -69,11 +74,14 @@ StudioButton {
 
         AppMenuItem {
             text: qsTr("Thư viện")
+            visible: root.includeLibrary
+            enabled: root.includeLibrary
             iconGlyph: "\uE8B7"
             onTriggered: libraryPicker.pick()
         }
 
         AppMenuItem {
+            objectName: "mediaSourceFromDownloads"
             text: qsTr("Từ dự án tải xuống")
             iconGlyph: "\uE896"
             onTriggered: root.downloadProjectRequested()

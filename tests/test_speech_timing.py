@@ -31,7 +31,7 @@ class SpeechTimingTests(unittest.TestCase):
         segments = [{"start": 1, "end": 5, "text": "Test"}]
         self.assertEqual(voiced_subtitle_segments(segments, [""]), segments)
 
-    def test_export_follows_voice_but_muted_voice_preserves_source_clock(self):
+    def test_editor_export_keeps_caption_clock_with_short_long_or_muted_voice(self):
         with tempfile.TemporaryDirectory() as folder:
             audio = Path(folder) / "voice.wav"
             audio.touch()
@@ -45,9 +45,12 @@ class SpeechTimingTests(unittest.TestCase):
                                   duration_ms=4690)],
                 assets=[EditorAsset(asset_id="a", kind="audio", path=str(audio))])
             output = Path(folder) / "captions.srt"
-            with patch("haizflow.pipeline.speech_timing._trimmed_duration", return_value=1930):
+            with patch("haizflow.pipeline.speech_timing._trimmed_duration", side_effect=AssertionError("SRT must not decode speech")):
                 self.assertTrue(write_subtitles(document, output))
-                self.assertIn("00:00:01,000 --> 00:00:02,930", output.read_text())
+                self.assertIn("00:00:01,000 --> 00:00:05,690", output.read_text())
+                document.clips[1].duration_ms = 7000
+                write_subtitles(document, output)
+                self.assertIn("00:00:01,000 --> 00:00:05,690", output.read_text())
                 document.tracks[1].muted = True
                 write_subtitles(document, output)
                 self.assertIn("00:00:01,000 --> 00:00:05,690", output.read_text())

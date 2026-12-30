@@ -600,7 +600,7 @@ def test_mcp_reorders_extended_visual_stack_and_edits_media_effects(commands, br
     assert (layers["watermark-1"]["stack_group"], layers["watermark-1"]["stack_index"]) == ("visual", 1)
     assert state["subtitle_track"] == {"track_id": "subtitles", "stack_group": "visual", "stack_index": 2, "locked": False}
     base = {"video_id": "test-video", "expected_revision": state["revision"]}
-    effects = {**base, "clip_id": "image-a", "exit": "diagonal", "exit_ms": 450}
+    effects = {**base, "clip_id": "image-a", "exit": "tilt_left", "exit_ms": 450}
     command_schema = commands.dispatch("capabilities", {"include_schemas": True})["commands"]["layer_effects"]
     assert "exit_ms" in command_schema["input_schema"]["properties"]
     with pytest.raises(ValueError, match="'write' permission"):
@@ -611,7 +611,7 @@ def test_mcp_reorders_extended_visual_stack_and_edits_media_effects(commands, br
     host.moveManualVisualTrack = Mock(return_value=True)
     assert commands.dispatch("layer_effects", effects)["accepted"]
     host.updateManualLayerEffects.assert_called_once_with("test-video", "current-source", "image-a",
-                                                          {"exit": "diagonal", "exit_ms": 450})
+                                                          {"exit": "tilt_left", "exit_ms": 450})
     move = {**base, "track_id": "overlays", "anchor_id": "manual-image-a", "in_front": True}
     assert commands.dispatch("layer_order", {**move, "group": "visual"})["accepted"]
     host.moveManualVisualTrack.assert_called_once_with("test-video", "current-source", "overlays", "manual-image-a", True)
@@ -628,7 +628,7 @@ def test_title_editor_and_wav_range_keep_source_and_revision_bound(commands, bri
     base = {"video_id": "test-video", "expected_revision":
             commands.dispatch("editor_layers", {"video_id": "test-video"})["revision"]}
     presets = commands.dispatch("title_templates", {})["presets"]
-    assert "film_open" in presets
+    assert {"film_open", "layered_archive", "layered_slates"}.issubset(presets)
     assert commands.dispatch("title_save", {**base, "title": {"text": "Phần 1", "start_ms": 0, "end_ms": 1200,
                                                              "preset": "film_open"}})["clip_id"] == "title-1"
     assert commands.dispatch("subtitle_add", {**base, "text": "Câu mới", "time_ms": 1200})["segment_id"] == "sub-1"

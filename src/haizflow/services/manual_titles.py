@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field, field_validator
 
 from haizflow.core import title_entrance
+from haizflow.pipeline.layered_title_cards import LAYERED_TEMPLATES
 from haizflow.pipeline.title_cards import INTRO_TEMPLATES
 from haizflow.schemas.editor import EditorClip, EditorTextStyle, EditorTrack, EditorTransform
 from haizflow.services import editor_documents
@@ -27,6 +28,17 @@ TITLE_BACKGROUNDS = {
                     "background_opacity_percent": 94, "outline_width": 0},
     "corner": {"background_color": "#15171B", "background_radius": 12, "background_padding": 14,
                "background_opacity_percent": 80, "outline_width": 0},
+}
+
+LAYERED_EXAMPLES = {
+    "layered_scope": ("Phần 1\nQua miền sương", "Part 1\nBeyond the Mist"),
+    "layered_ticket": ("Tập 2\nChuyến tàu đêm", "Episode 2\nThe Night Train"),
+    "layered_spine": ("Chương 3\nNhững ngọn đèn", "Chapter 3\nThe Last Lights"),
+    "layered_archive": ("Phần 1\nThành phố ngủ quên", "Part 1\nThe Sleeping City"),
+    "layered_noir": ("Phần 2\nPhía sau cánh cửa", "Part 2\nBehind the Door"),
+    "layered_orbit": ("Phần 3\nBên kia quỹ đạo", "Part 3\nBeyond Orbit"),
+    "layered_slates": ("Một đêm tháng Bảy\nChuyện bên bờ sông", "One July Night\nA Story by the River"),
+    "layered_duotone": ("Ga cuối\nTrước khi trời sáng", "The Last Stop\nBefore Dawn"),
 }
 
 
@@ -104,10 +116,17 @@ def template_catalog(vietnamese: bool):
     for key, template in INTRO_TEMPLATES.items():
         example = film if key in {"film_open", "editorial"} else episode
         alignment = "left" if key == "editorial" else "center"
+        localized = {}
+        if key in LAYERED_TEMPLATES:
+            example = LAYERED_EXAMPLES[key][0 if vietnamese else 1]
+            localized["label"] = template["label_vi" if vietnamese else "label_en"]
+            if key in {"layered_scope", "layered_ticket", "layered_duotone"}:
+                alignment = "left"
         art = draft_preview({"preset": key, "size": template["size"], "color": template["foreground"],
-                             "text": example, "alignment": alignment})
+                             "text": example, "alignment": alignment,
+                             "portrait": key in LAYERED_TEMPLATES and template["group"] == "tall"})
         catalog.append({"key": key, "group": "chapter", "x": 50, "bold": True, "alignment": alignment,
-                        **template, "example": example, "art": art})
+                        **template, **localized, "example": example, "art": art})
     return catalog
 
 

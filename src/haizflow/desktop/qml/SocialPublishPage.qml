@@ -7,6 +7,14 @@ import "."
 
 Item {
     id: root
+    readonly property alias selectionState: selection
+    onVisibleChanged: if (!visible) selection.finish()
+    Keys.onDeletePressed: event => {
+        if (publishConfirmationLoader.active)
+            event.accepted = false;
+        else
+            selection.handleDelete(event);
+    }
 
     function confirmPublish(row, publishAll) {
         publishConfirmationLoader.invoke("openForPublish", [row, publishAll])
@@ -25,6 +33,7 @@ Item {
             title: AppController.projectName
 
             StudioButton {
+                visible: !selection.active || AppController.tiktokPublishBusy
                 text: AppController.tiktokPublishBusy ? qsTr("Hủy") : qsTr("Đăng tất cả")
                 iconGlyph: AppController.tiktokPublishBusy ? "\uE71A" : "\uE768"
                 variant: AppController.tiktokPublishBusy ? "danger" : "primary"
@@ -146,7 +155,7 @@ Item {
             }
 
             Text {
-                visible: !AppController.tiktokPublishBusy
+                visible: !selection.active && !AppController.tiktokPublishBusy
                 text: AppController.tiktokWaitingCount > 0
                     ? qsTr("%1 video chưa đăng").arg(AppController.tiktokWaitingCount)
                     : qsTr("%1 video").arg(AppController.tiktokPublishCount)
@@ -163,7 +172,7 @@ Item {
                 font.pixelSize: Theme.caption
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
-                visible: AppController.tiktokPublishBusy && text.length > 0
+                visible: !selection.active && AppController.tiktokPublishBusy && text.length > 0
             }
 
             StudioButton {
@@ -215,6 +224,41 @@ Item {
                     }
                 }
             }
+
+            BulkSelectionBar {
+                id: selection
+                scopeKey: AppController.projectKey
+                sourceModel: AppController.tiktokPublishModel
+                refreshOnDataChanged: true
+                idsProvider: () => AppController.removableSocialItemIds(selection.scopeKey)
+                visible: queueList.count > 0 || active
+                removeText: qsTr("Xóa khỏi danh sách")
+                removeTitle: qsTr("Xóa %1 mục khỏi danh sách?")
+                removeMessage: qsTr("Tệp video và bài đã đăng trên mạng xã hội được giữ nguyên.")
+                secondaryText: qsTr("Đăng mục đã chọn…")
+                readonly property bool canPublishSelection: !AppController.tiktokPublishBusy
+                    && !AppController.zernioCredentialBusy && !AppController.zernioAccountSyncing
+                    && AppController.zernioApiKeyVerified && AppController.zernioAccountReady
+                secondaryEnabled: canPublishSelection && !publishConfirmationLoader.active
+                    && availableIds.length > 0 && selectedIds.length > 0
+                    && (AppController.socialPublishSelectionPlan(scopeKey, selectedIds).itemIds || []).length > 0
+                onSecondaryRequested: ids => {
+                    const plan = AppController.socialPublishSelectionPlan(selection.scopeKey, ids);
+                    if (plan.itemIds && plan.itemIds.length > 0)
+                        publishConfirmationLoader.invoke("openForSelection", [plan]);
+                }
+                onRemovalConfirmed: (ids, scope) => {
+                    if (AppController.removeSocialPublishItems(scope, ids))
+                        selection.finish();
+                }
+            }
+        }
+
+        BulkSelectionActions {
+            id: selectionActions
+            selection: root.selectionState
+            Layout.maximumWidth: 1680
+            Layout.alignment: Qt.AlignHCenter
         }
 
         AppSurface {
@@ -225,7 +269,7 @@ Item {
             Layout.preferredHeight: Math.min(Math.max(queueList.count * 64, 72),
                 Math.max(0, root.height - UiMetrics.pageMargin * 2
                     - pageHeader.height - setupPanel.height - queueHeader.height
-                    - Theme.space16 * 4))
+                    - Theme.space16 * 4 - (selectionActions.visible ? selectionActions.height + Theme.space16 : 0)))
             Layout.minimumHeight: 0
             Layout.maximumHeight: Layout.preferredHeight
             padding: 0
@@ -243,7 +287,12 @@ Item {
                 reuseItems: true
 
                 delegate: SocialPublishRow {
+                    required property string itemId
                     width: queueList.width
+                    selectionMode: selection.active
+                    selectionAvailable: selection.canSelect(itemId)
+                    bulkSelected: selection.includes(itemId)
+                    onSelectionRequested: selection.toggle(itemId)
                     onPublishRequested: root.confirmPublish(index, false)
                     onEditRequested: postEditorLoader.invoke("openForItem", [index, fileName, caption, hashtags])
                 }
@@ -295,7 +344,10 @@ Item {
     LazyDialogLoader {
         id: publishConfirmationLoader
         sourceComponent: Component {
-            SocialPublishConfirmDialog { onClosed: publishConfirmationLoader.release() }
+            SocialPublishConfirmDialog {
+                onSelectionPublished: selection.finish()
+                onClosed: publishConfirmationLoader.release()
+            }
         }
     }
 

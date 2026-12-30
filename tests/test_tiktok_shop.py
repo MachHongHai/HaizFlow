@@ -16,11 +16,12 @@ from haizflow.services import tiktok_shop as shop
 
 QML_DIR = Path(__file__).resolve().parents[1] / "src" / "haizflow" / "desktop" / "qml"
 LINK = "https://vt.tiktok.com/Zexample/?ref=one%2Btwo"
+VIDEO_LINK = "https://www.tiktok.com/@example/video/123456789?ref=one%2Btwo"
 PRODUCT = {"name": "Sản phẩm thử", "description": "Chỉ dùng kiểm thử", "url": LINK, "image": "sample.jpg"}
 
 
 def catalog(enabled=True, products=None):
-    return {"version": 1, "enabled": enabled, "products": [PRODUCT] if products is None else products}
+    return {"version": 1, "enabled": enabled, "products": [dict(PRODUCT)] if products is None else products}
 
 
 @pytest.mark.parametrize("url", [
@@ -75,7 +76,10 @@ def test_bad_response_keeps_cache_and_disabled_replaces_it(tmp_path, monkeypatch
     body = json.dumps(catalog()).encode()
 
     def download(url, limit, deadline):
-        assert url == shop.CATALOG_URL and limit == shop.MAX_JSON
+        assert limit == shop.MAX_JSON
+        if url == shop.VIDEO_CATALOG_URL:
+            raise shop._CatalogNotFound
+        assert url == shop.CATALOG_URL
         return body
 
     monkeypatch.setattr(shop, "download", download)
@@ -91,6 +95,25 @@ def test_bad_response_keeps_cache_and_disabled_replaces_it(tmp_path, monkeypatch
     assert not shop.load_catalog(path, time.monotonic() + 1)["enabled"]
     assert shop.cached_catalog(path, now=time.time() + shop.MAX_CACHE_AGE + 1) is None
 
+
+def test_video_catalog_is_optional_strict_and_cached(tmp_path, monkeypatch):
+    updated = {**catalog(products=[{**PRODUCT, "video_url": VIDEO_LINK}]), "version": 3}
+    assert shop.valid_video_link(VIDEO_LINK)
+    for link in ("https://www.tiktok.com/shop/p/12", "https://www.tiktok.com.evil.invalid/@a/video/1",
+                 "https://www.tiktok.com@evil.invalid/@a/video/1", "file:///C:/test"):
+        assert not shop.valid_video_link(link)
+        with pytest.raises(ValueError):
+            shop.validate_catalog({**updated, "products": [{**PRODUCT, "video_url": link}]}, video_links=True)
+    with pytest.raises(ValueError):
+        shop.validate_catalog({**updated, "products": [{**PRODUCT, "video_url": LINK}]}, video_links=True)
+    with pytest.raises(ValueError):
+        shop.validate_catalog(updated)
+    visited = []
+    monkeypatch.setattr(shop, "download", lambda url, *_: visited.append(url) or json.dumps(updated).encode())
+    path = tmp_path / "shop.json"
+    assert shop.load_catalog(path, time.monotonic() + 1) == updated
+    assert visited == [shop.VIDEO_CATALOG_URL]
+    assert shop.cached_catalog(path, now=time.time()) == updated
 
 def test_thumbnail_is_small_and_strips_metadata():
     raw = io.BytesIO()
@@ -153,11 +176,22 @@ def test_start_fetches_once_without_waiting_for_network(tmp_path, monkeypatch):
 
 def test_source_preview_reads_local_products_and_never_opens_links(tmp_path, monkeypatch):
     app = QGuiApplication.instance() or QGuiApplication([])
-    fixture = tmp_path / "build" / "tiktok-shop-local" / "tiktok-shop.json"
+    folder = tmp_path / "build" / "tiktok-shop-local"
+    fixture = folder / "tiktok-shop-v3.json"
     assert desktop.local_preview_catalog(tmp_path, frozen=False) is None
-    shop.atomic_write(fixture, json.dumps(catalog()).encode())
+    legacy = folder / "tiktok-shop.json"
+    shop.atomic_write(legacy, json.dumps(catalog()).encode())
+    assert desktop.local_preview_catalog(tmp_path, frozen=False) == legacy
+    local_catalog = catalog()
+    local_catalog["version"] = 3
+    local_catalog["products"][0]["video_url"] = VIDEO_LINK
+    shop.atomic_write(fixture, json.dumps(local_catalog).encode())
     assert desktop.local_preview_catalog(tmp_path, frozen=False) == fixture
     assert desktop.local_preview_catalog(tmp_path, frozen=True) is None
+    assert desktop.local_preview_directory(fixture) == fixture
+    directory = folder / "tiktok-products-v3.json"
+    shop.atomic_write(directory, json.dumps(local_catalog).encode())
+    assert desktop.local_preview_directory(fixture) == directory
     photo = io.BytesIO()
     Image.new("RGB", (60, 60), "#332211").save(photo, format="JPEG")
     shop.atomic_write(fixture.parent / "media" / "sample.jpg", photo.getvalue())
@@ -172,14 +206,21 @@ def test_source_preview_reads_local_products_and_never_opens_links(tmp_path, mon
     cache_path = tmp_path / "remote-cache.json"
     controller = desktop.TikTokShopController(cache_path, preview_catalog=fixture)
     controller.start()
+    directory_controller = desktop.TikTokShopController(tmp_path / "remote-directory.json", preview_catalog=directory, directory=True)
+    directory_controller.start()
     try:
         assert _wait_for(lambda: "sample.jpg" in controller.images)
         assert len(controller.products) == 1
         assert controller.images["sample.jpg"].startswith("data:image/jpeg;base64,")
         assert controller.openProduct(0) and info
+        assert controller.openVideo(0) and len(info) == 2
+        assert _wait_for(lambda: len(directory_controller.products) == 1)
+        assert directory_controller.products[0]["hasVideo"] is True
+        assert not (tmp_path / "remote-directory.json").exists()
         assert not cache_path.exists()
     finally:
         controller.stop_refresh()
+        directory_controller.stop_refresh()
     assert app is not None
 
 
@@ -237,6 +278,7 @@ ApplicationWindow {{
             {**PRODUCT, "name": f"Món {i + 1}", "url": LINK if i == 0 else f"https://vt.tiktok.com/Zsample{i}/"}
             for i in range(count)
         ]
+        controller._products[0]["video_url"] = VIDEO_LINK
         controller.productsChanged.emit()
         if dismiss in ("leave", "busy"):
             window.setProperty("blocked", False)
@@ -261,6 +303,14 @@ ApplicationWindow {{
             if item.objectName() == "startupShopProductRow":
                 found.append(item)
         assert len(found) == count
+        video_buttons = [row.findChild(QQuickItem, "shopVideoOpenButton") for row in found]
+        assert sum(bool(button and button.isVisible()) for button in video_buttons) == 1
+        visible_row = next(row for row, button in zip(found, video_buttons) if button and button.isVisible())
+        for name in ("shopVideoOpenButton", "shopVideoCopyButton"):
+            action = visible_row.findChild(QQuickItem, name)
+            QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=action.mapToScene(action.boundingRect().center()).toPoint())
+        assert opened[-1] == VIDEO_LINK.encode("ascii")
+        assert app.clipboard().text() == VIDEO_LINK
         close = window.findChild(QQuickItem, "startupShopViewAllButton" if dismiss == "view_all" else "tiktokShopCloseButton")
         assert close is not None
         if dismiss == "escape":
@@ -301,6 +351,8 @@ def test_directory_uses_separate_endpoint_and_cache_without_startup_limit(tmp_pa
         shop.parse_catalog(json.dumps({**directory, "version": 1}).encode())
 
     def download(url, limit, deadline):
+        if url == shop.VIDEO_DIRECTORY_URL:
+            raise shop._CatalogNotFound
         assert url == shop.DIRECTORY_URL and limit == shop.MAX_DIRECTORY_JSON
         return raw
 
@@ -318,7 +370,7 @@ def test_unpublished_directory_can_show_legacy_published_products(tmp_path, monk
 
     def open_request(self, req, *, timeout):
         requested.append(req.full_url)
-        if req.full_url == shop.DIRECTORY_URL:
+        if req.full_url in {shop.VIDEO_DIRECTORY_URL, shop.DIRECTORY_URL}:
             raise HTTPError(req.full_url, 404, "No directory", {}, io.BytesIO())
         response = io.BytesIO(json.dumps(catalog()).encode())
         response.status = 200
@@ -328,7 +380,7 @@ def test_unpublished_directory_can_show_legacy_published_products(tmp_path, monk
     monkeypatch.setattr("urllib.request.OpenerDirector.open", open_request)
     path = tmp_path / "directory.json"
     assert shop.load_catalog(path, time.monotonic() + 1, directory=True) == catalog()
-    assert requested == [shop.DIRECTORY_URL, shop.CATALOG_URL]
+    assert requested == [shop.VIDEO_DIRECTORY_URL, shop.DIRECTORY_URL, shop.CATALOG_URL]
     assert not path.exists()
 
 
@@ -401,6 +453,7 @@ def test_product_shop_is_a_dismissible_modal_over_the_current_workspace(tmp_path
         {**PRODUCT, "image": "", "name": f"Món {i + 1}", "url": f"https://vt.tiktok.com/Zsample{i}/"}
         for i in range(15)
     ]
+    catalog_controller._products[12]["video_url"] = VIDEO_LINK
     engine = QQmlEngine()
     engine.rootContext().setContextProperty("testCatalog", catalog_controller)
     component = QQmlComponent(engine)
@@ -483,6 +536,12 @@ ApplicationWindow {{
         product_button = cards[0].findChild(QQuickItem, "shopProductOpenButton")
         QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=product_button.mapToScene(product_button.boundingRect().center()).toPoint())
         assert opened == ["https://vt.tiktok.com/Zsample12/"]
+        for name in ("shopVideoOpenButton", "shopVideoCopyButton"):
+            action = cards[0].findChild(QQuickItem, name)
+            assert action and action.isVisible()
+            QTest.mouseClick(window, Qt.MouseButton.LeftButton, pos=action.mapToScene(action.boundingRect().center()).toPoint())
+        assert opened[-1] == VIDEO_LINK
+        assert app.clipboard().text() == VIDEO_LINK
         QTest.keyClick(window, Qt.Key.Key_Escape)
         assert _wait_for(lambda: not window.property("shopVisible"))
         assert window.property("currentWorkspace") == "manual-workspace"

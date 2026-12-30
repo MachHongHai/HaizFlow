@@ -115,6 +115,15 @@ AppDialog {
                                 link: root.catalog.productLink(product.index)
                                 onActionFocused: product.reveal()
                             }
+
+                            ShopProductVideoActions {
+                                Layout.fillWidth: true
+                                catalog: root.catalog
+                                productIndex: product.index
+                                hasVideo: Boolean(product.modelData.hasVideo)
+                                onOpenFinished: success => root.linkFailed = !success
+                                onActionFocused: product.reveal()
+                            }
                         }
 
                         StudioButton {

@@ -916,7 +916,7 @@ def audio_signature(video, *, validate: bool = True) -> str:
         audio_document,
         *_source_generation_token(video),
         *_generation_token(video, "audio"),
-        "manual-audio-mix-v7-voice-asset-validation",
+        "manual-audio-mix-v8-independent-voice-timing",
     )
 
 
@@ -2305,6 +2305,7 @@ def _compose_manual_audio(video, output_path: Path, work_dir: Path, reporter=Non
                           document=None, range_ms=None, bounded_video=None,
                           bounded_background=None, process_id=None) -> list[str]:
     """Materialize the current optional audio layers without invoking AI."""
+    from haizflow.services import manual_voice_timing
 
     document = document or editor_documents.ensure(video)
     tracks = {track.track_id: track for track in document.tracks}
@@ -2333,6 +2334,7 @@ def _compose_manual_audio(video, output_path: Path, work_dir: Path, reporter=Non
         for clip in document.clips
         if clip.track_id == "voice" and clip.segment_id
     }
+    voice_starts = sorted({clip.start_ms for clip in voice_by_segment.values() if clip.enabled and not clip.muted})
     segments: list[dict[str, Any]] = []
     for subtitle_clip in subtitle_clips:
         stored = subtitle_clip.metadata.get("segment_payload")
@@ -2357,8 +2359,11 @@ def _compose_manual_audio(video, output_path: Path, work_dir: Path, reporter=Non
             segment["_voice_volume_percent"] = voice_clip.volume_percent
             segment["_voice_fade_in_ms"] = voice_clip.fade_in_ms
             segment["_voice_fade_out_ms"] = voice_clip.fade_out_ms
-            if bool(segment.get("timeline_edited")) or voice_clip.duration_ms != subtitle_clip.duration_ms:
-                segment["fit_voice_to_timing"] = True
+            segment["_voice_stretch"] = manual_voice_timing.stretches(voice_clip, segment)
+            segment["_voice_slot_end_ms"] = manual_voice_timing.slot_end_ms(
+                voice_clip.start_ms, voice_clip.start_ms + voice_clip.duration_ms,
+                voice_starts, document.sequence.duration_ms,
+            )
         if range_ms is not None and (float(segment["end"]) * 1000 <= range_ms[0]
                                     or float(segment["start"]) * 1000 >= range_ms[1]):
             segment["_voice_enabled"] = False
@@ -2524,7 +2529,8 @@ def _run_export(video, reporter) -> None:
             export_srt = staging / "subtitles.srt"
             if write_subtitles(editor_document, export_srt):
                 pass
-            elif subtitle:
+            elif subtitle and not any(track.track_id == "subtitles" and not track.visible
+                                      for track in editor_document.tracks):
                 outputs = subtitle["resolved_outputs"]
                 generate_srt(
                     outputs["segments"],

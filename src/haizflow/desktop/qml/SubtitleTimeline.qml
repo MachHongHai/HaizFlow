@@ -1479,7 +1479,7 @@ Rectangle {
                                         const deltaMs = Math.round((point.x - editorClip.gesturePointerX)
                                             / root.pixelsPerSecond * 1000);
                                         const proposedMs = editorClip.gestureStartMs + deltaMs;
-                                        const snappedMs = layerTrack.addedMediaLayer && root.mediaCommandsEnabled
+                                        const snappedMs = (layerTrack.addedMediaLayer || layerTrack.voiceTrack) && root.mediaCommandsEnabled
                                             ? Math.round(root.snapAnyTime(proposedMs / 1000) * 1000) : proposedMs;
                                         editorClip.previewStartMs = Math.max(0, Math.min(
                                             Math.round((layerTrack.addedMediaLayer ? root.duration : root.timelineDuration) * 1000)
@@ -1569,9 +1569,12 @@ Rectangle {
                                                 / root.pixelsPerSecond * 1000);
                                             const lower = layerTrack.addedMediaLayer && editorClip.modelData.kind !== "image"
                                                 ? Math.max(0, editorClip.gestureStartMs - Number(editorClip.modelData.source_in_ms || 0)) : 0;
+                                            const proposed = editorClip.gestureStartMs + deltaMs;
+                                            const start = layerTrack.voiceTrack
+                                                ? Math.round(root.snapAnyTime(proposed / 1000) * 1000) : proposed;
                                             const nextStart = Math.max(lower, Math.min(
-                                                editorClip.gestureStartMs + editorClip.gestureDurationMs - 80,
-                                                editorClip.gestureStartMs + deltaMs));
+                                                editorClip.gestureStartMs + editorClip.gestureDurationMs - (layerTrack.voiceTrack ? 120 : 80),
+                                                start));
                                             editorClip.previewStartMs = nextStart;
                                             editorClip.previewDurationMs = editorClip.gestureDurationMs
                                                 - (nextStart - editorClip.gestureStartMs);
@@ -1614,12 +1617,16 @@ Rectangle {
                                             const deltaMs = Math.round((point.x - editorClip.gesturePointerX)
                                                 / root.pixelsPerSecond * 1000);
                                             const proposed = editorClip.gestureDurationMs + deltaMs;
+                                            const end = editorClip.gestureStartMs + proposed;
+                                            const duration = layerTrack.voiceTrack
+                                                ? Math.round(root.snapAnyTime(end / 1000) * 1000) - editorClip.gestureStartMs
+                                                : proposed;
                                             const assetLimit = Number((editorClip.modelData.metadata || {}).asset_duration_ms || 0);
                                             const mediaLimit = assetLimit > 0
                                                 ? assetLimit - Number(editorClip.modelData.source_in_ms || 0) : proposed;
-                                            editorClip.previewDurationMs = Math.max(80, layerTrack.addedMediaLayer
+                                            editorClip.previewDurationMs = Math.max(layerTrack.voiceTrack ? 120 : 80, layerTrack.addedMediaLayer
                                                 ? Math.min(proposed, mediaLimit, Math.round(root.duration * 1000) - editorClip.gestureStartMs)
-                                                : proposed);
+                                                : duration);
                                         }
                                         onReleased: {
                                             if (layerTrack.canEditClips)

@@ -709,6 +709,10 @@
 <context>
     <name>AudioClipInspector</name>
     <message><source>Giọng đọc</source><translation>Voiceover</translation></message>
+    <message><source>Thời gian</source><translation>Timing</translation></message>
+    <message><source>Thời lượng</source><translation>Duration</translation></message>
+    <message><source>Theo phụ đề</source><translation>Follow subtitles</translation></message>
+    <message><source>Kéo mép đoạn giọng để đổi tốc độ mà không đổi phụ đề.</source><translation>Drag either edge of the voice clip to change its speed without changing the subtitles.</translation></message>
     <message>
         <location filename="../qml/AudioClipInspector.qml" line="+26"/>
         <source>Âm thanh</source>
@@ -1013,6 +1017,9 @@
 </context>
 <context>
     <name>BatchPage</name>
+    <message><source>Xóa %1 video khỏi dự án?</source><translation>Remove %1 video(s) from the project?</translation></message>
+    <message><source>Bản sao trong dự án và kết quả xử lý sẽ bị xóa. Tệp nguồn bên ngoài dự án được giữ nguyên.</source><translation>Project copies and processing results will be deleted. Source files outside the project will be kept.</translation></message>
+    <message><source>Xử lý mục đã chọn…</source><translation>Process selection…</translation></message>
     <message><source>%1 video cần duyệt phụ đề</source><translation>Subtitles to review: %1</translation></message>
     <message>
         <source>Có thể đổi cài đặt khi lượt xử lý kết thúc.</source>
@@ -1285,6 +1292,7 @@
 </context>
 <context>
     <name>ChannelDownloadPage</name>
+    <message><source>Đã chọn: %1</source><translation>%1 selected</translation></message>
     <message>
         <location filename="../qml/ChannelDownloadPage.qml" line="+32"/>
         <source>Dán liên kết trang cá nhân TikTok</source>
@@ -1676,6 +1684,17 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>DownloadProjectSourceDialog</name>
+    <message><source>Chọn video hoặc âm thanh để thêm vào thư viện</source><translation>Choose video or audio to add to the library</translation></message>
+    <message><source>Tìm tên dự án hoặc tệp</source><translation>Find a project or file</translation></message>
+    <message><source>Chọn kết quả</source><translation>Select results</translation></message>
+    <message><source>Bỏ chọn kết quả</source><translation>Deselect results</translation></message>
+    <message><source>Chọn tất cả</source><translation>Select all</translation></message>
+    <message><source>Bỏ chọn tất cả</source><translation>Deselect all</translation></message>
+    <message><source>Âm thanh</source><translation>Audio</translation></message>
+    <message><source>Không tìm thấy tệp</source><translation>No files found</translation></message>
+    <message><source>Chưa có tệp đã tải</source><translation>No downloaded files yet</translation></message>
+    <message><source>Tải video hoặc âm thanh trước, rồi quay lại để thêm vào thư viện.</source><translation>Download video or audio first, then return to add it to the library.</translation></message>
+    <message><source>Thêm vào thư viện</source><translation>Add to library</translation></message>
     <message>
         <location filename="../qml/DownloadProjectSourceDialog.qml" line="+14"/>
         <source>Nhập từ dự án tải xuống</source>
@@ -2922,6 +2941,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>MediaSourceImportButton</name>
+    <message><source>Thêm từ tệp, liên kết hoặc dự án tải xuống</source><translation>Add from a file, link, or download project</translation></message>
     <message>
         <location filename="../qml/MediaSourceImportButton.qml" line="+14"/>
         <source>Nhập nguồn</source>
@@ -3585,6 +3605,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ProjectsHubPage</name>
+    <message><source>Xóa %1 dự án?</source><translation>Delete %1 project(s)?</translation></message>
+    <message><source>Toàn bộ tệp trong thư mục của các dự án đã chọn sẽ bị xóa.</source><translation>All files in the selected project folders will be deleted.</translation></message>
     <message>
         <location filename="../qml/ProjectsHubPage.qml" line="+12"/>
         <source>Dự án</source>
@@ -3685,6 +3707,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ProjectsPage</name>
+    <message><source>Xóa %1 dự án?</source><translation>Delete %1 project(s)?</translation></message>
+    <message><source>Toàn bộ tệp trong thư mục của các dự án đã chọn sẽ bị xóa.</source><translation>All files in the selected project folders will be deleted.</translation></message>
     <message>
         <location filename="../qml/ProjectsPage.qml" line="+17"/>
         <source>Dự án mới</source>
@@ -4319,6 +4343,11 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SocialPublishConfirmDialog</name>
+    <message><source>Đăng %1 video đã chọn</source><translation>Publish %1 selected video(s)</translation></message>
+    <message><source>Video sẽ được gửi tới Zernio dưới dạng bản nháp.</source><translation>The videos will be sent to Zernio as drafts.</translation></message>
+    <message><source>%1 mục không đủ điều kiện đăng và sẽ được giữ nguyên.</source><translation>%1 item(s) are not eligible and will be left unchanged.</translation></message>
+    <message><source>Không thể bắt đầu đăng. Kiểm tra video, tài khoản và cài đặt rồi xác nhận lại.</source><translation>Could not start publishing. Check the videos, account and settings, then confirm again.</translation></message>
+    <message><source>Tạo bản nháp</source><translation>Create drafts</translation></message>
     <message>
         <location filename="../qml/SocialPublishConfirmDialog.qml" line="+11"/>
         <source>Xác nhận đăng</source>
@@ -4352,6 +4381,10 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SocialPublishPage</name>
+    <message><source>Xóa khỏi danh sách</source><translation>Remove from list</translation></message>
+    <message><source>Xóa %1 mục khỏi danh sách?</source><translation>Remove %1 item(s) from the list?</translation></message>
+    <message><source>Tệp video và bài đã đăng trên mạng xã hội được giữ nguyên.</source><translation>Video files and published posts will be kept.</translation></message>
+    <message><source>Đăng mục đã chọn…</source><translation>Publish selection…</translation></message>
     <message>
         <location filename="../qml/SocialPublishPage.qml" line="+26"/>
         <source>Hủy</source>
@@ -4425,6 +4458,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>SocialPublishRow</name>
+    <message><source>Chọn %1</source><translation>Select %1</translation></message>
     <message>
         <source>Chưa xác nhận</source>
         <translation>Not confirmed</translation>
@@ -4980,6 +5014,13 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>UrlImportDialog</name>
+    <message><source>Không thêm được tư liệu</source><translation>Could not add media</translation></message>
+    <message><source>Đang tải âm thanh…</source><translation>Downloading audio…</translation></message>
+    <message><source>Đang thêm vào thư viện…</source><translation>Adding to library…</translation></message>
+    <message><source>Thêm video hoặc chỉ lấy âm thanh từ liên kết</source><translation>Add video or just the audio from a link</translation></message>
+    <message><source>Chỉ âm thanh</source><translation>Audio only</translation></message>
+    <message><source>Video</source><translation>Video</translation></message>
+    <message><source>Tải và thêm</source><translation>Download and add</translation></message>
     <message>
         <location filename="../qml/UrlImportDialog.qml" line="+20"/>
         <source>Nhập từ liên kết</source>
@@ -6176,6 +6217,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>BatchVideoScope</name>
+    <message><source>Bỏ chọn kết quả</source><translation>Deselect results</translation></message>
+    <message><source>Bỏ chọn tất cả</source><translation>Deselect all</translation></message>
     <message><source>Không chạy lại %1 video đang chờ duyệt phụ đề.</source><translation>Videos awaiting subtitle review are skipped (%1).</translation></message>
     <message><source>Tìm video</source><translation>Find videos</translation></message>
     <message><source>Chọn kết quả</source><translation>Select results</translation></message>
@@ -6392,6 +6435,27 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ManualLayerEffects</name>
+    <message><source>Nhẹ</source><translation>Subtle</translation></message>
+    <message><source>Lướt</source><translation>Sweep</translation></message>
+    <message><source>Thu phóng</source><translation>Zoom</translation></message>
+    <message><source>Xoay &amp; phối hợp</source><translation>Tilt &amp; combined</translation></message>
+    <message><source>Lướt sang phải</source><translation>Sweep right</translation></message>
+    <message><source>Lướt từ trái</source><translation>Sweep from left</translation></message>
+    <message><source>Lướt sang trái</source><translation>Sweep left</translation></message>
+    <message><source>Lướt từ phải</source><translation>Sweep from right</translation></message>
+    <message><source>Lướt lên</source><translation>Sweep up</translation></message>
+    <message><source>Lướt xuống</source><translation>Sweep down</translation></message>
+    <message><source>Thu nhỏ dần</source><translation>Shrink away</translation></message>
+    <message><source>Phóng lớn dần</source><translation>Zoom in</translation></message>
+    <message><source>Phóng ra</source><translation>Grow outward</translation></message>
+    <message><source>Thu về</source><translation>Pull back</translation></message>
+    <message><source>Nhún rồi thu</source><translation>Bounce and shrink</translation></message>
+    <message><source>Bật nhẹ</source><translation>Soft pop</translation></message>
+    <message><source>Nghiêng phải</source><translation>Tilt right</translation></message>
+    <message><source>Từ nghiêng trái</source><translation>Rise from left tilt</translation></message>
+    <message><source>Nghiêng trái</source><translation>Tilt left</translation></message>
+    <message><source>Từ nghiêng phải</source><translation>Rise from right tilt</translation></message>
+    <message><source>Lướt điện ảnh</source><translation>Cinematic glide</translation></message>
     <message><source>Không có</source><translation>None</translation></message>
     <message><source>Mờ dần</source><translation>Fade out</translation></message>
     <message><source>Hiện dần</source><translation>Fade in</translation></message>
@@ -6459,6 +6523,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>MediaLibraryPage</name>
+    <message><source>Thêm</source><translation>Add</translation></message>
+    <message><source>Xóa %1 tệp khỏi thư viện?</source><translation>Remove %1 file(s) from the library?</translation></message>
+    <message><source>Tệp gốc và các bản đã nhập vào dự án được giữ lại.</source><translation>Original files and copies already imported into projects will be kept.</translation></message>
     <message><source>Thư viện</source><translation>Library</translation></message>
     <message><source>Thêm tệp</source><translation>Add files</translation></message>
 </context>
@@ -6468,6 +6535,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>MediaLibraryBrowser</name>
+    <message><source>Chưa có tư liệu. Bấm Thêm để bắt đầu.</source><translation>No media yet. Choose Add to get started.</translation></message>
+    <message><source>Xóa %1 tệp khỏi thư viện?</source><translation>Remove %1 file(s) from the library?</translation></message>
+    <message><source>Tệp gốc và các bản đã nhập vào dự án được giữ lại.</source><translation>Original files and copies already imported into projects will be kept.</translation></message>
     <message><source>Ảnh</source><translation>Images</translation></message>
     <message><source>Video</source><translation>Video</translation></message>
     <message><source>Âm thanh</source><translation>Audio</translation></message>
@@ -6575,6 +6645,13 @@ Author and owner of HaizFlow.</translation>
     <message><source>Xem %1 trên TikTok Shop</source><translation>View %1 on TikTok Shop</translation></message>
 </context>
 <context>
+    <name>ShopProductVideoActions</name>
+    <message><source>Xem video</source><translation>Watch video</translation></message>
+    <message><source>Mở video trên TikTok</source><translation>Open the video on TikTok</translation></message>
+    <message><source>Sao chép liên kết video</source><translation>Copy video link</translation></message>
+    <message><source>Đã sao chép liên kết video</source><translation>Video link copied</translation></message>
+</context>
+<context>
     <name>ShopProductLink</name>
     <message><source>Link sản phẩm %1</source><translation>Product link for %1</translation></message>
     <message><source>Đã chép</source><translation>Copied</translation></message>
@@ -6641,5 +6718,27 @@ Author and owner of HaizFlow.</translation>
     <message><source>Chưa lưu được vùng che</source><translation>Cover area not saved</translation></message>
     <message><source>Hủy</source><translation>Cancel</translation></message>
     <message><source>Lưu</source><translation>Save</translation></message>
+</context>
+<context>
+    <name>BulkSelectionBar</name>
+    <message><source>Phím tắt: Delete</source><translation>Shortcut: Delete</translation></message>
+    <message><source>Chọn</source><translation>Select</translation></message>
+    <message><source>Đã chọn: %1</source><translation>%1 selected</translation></message>
+    <message><source>Chọn tất cả</source><translation>Select all</translation></message>
+    <message><source>Bỏ chọn tất cả</source><translation>Deselect all</translation></message>
+    <message><source>Xong</source><translation>Done</translation></message>
+    <message><source>Xóa</source><translation>Delete</translation></message>
+    <message><source>Hủy</source><translation>Cancel</translation></message>
+    <message><source>Danh sách đã thay đổi. Hãy đóng và chọn lại.</source><translation>The list changed. Close this dialog and select again.</translation></message>
+</context>
+<context>
+    <name>SelectionControls</name>
+    <message><source>Chọn tất cả</source><translation>Select all</translation></message>
+    <message><source>Bỏ chọn tất cả</source><translation>Deselect all</translation></message>
+</context>
+<context>
+    <name>BulkSelectionActions</name>
+    <message><source>Đã chọn: %1</source><translation>%1 selected</translation></message>
+    <message><source>Phím tắt: Delete</source><translation>Shortcut: Delete</translation></message>
 </context>
 </TS>

@@ -289,17 +289,15 @@ Item {
                         title: root.downloader.channelName.length > 0 ? root.downloader.channelName : qsTr("Video trong kênh")
                     }
 
-                    RowLayout {
+                    SelectionControls {
                         Layout.fillWidth: true
-                        AppCheckBox {
-                            text: qsTr("Chọn tất cả")
-                            checked: root.downloader.channelSelectedCount > 0 && root.downloader.channelSelectedCount === root.downloader.channelSelectableCount
-                            enabled: !root.channelActive
-                            onToggled: root.downloader.selectAllChannel(checked)
-                        }
-                        Item { Layout.fillWidth: true }
+                        countText: qsTr("Đã chọn: %1").arg(root.downloader.channelSelectedCount)
+                        allSelected: root.downloader.channelSelectedCount > 0
+                            && root.downloader.channelSelectedCount === root.downloader.channelSelectableCount
+                        selectEnabled: !root.channelActive && root.downloader.channelSelectableCount > 0
+                        onSelectRequested: root.downloader.selectAllChannel(!allSelected)
                         StudioButton {
-                            text: qsTr("%1 (%2)").arg(qsTr("Tải video đã chọn")).arg(root.downloader.channelSelectedCount)
+                            text: qsTr("Tải video đã chọn")
                             variant: "primary"
                             enabled: root.downloader.channelSelectedCount > 0
                                 && root.downloader.channelOutputDirectory.length > 0 && !root.channelActive

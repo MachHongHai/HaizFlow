@@ -357,6 +357,7 @@ ApplicationWindow {
         }
         function onAutoProcessingRequested() { videoExportDialogLoader.invoke("openForProcessing", []); }
         function onBatchProcessingRequested(processFirst) { videoExportDialogLoader.invoke("openForBatch", [processFirst]); }
+        function onSelectedBatchProcessingRequested(videoIds) { videoExportDialogLoader.invoke("openForBatch", [true, videoIds]); }
         function onVideoExportStarted() { videoExportJobsDialogLoader.invoke("openForVideos", [AppController.videoExportScope]); }
         function onVideoExportProgressRequested() { videoExportJobsDialogLoader.invoke("openForVideos", [AppController.videoExportScope]); }
     }

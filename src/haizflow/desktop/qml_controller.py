@@ -264,6 +264,7 @@ class HaizFlowController(QObject):
     videoExportProgressRequested = Signal()
     autoProcessingRequested = Signal()
     batchProcessingRequested = Signal(bool)
+    selectedBatchProcessingRequested = Signal("QVariantList")
     videoExportStarted = Signal()
     manualSubtitleSaved = Signal(str, int, str)
     manualSubtitleSaveFailed = Signal(str, str, str)
@@ -4216,8 +4217,14 @@ class HaizFlowController(QObject):
         return HaizFlowController._project_import_for(self).import_video(path)
 
     @Slot()
-    def refreshDownloadProjectSources(self):
-        HaizFlowController._project_import_for(self).refresh_download_project_sources()
+    @Slot(str)
+    def refreshDownloadProjectSources(self, mode="single"):
+        HaizFlowController._project_import_for(self).refresh_download_project_sources(mode)
+
+    @Slot(bool)
+    def selectVisibleDownloadProjectSources(self, selected):
+        self.download_project_sources.selectVisible(selected)
+        self.downloadProjectSourcesChanged.emit()
 
     @Slot(int, bool, bool, result=bool)
     def setDownloadProjectSourceSelected(self, row: int, selected: bool, exclusive: bool):
@@ -5045,9 +5052,28 @@ class HaizFlowController(QObject):
         if self._batch_video_ids and not self.isBatchRunning and not self.videoExportBusy:
             self.batchProcessingRequested.emit(True)
 
+    @Slot(str, "QVariantList")
+    def requestSelectedBatchProcessing(self, project_key, video_ids):
+        ids = list(dict.fromkeys(video_ids))
+        if (ids and project_key == self._selected_project_key and not self.isBatchRunning
+                and not self.videoExportBusy and not self.mediaImportBusy
+                and set(ids).issubset(self.removableBatchVideoIds())):
+            self.selectedBatchProcessingRequested.emit(ids)
+
     @Slot(str, str, result=bool)
     def removeBatchVideo(self, project_key, video_id):
         started = HaizFlowController._project_commands_for(self).remove_batch_video(str(project_key), str(video_id))
+        if started:
+            self._refresh_batch_video_removal_blocks()
+        return started
+
+    @Slot(result="QVariantList")
+    def removableBatchVideoIds(self):
+        return self.batch_videos.removable_ids(self._batch_video_removal_blocks)
+
+    @Slot(str, "QVariantList", result=bool)
+    def removeBatchVideos(self, project_key, video_ids):
+        started = HaizFlowController._project_commands_for(self).remove_batch_videos(project_key, video_ids)
         if started:
             self._refresh_batch_video_removal_blocks()
         return started
@@ -6357,7 +6383,7 @@ class HaizFlowController(QObject):
 
     @Slot(str, str, int, result=bool)
     def trimClip(self, clip_id: str, edge: str, time_ms: int) -> bool:
-        from haizflow.services import ocr_layers
+        from haizflow.services import manual_voice_timing, ocr_layers
 
         clip_id = str(clip_id or "")
         edge = str(edge or "").lower()
@@ -6385,6 +6411,10 @@ class HaizFlowController(QObject):
         def trim(document):
             clip = editor_documents.clip_by_id(document, clip_id)
             if clip is None or self._editor_track_locked(document, clip.track_id):
+                return
+            if clip.track_id == "voice":
+                manual_voice_timing.edit(document, clip, edge, position)
+                editor_documents.refresh_sequence_duration(document)
                 return
             if clip.metadata.get(manual_timeline.AV_LINK):
                 manual_timeline.trim_linked(document, clip, edge, position)
@@ -6452,7 +6482,7 @@ class HaizFlowController(QObject):
 
     @Slot(str, int, str, result=bool)
     def moveClip(self, clip_id: str, start_ms: int, track_id: str = "") -> bool:
-        from haizflow.services import ocr_layers
+        from haizflow.services import manual_voice_timing, ocr_layers
 
         clip_id = str(clip_id or "")
         target_start = max(0, int(start_ms))
@@ -6477,6 +6507,14 @@ class HaizFlowController(QObject):
         def move(document):
             clip = editor_documents.clip_by_id(document, clip_id)
             if clip is None or self._editor_track_locked(document, clip.track_id):
+                return
+            if clip.track_id == "voice":
+                subtitle = next((item for item in document.clips if item.track_id == "subtitles"
+                                 and item.segment_id == clip.segment_id), None)
+                payload = (subtitle.metadata.get("segment_payload") or {}) if subtitle else {}
+                manual_voice_timing.edit(document, clip, "move", target_start,
+                                         stretch=manual_voice_timing.stretches(clip, payload))
+                editor_documents.refresh_sequence_duration(document)
                 return
             if ocr_bounds:
                 ocr_layers.edit_retained_timing(clip, ocr_bounds, "move", target_start)
@@ -6864,7 +6902,7 @@ class HaizFlowController(QObject):
             return {}
         data = {"videoId": video.video_id, "sourceKey": self._video_source_key(video),
                 "durationMs": document.sequence.duration_ms,
-                "titleEntranceOffsets": {key: list(value) for key, value in title_entrance.OFFSETS.items()},
+                "titleEffectMotion": title_entrance.draft_motion_catalog(),
                 "introTemplates": manual_titles.template_catalog(getattr(self, "_settings_language", "vi") == "vi")}
         if clip_id:
             clip = editor_documents.clip_by_id(document, clip_id)
@@ -7247,6 +7285,7 @@ class HaizFlowController(QObject):
             "fade_out_ms",
             "loop",
             "duck_with_voice",
+            "follow_subtitle_timing",
             "muted",
             "fit_mode",
             "border_width",
@@ -7268,6 +7307,21 @@ class HaizFlowController(QObject):
                 return
             payload = clip.model_dump()
             updates = dict(values)
+            follow_subtitle = updates.pop("follow_subtitle_timing", None)
+            if isinstance(follow_subtitle, bool) and clip.track_id == "voice":
+                from haizflow.services import manual_voice_timing
+
+                subtitle = next((item for item in document.clips if item.track_id == "subtitles"
+                                 and item.segment_id == clip.segment_id), None)
+                if subtitle:
+                    if follow_subtitle:
+                        manual_voice_timing.follow_subtitle(clip, subtitle)
+                    elif not clip.metadata.get(manual_voice_timing.DETACHED):
+                        stored = subtitle.metadata.get("segment_payload") or {}
+                        clip.metadata[manual_voice_timing.STRETCH] = manual_voice_timing.stretches(clip, stored)
+                        clip.metadata[manual_voice_timing.DETACHED] = True
+                    editor_documents.refresh_sequence_duration(document)
+                    payload = clip.model_dump()
             duck = updates.pop("duck_with_voice", None)
             if isinstance(duck, bool) and manual_media_layers.is_added_audio(clip):
                 if duck:
@@ -7972,6 +8026,13 @@ class HaizFlowController(QObject):
             return False
         return HaizFlowController._project_commands_for(self).delete_project_summary(project)
 
+    @Slot("QVariantList", result=bool)
+    def deleteProjectsByKey(self, project_keys) -> bool:
+        projects = [self.projects.project_by_key(key) for key in dict.fromkeys(project_keys)]
+        if not projects or any(project is None for project in projects):
+            return False
+        return HaizFlowController._project_commands_for(self).delete_confirmed_projects(projects)
+
     @Slot(int, str, result=bool)
     def deleteProjectInMode(self, row: int, project_type: str) -> bool:
         model = self._project_model_for_type(project_type)
@@ -8231,6 +8292,22 @@ class HaizFlowController(QObject):
     @Slot(int, result=bool)
     def removeTikTokPublishItem(self, row: int):
         return self._tiktok_publisher.remove_item(row)
+
+    @Slot(str, result="QVariantList")
+    def removableSocialItemIds(self, project_key):
+        return self._tiktok_publisher.removable_item_ids(project_key)
+
+    @Slot(str, "QVariantList", result=bool)
+    def removeSocialPublishItems(self, project_key, item_ids):
+        return self._tiktok_publisher.remove_items(project_key, item_ids)
+
+    @Slot(str, "QVariantList", result="QVariantMap")
+    def socialPublishSelectionPlan(self, project_key, item_ids):
+        return self._tiktok_publisher.publish_selection_plan(project_key, item_ids)
+
+    @Slot("QVariantMap", result=bool)
+    def publishSelectedSocialItems(self, plan):
+        return self._tiktok_publisher.publish_selected(plan)
 
     @Slot(str, result=bool)
     def openExternalUrl(self, url: str) -> bool:

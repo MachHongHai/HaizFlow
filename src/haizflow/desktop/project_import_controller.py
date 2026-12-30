@@ -1570,8 +1570,10 @@ class ProjectImportController:
         host.refreshVideos()
         return True
 
-    def refresh_download_project_sources(self) -> None:
-        self._host.download_project_sources.set_items(project_store.list_download_project_videos())
+    def refresh_download_project_sources(self, mode="single") -> None:
+        items = (project_store.list_download_project_videos(include_audio=True) if mode == "library"
+                 else project_store.list_download_project_videos())
+        self._host.download_project_sources.set_items(items)
         self._host.downloadProjectSourcesChanged.emit()
 
     def set_download_project_source_selected(self, row: int, selected: bool, *, exclusive: bool = False) -> bool:
@@ -1582,6 +1584,20 @@ class ProjectImportController:
 
     def import_selected_download_project_videos(self, mode: str) -> bool:
         selected = self._host.download_project_sources.selected_items()
+        if mode == "library":
+            paths = []
+            try:
+                paths = [project_store.resolve_library_download(item) for item in selected]
+            except (OSError, RuntimeError, ValueError):
+                vi = getattr(self._host, "_settings_language", "vi") == "vi"
+                self._host.appAlertRequested.emit(
+                    "Không thể nhập vào thư viện" if vi else "Could not add to library",
+                    "Một tệp đã tải không còn khả dụng. Hãy chọn lại." if vi else "A downloaded file is unavailable. Select the files again.",
+                    "warning",
+                )
+                self.refresh_download_project_sources("library")
+                return False
+            return self._host.mediaLibrary.add_downloaded_files(paths)
         paths = [str(item.get("file_path") or "") for item in selected]
         paths = [path for path in paths if os.path.isfile(path)]
         if not paths:

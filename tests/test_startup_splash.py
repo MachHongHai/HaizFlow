@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from haizflow.startup_splash import StartupSplash, settings_language
+from haizflow.startup_splash import SIZE, StartupSplash, settings_language
 
 
 def test_language_defaults_and_saved_preference(tmp_path):
@@ -19,9 +19,10 @@ def test_language_defaults_and_saved_preference(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows startup UI")
 @pytest.mark.parametrize("language", ["vi", "en"])
-def test_native_splash_draws_and_closes_without_qt(language):
-    splash = StartupSplash(language=language, icon_path=Path(__file__).parents[1]
-                           / "src/haizflow/desktop/assets/branding/haizflow.ico").show()
+@pytest.mark.parametrize("with_artwork", [True, False])
+def test_native_splash_draws_and_closes_without_qt(language, with_artwork):
+    icon = Path(__file__).parents[1] / "src/haizflow/desktop/assets/branding/haizflow.ico"
+    splash = StartupSplash(language=language, icon_path=icon if with_artwork else None).show()
     try:
         assert splash.error is None
         assert splash._hwnd
@@ -47,7 +48,10 @@ def test_startup_artwork_is_localized_without_baked_text_and_packaged_by_launche
     assert "<text" not in svg
     assert "1.0.0" not in svg
     bitmap = root / "src/haizflow/desktop/assets/branding/startup-splash.bmp"
-    assert bitmap.read_bytes()[:2] == b"BM"
+    with bitmap.open("rb") as stream:
+        header = stream.read(26)
+    assert header[:2] == b"BM"
+    assert tuple(int.from_bytes(header[start:start + 4], "little") for start in (18, 22)) == tuple(value * 2 for value in SIZE)
     bootstrap = (root / "scripts/build-bootstrap.ps1").read_text(encoding="utf-8")
     assert "startup-splash.bmp" in bootstrap
     source = (root / "src/haizflow/startup_splash.py").read_text(encoding="utf-8")

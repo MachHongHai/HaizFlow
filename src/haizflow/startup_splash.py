@@ -9,6 +9,20 @@ import time
 from pathlib import Path
 
 
+# Logical pixels, shared with the pre-rendered artwork and the design preview.
+SIZE = (600, 338)
+MARK = (36, 66, 52)
+WORDMARK = (36, 130, 294, 176)
+STATUS = (36, 189, 294, 219)
+ACTIVITY = (36, 231, 263, 235)
+BACKGROUND_COLOR = "#171512"
+WORDMARK_COLORS = ("#F6F4EF", "#DEAC7E")
+STATUS_COLOR = "#CBC1B6"
+TRACK_COLOR = "#443830"
+ACTIVITY_COLOR = "#DEAC7E"
+WORDMARK_SIZE, STATUS_SIZE = 38, 16
+
+
 class StartupSplash:
     def __init__(self, *, language="vi", icon_path: Path | None = None):
         self.language = language
@@ -35,6 +49,7 @@ class StartupSplash:
         if self._hwnd:
             import ctypes
             ctypes.windll.user32.SetWindowTextW(self._hwnd, "HaizFlow — " + self.status)
+            ctypes.windll.user32.InvalidateRect(self._hwnd, None, False)
 
     def close(self):
         self._stop.set()
@@ -75,13 +90,6 @@ class StartupSplash:
             _fields_ = [("dc", w.HDC), ("erase", w.BOOL), ("rect", w.RECT),
                         ("restore", w.BOOL), ("update", w.BOOL), ("reserved", c.c_byte * 32)]
 
-        class Vertex(c.Structure):
-            _fields_ = [("x", w.LONG), ("y", w.LONG), ("red", w.USHORT),
-                        ("green", w.USHORT), ("blue", w.USHORT), ("alpha", w.USHORT)]
-
-        class GradientRectangle(c.Structure):
-            _fields_ = [("upper_left", w.ULONG), ("lower_right", w.ULONG)]
-
         # Explicit pointer-sized signatures are essential in frozen x64 Python.
         signatures = [
             (kernel.GetModuleHandleW, [w.LPCWSTR], w.HMODULE),
@@ -116,10 +124,6 @@ class StartupSplash:
         ]
         for function, arguments, result in signatures:
             function.argtypes, function.restype = arguments, result
-        gradient_fill = c.windll.msimg32.GradientFill
-        gradient_fill.argtypes = [w.HDC, c.POINTER(Vertex), w.ULONG,
-                                  c.POINTER(GradientRectangle), w.ULONG, w.ULONG]
-        gradient_fill.restype = w.BOOL
         user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
         user.SetWindowTextW.argtypes = [w.HWND, w.LPCWSTR]
         user.DestroyWindow.argtypes = [w.HWND]
@@ -137,17 +141,17 @@ class StartupSplash:
 
         scale = getattr(user, "GetDpiForSystem", lambda: 96)() / 96
         px = lambda value: round(value * scale)
-        width, height = px(600), px(338)
+        width, height = map(px, SIZE)
         color = lambda rgb: int(rgb[1:3], 16) | int(rgb[3:5], 16) << 8 | int(rgb[5:7], 16) << 16
-        brushes = [gdi.CreateSolidBrush(color(value)) for value in ("#100C09", "#37251B")]
+        brushes = [gdi.CreateSolidBrush(color(value)) for value in (BACKGROUND_COLOR, TRACK_COLOR, ACTIVITY_COLOR)]
         font_family = "Segoe UI Variable" if (Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/SegUIVar.ttf").is_file() else "Segoe UI"
         fonts = [gdi.CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0,
-                                font_family) for size, weight in ((40, 600), (16, 400))]
+                                font_family) for size, weight in ((WORDMARK_SIZE, 600), (STATUS_SIZE, 400))]
         artwork_path = self.icon_path.with_name("startup-splash.bmp") if self.icon_path else None
         background_bitmap = user.LoadImageW(None, str(artwork_path), 0, 0, 0, 0x2010) if artwork_path and artwork_path.is_file() else None
         background_dc = gdi.CreateCompatibleDC(None) if background_bitmap else None
         previous_background = gdi.SelectObject(background_dc, background_bitmap) if background_dc else None
-        icon = user.LoadImageW(None, str(self.icon_path), 1, px(98), px(98), 0x10) if self.icon_path and not background_bitmap else None
+        icon = user.LoadImageW(None, str(self.icon_path), 1, px(MARK[2]), px(MARK[2]), 0x10) if self.icon_path and not background_bitmap else None
         started = time.monotonic()
         animation = w.BOOL(True)
         user.SystemParametersInfoW(0x1042, 0, c.byref(animation), 0)
@@ -166,46 +170,38 @@ class StartupSplash:
                 fill(dc, (0, 0, width, height), brushes[0])
                 if background_dc:
                     gdi.SetStretchBltMode(dc, 4)  # HALFTONE; the bitmap is prepared at 2x DPI
-                    gdi.StretchBlt(dc, 0, 0, width, height, background_dc, 0, 0, 1200, 676, 0x00CC0020)
+                    gdi.StretchBlt(dc, 0, 0, width, height, background_dc, 0, 0, SIZE[0] * 2, SIZE[1] * 2, 0x00CC0020)
                 gdi.SetBkMode(dc, 1)
                 if icon:
-                    left = (width - px(98)) // 2
-                    clip = gdi.CreateRoundRectRgn(left, px(71), left + px(98), px(169), px(38), px(38))
+                    left, top, size = map(px, MARK)
+                    clip = gdi.CreateRoundRectRgn(left, top, left + size, top + size, px(20), px(20))
                     gdi.SelectClipRgn(dc, clip)
-                    user.DrawIconEx(dc, left, px(71), icon, px(98), px(98), 0, None, 3)
+                    user.DrawIconEx(dc, left, top, icon, size, size, 0, None, 3)
                     gdi.SelectClipRgn(dc, None)
                     gdi.DeleteObject(clip)
                 previous_font = gdi.SelectObject(dc, fonts[0])
-                sizes = []
-                for part in ("Haiz", "Flow"):
+                wordmark_x, wordmark_y, _, wordmark_bottom = map(px, WORDMARK)
+                for part, shade in zip(("Haiz", "Flow"), WORDMARK_COLORS):
                     size = w.SIZE()
                     gdi.GetTextExtentPoint32W(dc, part, len(part), c.byref(size))
-                    sizes.append(size.cx)
-                wordmark_x = (width - sum(sizes)) // 2
-                for part, part_width, shade in zip(("Haiz", "Flow"), sizes, ("#F6F4EF", "#FFB65D")):
                     gdi.SetTextColor(dc, color(shade))
-                    rect = w.RECT(wordmark_x, px(174), wordmark_x + part_width, px(223))
-                    user.DrawTextW(dc, part, -1, c.byref(rect), 4 | 32)
-                    wordmark_x += part_width
+                    rect = w.RECT(wordmark_x, wordmark_y, wordmark_x + size.cx, wordmark_bottom)
+                    user.DrawTextW(dc, part, -1, c.byref(rect), 4 | 32 | 256)
+                    wordmark_x += size.cx
                 gdi.SelectObject(dc, previous_font)
-                for text, y, font, shade in ((self.status, 221, fonts[1], "#DED2C4"),):
-                    previous = gdi.SelectObject(dc, font)
-                    gdi.SetTextColor(dc, color(shade))
-                    rect = w.RECT(px(24), px(y), width - px(24), px(y + 38))
-                    user.DrawTextW(dc, text, -1, c.byref(rect), 1 | 4 | 32)
-                    gdi.SelectObject(dc, previous)
-                left, right, top, bottom = px(168), px(432), px(260.5), px(265.5)
-                if not background_dc:
-                    fill(dc, (left, top, right, bottom), brushes[1])
-                segment = px(112)
+                previous = gdi.SelectObject(dc, fonts[1])
+                gdi.SetTextColor(dc, color(STATUS_COLOR))
+                rect = w.RECT(*map(px, STATUS))
+                user.DrawTextW(dc, self.status, -1, c.byref(rect), 4 | 32 | 0x8000)
+                gdi.SelectObject(dc, previous)
+                left, top, right, bottom = map(px, ACTIVITY)
+                segment = px(68)
                 phase = ((time.monotonic() - started) / 2.2) % 1
                 x = round(left - segment + phase * (right - left + segment)) if animation.value else (left + right - segment) // 2
-                clip = gdi.CreateRoundRectRgn(left, top, right + 1, bottom + 1, px(5), px(5))
+                clip = gdi.CreateRoundRectRgn(left, top, right, bottom, bottom - top, bottom - top)
                 gdi.SelectClipRgn(dc, clip)
-                vertices = (Vertex * 2)(Vertex(x, top, 0xFFFF, 0x6C6C, 0x2626, 0),
-                                        Vertex(x + segment, bottom, 0xFFFF, 0xE0E0, 0xA0A0, 0))
-                gradient = GradientRectangle(0, 1)
-                gradient_fill(dc, vertices, 2, c.byref(gradient), 1, 0)
+                fill(dc, (left, top, right, bottom), brushes[1])
+                fill(dc, (x, top, x + segment, bottom), brushes[2])
                 gdi.SelectClipRgn(dc, None)
                 gdi.DeleteObject(clip)
                 gdi.BitBlt(screen_dc, 0, 0, width, height, dc, 0, 0, 0x00CC0020)
@@ -242,7 +238,8 @@ class StartupSplash:
                 width, height, None, None, instance, None)
             if not self._hwnd:
                 raise OSError("Could not create startup window")
-            user.SetTimer(self._hwnd, 1, 33, None)
+            if animation.value:
+                user.SetTimer(self._hwnd, 1, 40, None)
             if not self._stop.is_set():
                 user.ShowWindow(self._hwnd, 4)  # no activation or always-on-top stealing
                 user.UpdateWindow(self._hwnd)

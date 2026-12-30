@@ -705,10 +705,12 @@ def sync_subtitle_clips(video, segments: list[dict]) -> EditorDocument:
 
     Subtitle publication and the editor document intentionally remain separate
     atomic files.  This adapter keeps their stable IDs/timing aligned without
-    making subtitle persistence depend on QML or on an open workspace.  Text
-    changes invalidate only the matching voice clip; timing-only changes keep
-    the clip usable and merely move it on the sequence.
+    making subtitle persistence depend on QML or on an open workspace. Text
+    changes invalidate only the matching voice clip. A voice edited separately
+    keeps its own placement and duration when captions are synchronized.
     """
+    from haizflow.services import manual_voice_timing
+
     document = ensure(video)
     changed = document.model_copy(deep=True)
     subtitle_by_segment = {
@@ -771,9 +773,8 @@ def sync_subtitle_clips(video, segments: list[dict]) -> EditorDocument:
             text_changed = True
             invalidate_edited_voice(voice, previous_text, text, int(raw.get("revision") or 0))
         voice.name = text
-        voice.start_ms = start_ms
-        voice.duration_ms = duration_ms
-        voice.source_out_ms = duration_ms
+        if not voice.metadata.get(manual_voice_timing.DETACHED):
+            manual_voice_timing.follow_subtitle(voice, subtitle)
         voice_clips.append(voice)
 
     changed.clips = retained + subtitle_clips + voice_clips

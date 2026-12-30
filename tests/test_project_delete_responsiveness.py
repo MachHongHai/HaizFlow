@@ -187,3 +187,39 @@ def test_project_cancel_never_waits_ten_seconds_on_delete_button():
     runner.is_alive.return_value = False
     assert ChannelImportCoordinator.cancel_project(coordinator, "project", timeout_seconds=0)
     assert not coordinator._sessions
+
+
+def test_bulk_delete_refuses_all_when_one_project_is_processing():
+    owner = host()
+    owner._processing_queue.contains = Mock(return_value=True)
+    commands = ProjectCommandsController(owner)
+    projects = [{"key": "a", "videos": []}, {
+        "key": "b", "videos": [SimpleNamespace(video_id="active", status="processing")],
+    }]
+    with patch.object(commands, "_queue_project_deletions") as queue:
+        assert not commands.delete_confirmed_projects(projects)
+    queue.assert_not_called()
+    owner._processing_queue.detach_pending.assert_not_called()
+
+
+def test_bulk_delete_runs_one_worker_and_keeps_the_confirmed_ids():
+    owner = host()
+    owner._processing_queue.contains = Mock(return_value=False)
+    commands = ProjectCommandsController(owner)
+    projects = [{"key": "first", "videos": []}, {"key": "second", "videos": []}]
+    calls = []
+
+    def remove(project, videos, *, background):
+        assert threading.get_ident() != gui_thread
+        assert background
+        calls.append(project["key"])
+
+    gui_thread = threading.get_ident()
+    with patch.object(commands, "_delete_project_files", side_effect=remove):
+        assert commands.delete_confirmed_projects(projects)
+        worker = commands._deletions["first"]
+        assert worker is commands._deletions["second"]
+        worker.join(3)
+        commands.drain_deletion_events()
+    assert calls == ["first", "second"]
+    assert not commands._deletions

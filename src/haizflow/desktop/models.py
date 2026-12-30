@@ -245,6 +245,10 @@ class VideoListModel(QAbstractListModel):
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self._videos)
 
+    def removable_ids(self, blocked_ids: set[str]) -> list[str]:
+        return [video.video_id for video in self._videos
+                if video.status != "processing" and video.video_id not in blocked_ids]
+
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or index.row() < 0 or index.row() >= len(self._videos):
             return None
@@ -454,6 +458,13 @@ class ProjectListModel(QAbstractListModel):
             return None
         return self._projects[row]
 
+    @Slot(result="QVariantList")
+    def projectKeys(self):
+        return [project["key"] for project in self._projects]
+
+    def project_by_key(self, key: str):
+        return self.project_at(self._project_rows.get(key, -1))
+
 
 class ProjectGridModel(ProjectListModel):
     """Project list used by the mode-specific grid pages.
@@ -591,6 +602,11 @@ class ProjectBrowserProxyModel(QSortFilterProxyModel):
         source_index = self.mapToSource(proxy_index)
         source = self.sourceModel()
         return source.project_at(source_index.row())
+
+    @Slot(result="QVariantList")
+    def projectKeys(self):
+        return [self.data(self.index(row, 0), ProjectListModel.ProjectKeyRole)
+                for row in range(self.rowCount())]
 
 
 class SocialPublishListModel(QAbstractListModel):
@@ -844,6 +860,7 @@ class DownloadProjectSourceListModel(VideoSourceSelectionModel):
     SelectedRole = Qt.ItemDataRole.UserRole + 7
     ThumbnailRole = Qt.ItemDataRole.UserRole + 8
     _thumbnailReady = Signal(str, str, str, object)
+    visibleSelectionChanged = Signal()
 
     def __init__(self):
         super().__init__()
@@ -853,6 +870,7 @@ class DownloadProjectSourceListModel(VideoSourceSelectionModel):
         self._thumbnail_jobs: set[str] = set()
         self._thumbnail_failed: set[str] = set()
         self._thumbnailReady.connect(self._accept_thumbnail)
+        self.modelReset.connect(self.visibleSelectionChanged)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         row = self._source_index(index)
@@ -966,10 +984,25 @@ class DownloadProjectSourceListModel(VideoSourceSelectionModel):
                 changed_rows.append(row)
         for changed_row in changed_rows:
             self._notify_row(changed_row, self.SelectedRole)
+        if changed_rows:
+            self.visibleSelectionChanged.emit()
         return True
 
     def selected_items(self) -> list[dict]:
         return [dict(item) for item in self._items if item["selected"]]
+
+    @Slot(bool)
+    def selectVisible(self, value):
+        for row in self._source_rows:
+            if self._items[row]["selected"] != value:
+                self._items[row]["selected"] = value
+        if self._source_rows:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self._source_rows) - 1, 0), [self.SelectedRole])
+            self.visibleSelectionChanged.emit()
+
+    @Property(bool, notify=visibleSelectionChanged)
+    def allVisibleSelected(self):
+        return bool(self._source_rows) and all(self._items[row]["selected"] for row in self._source_rows)
 
     @property
     def selected_count(self) -> int:

@@ -17,6 +17,9 @@ Control {
     required property string videoSize
     property bool customSettings: false
     property bool removalEnabled: false
+    property bool selectionMode: false
+    property bool selectionAvailable: true
+    property bool bulkSelected: false
     property string step: ""
 
     signal activated
@@ -28,13 +31,17 @@ Control {
 
     background: Rectangle {
         radius: Theme.radius
-        color: hoverHandler.hovered ? Theme.surfaceMuted : Theme.surfaceElevated
+        color: root.bulkSelected ? Theme.surfaceStrong : hoverHandler.hovered ? Theme.surfaceMuted : Theme.surfaceElevated
         border.width: root.visualFocus ? 2 : 1
-        border.color: root.visualFocus ? Theme.controlFocus : hoverHandler.hovered ? Theme.outlineStrong : Theme.divider
+        border.color: root.visualFocus ? Theme.controlFocus
+            : root.bulkSelected ? Theme.selectionOutline : hoverHandler.hovered ? Theme.outlineStrong : Theme.divider
     }
     focusPolicy: Qt.TabFocus
-    Accessible.role: Accessible.Button
-    Accessible.name: qsTr("%1, %2").arg(fileName).arg(qsTr("Chỉnh cài đặt video"))
+    Accessible.role: selectionMode ? Accessible.CheckBox : Accessible.Button
+    Accessible.name: selectionMode ? fileName : qsTr("%1, %2").arg(fileName).arg(qsTr("Chỉnh cài đặt video"))
+    Accessible.checked: selectionMode && bulkSelected
+    Accessible.onPressAction: root.activated()
+    Accessible.onToggleAction: if (root.selectionMode) root.activated()
     Accessible.description: root.customSettings ? qsTr("%1, cài đặt riêng").arg(root.statusLabel) : root.statusLabel
     ToolTip.visible: hoverHandler.hovered && fileNameLabel.truncated && !tapHandler.pressed
     ToolTip.delay: 700
@@ -58,14 +65,16 @@ Control {
 
     HoverHandler {
         id: hoverHandler
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: root.selectionMode && !root.selectionAvailable ? Qt.ArrowCursor : Qt.PointingHandCursor
     }
 
     TapHandler {
         id: tapHandler
         onTapped: point => {
-            if (!removeButton.contains(removeButton.mapFromItem(root, point.position)))
+            if (root.selectionMode || !removeButton.contains(removeButton.mapFromItem(root, point.position))) {
+                root.forceActiveFocus(Qt.MouseFocusReason);
                 root.activated();
+            }
         }
     }
 
@@ -116,7 +125,7 @@ Control {
             }
 
             Rectangle {
-                visible: root.customSettings
+                visible: root.customSettings && !root.selectionMode
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.margins: Theme.space8
@@ -132,6 +141,15 @@ Control {
                     font.pixelSize: Theme.label
                     textFormat: Text.PlainText
                 }
+            }
+
+            BulkSelectionMark {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: Theme.space8
+                visible: root.selectionMode
+                opacity: root.selectionAvailable ? 1 : 0.45
+                selected: root.bulkSelected
             }
 
             Rectangle {
@@ -220,11 +238,13 @@ Control {
                     objectName: "batchVideoRemove_" + root.index
                     iconName: "delete"
                     toolTipText: qsTr("Xóa video")
+                    visible: !root.selectionMode
                     showToolTip: true
                     enabled: root.removalEnabled
                     onClicked: root.removalRequested()
                 }
                 AppIcon {
+                    visible: !root.selectionMode
                     Layout.preferredWidth: Theme.icon
                     Layout.preferredHeight: Theme.icon
                     glyph: "\uE76C"

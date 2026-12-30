@@ -9,6 +9,7 @@ Flickable {
     id: root
 
     property var clipData: ({})
+    property bool timingEditable: true
     readonly property string clipId: String(clipData.clip_id || "")
 
     contentWidth: width
@@ -33,6 +34,37 @@ Flickable {
         InspectorClipSummary {
             Layout.fillWidth: true
             clipData: root.clipData
+        }
+
+        InspectorSection {
+            title: qsTr("Thời gian")
+            PropertyRow {
+                label: qsTr("Theo phụ đề")
+                AppSwitch {
+                    enabled: root.timingEditable
+                    checked: !Boolean((root.clipData.metadata || {}).voice_timing_detached)
+                    onToggled: AppController.updateClipProperties(root.clipId, {"follow_subtitle_timing": checked})
+                }
+            }
+            PropertyRow {
+                label: qsTr("Thời lượng")
+                NumericField {
+                    enabled: root.timingEditable
+                    from: 120
+                    to: Math.max(120, AppController.manualEditorDocumentModel.durationMs - Number(root.clipData.start_ms || 0))
+                    value: Math.round(Number(root.clipData.duration_ms || 0))
+                    suffix: " ms"
+                    onValueModified: AppController.trimClip(root.clipId, "right", Number(root.clipData.start_ms || 0) + value)
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("Kéo mép đoạn giọng để đổi tốc độ mà không đổi phụ đề.")
+                color: Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: TypeScale.label
+                wrapMode: Text.WordWrap
+            }
         }
 
         InspectorSection {

@@ -404,6 +404,20 @@ def test_batch_removal_projection_tracks_owners_without_progress_churn():
     assert host.batchVideoRemovalChanged.emit.call_count == 2
 
 
+def test_batch_bulk_removal_checks_every_video_before_starting(monkeypatch):
+    from haizflow.desktop.project_commands_controller import ProjectCommandsController
+
+    host = SimpleNamespace(_deleted_video_ids=set())
+    commands = ProjectCommandsController(host)
+    worker = Mock()
+    monkeypatch.setattr(commands, "_can_remove_batch_video", Mock(side_effect=[True, False]))
+    monkeypatch.setattr("haizflow.desktop.project_commands_controller.threading.Thread", worker)
+    assert not commands.remove_batch_videos("project", ["ready", "blocked"])
+    worker.assert_not_called()
+    assert not host._deleted_video_ids
+    assert not commands._video_deletions
+
+
 def test_export_removal_retains_cancelled_preparation_and_run_cleanup_owners(app):
     exporter = VideoExportController(export_host())
     exporter.timer.stop()

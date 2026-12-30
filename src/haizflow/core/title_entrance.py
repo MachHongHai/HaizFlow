@@ -1,18 +1,47 @@
 """Timeline-relative visual layer effects shared by preview and export."""
 
+from dataclasses import asdict, dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-EntranceEffect = Literal["none", "fade", "rise", "drift", "fall", "drift_right", "diagonal", "diagonal_right"]
+EntranceEffect = Literal[
+    "none", "fade", "rise", "drift", "fall", "drift_right", "diagonal", "diagonal_right",
+    "sweep_left", "sweep_right", "sweep_up", "sweep_down", "zoom_in", "zoom_out", "pop",
+    "tilt_left", "tilt_right", "cinematic",
+]
 DEFAULT_MS = 600
 MIN_MS = 150
 MAX_MS = 1500
 TITLE_TRACK_PREFIX = "manual-title-"
-# Displacement from the resting position, in percent of the output canvas.
-OFFSETS = {"none": (0, 0), "fade": (0, 0), "rise": (0, 2.4), "drift": (-2.4, 0),
-           "fall": (0, -2.4), "drift_right": (2.4, 0), "diagonal": (-2.1, 2.1),
-           "diagonal_right": (2.1, 2.1)}
+
+
+@dataclass(frozen=True)
+class Motion:
+    # Position is relative to the output canvas, scale is relative to the
+    # authored layer transform, and angle is in degrees.
+    dx: float = 0
+    dy: float = 0
+    zoom: float = 0
+    overshoot: float = 0
+    angle: float = 0
+
+
+EFFECTS: dict[EntranceEffect, Motion] = {
+    "none": Motion(), "fade": Motion(), "rise": Motion(dy=2.4), "drift": Motion(dx=-2.4),
+    "fall": Motion(dy=-2.4), "drift_right": Motion(dx=2.4), "diagonal": Motion(-2.1, 2.1),
+    "diagonal_right": Motion(2.1, 2.1),
+    "sweep_left": Motion(dx=-18), "sweep_right": Motion(dx=18),
+    "sweep_up": Motion(dy=14), "sweep_down": Motion(dy=-14),
+    "zoom_in": Motion(zoom=-0.36), "zoom_out": Motion(zoom=0.48),
+    "pop": Motion(zoom=-0.30, overshoot=0.10),
+    "tilt_left": Motion(dx=-3, angle=-28), "tilt_right": Motion(dx=3, angle=28),
+    "cinematic": Motion(dy=5, zoom=-0.17),
+}
+
+
+def draft_motion_catalog():
+    return {name: asdict(motion) for name, motion in EFFECTS.items()}
 
 
 class LayerEffects(BaseModel):
@@ -42,7 +71,7 @@ def profile(clip):
     for phase in ("entrance", "exit"):
         effect = metadata.get(f"layer_{phase}", metadata.get("title_entrance") if phase == "entrance" else None)
         duration = metadata.get(f"layer_{phase}_ms", metadata.get("title_entrance_ms") if phase == "entrance" else None)
-        values[phase] = effect if isinstance(effect, str) and effect in OFFSETS else "none"
+        values[phase] = effect if isinstance(effect, str) and effect in EFFECTS else "none"
         values[f"{phase}_ms"] = duration if type(duration) is int and MIN_MS <= duration <= MAX_MS else DEFAULT_MS
     return LayerEffects(**values)
 
@@ -96,11 +125,16 @@ def sample(effect, elapsed_ms, duration_ms, *, ending=False):
     p = min(1, max(0, elapsed_ms / max(1, duration_ms)))
     if ending:
         p = 1 - p
-    dx, dy = OFFSETS[effect]
-    if ending:
-        dx, dy = -dx, -dy
-    remaining = (1 - p) ** 2
-    return {"alpha": p * p * (3 - 2 * p), "dx": dx * remaining, "dy": dy * remaining}
+    motion = EFFECTS[effect]
+    direction = -1 if ending else 1
+    q = 1 - p
+    result = {"alpha": p * p * (3 - 2 * p),
+              "dx": direction * motion.dx * q * q, "dy": direction * motion.dy * q * q}
+    if motion.zoom or motion.overshoot:
+        result["scale"] = 1 + motion.zoom * q * q + motion.overshoot * 4 * p * q
+    if motion.angle:
+        result["rotation"] = direction * motion.angle * q * q
+    return result
 
 
 def pose(windows, time_ms):
@@ -110,8 +144,29 @@ def pose(windows, time_ms):
         result["alpha"] *= frame["alpha"]
         result["dx"] += frame["dx"]
         result["dy"] += frame["dy"]
+        if "scale" in frame:
+            result["scale"] = result.get("scale", 1) * frame["scale"]
+        if "rotation" in frame:
+            result["rotation"] = result.get("rotation", 0) + frame["rotation"]
     return result
 
 
 def ffmpeg_progress(clock, start_ms, duration_ms):
     return f"clip(({clock}-{start_ms / 1000:.6f})/{max(1, duration_ms) / 1000:.6f},0,1)"
+
+
+def ffmpeg_pose(effect, start_ms, duration_ms, *, ending=False):
+    motion = EFFECTS[effect]
+    direction = -1 if ending else 1
+    alpha_time = ffmpeg_progress("T", start_ms, duration_ms)
+    alpha = f"(1-{alpha_time})" if ending else alpha_time
+    time = ffmpeg_progress("t", start_ms, duration_ms)
+    p, q = (f"(1-{time})", time) if ending else (time, f"(1-{time})")
+    result = {"alpha": f"({alpha}*{alpha}*(3-2*{alpha}))"}
+    for axis in ("dx", "dy", "angle"):
+        coefficient = getattr(motion, axis)
+        if coefficient:
+            result[axis] = f"({direction * coefficient:g})*{q}*{q}"
+    if motion.zoom or motion.overshoot:
+        result["scale"] = f"(1+({motion.zoom:g})*{q}*{q}+{4 * motion.overshoot:g}*{p}*{q})"
+    return result

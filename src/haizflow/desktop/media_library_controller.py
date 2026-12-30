@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Property, Qt, QUrl, Signal, Slot
 
 from haizflow.desktop.localization import QFileDialog, native_media_dialog_directory
+from haizflow.desktop.url_import import VideoUrlImportCoordinator
 from haizflow.services import media_library
 
 _LOG = logging.getLogger(__name__)
@@ -26,6 +27,35 @@ class MediaLibraryController(QObject):
         self._cancel = threading.Event()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="media-library")
         self._completed.connect(self._finish, Qt.QueuedConnection)
+        self._url_importer = VideoUrlImportCoordinator(self)
+        session = getattr(host, "_douyin_session", None)
+        if session is not None:
+            self._url_importer.set_request_guard(session.request_error)
+        self._url_importer.downloadReady.connect(self._accept_link_download)
+
+    @Property(QObject, constant=True)
+    def urlImporter(self):
+        return self._url_importer
+
+    @Slot(bool, result=bool)
+    def downloadLink(self, audio_only):
+        if self._state or self._cancel.is_set():
+            return False
+        try:
+            destination = media_library.download_root()
+        except (OSError, ValueError):
+            self._url_importer.complete_import(False, "The library storage is unavailable.")
+            return False
+        return self._url_importer.start_download(str(destination), audio=audio_only, require_audio=False)
+
+    @Slot(str, str, str)
+    def _accept_link_download(self, path, workspace, mode):
+        link = (self._url_importer.title, self._url_importer.cancellation)
+        if not self._start("adding", (path,), link=link):
+            self._url_importer.complete_import(False, "The library is busy. Try again.")
+
+    def add_downloaded_files(self, paths):
+        return bool(paths and not self._url_importer.busy and self._start("adding", tuple(paths)))
 
     @Property("QVariantList", notify=changed)
     def items(self):
@@ -41,11 +71,12 @@ class MediaLibraryController(QObject):
 
     @Slot()
     def refresh(self):
-        self._start("loading", ())
+        if not self._url_importer.busy:
+            self._start("loading", ())
 
     @Slot(str)
     def addFiles(self, usage):
-        if self._state:
+        if self._state or self._url_importer.busy:
             return
         if usage == "watermark-video":
             extensions = media_library.WATERMARK_VIDEO_EXTENSIONS
@@ -62,40 +93,64 @@ class MediaLibraryController(QObject):
 
     @Slot(str, result=bool)
     def remove(self, media_id):
-        if getattr(self._host, "mediaImportBusy", False):
+        return self.removeMany([media_id])
+
+    @Slot("QVariantList", result=bool)
+    def removeMany(self, media_ids):
+        if getattr(self._host, "mediaImportBusy", False) or self._url_importer.busy:
             return False
-        return self._start("removing", (media_id,))
+        ids = tuple(dict.fromkeys(media_ids))
+        if not ids or not set(ids).issubset(row["id"] for row in self._items):
+            return False
+        return self._start("removing", ids)
 
     @Slot(str, str, result=str)
     def pathFor(self, media_id, usage):
         return media_library.find_path(media_id, usage)
 
-    def _start(self, state, args):
+    def _start(self, state, args, *, link=None):
         if self._state or self._cancel.is_set():
             return False
         self._state = state
         if state != "loading":
             self._summary = {}
         self.changed.emit()
-        self._executor.submit(self._work, state, args)
+        self._executor.submit(self._work, state, args, link)
         return True
 
-    def _work(self, state, args):
+    def _work(self, state, args, link=None):
         result = {"state": state, "added": 0, "duplicates": 0, "failed": 0, "lastId": ""}
+        if link:
+            result["urlImport"] = True
         try:
             if state == "adding":
                 for filename in args:
                     try:
-                        identifier, added = media_library.add_file(filename, self._cancel)
+                        if link:
+                            title, cancel = link
+                            identifier, added = media_library.add_file(filename, cancel, display_title=title)
+                        else:
+                            identifier, added = media_library.add_file(filename, self._cancel)
                         result["lastId"] = identifier
                         result["added" if added else "duplicates"] += 1
                     except media_library.ImportCancelled:
-                        return
+                        if not link:
+                            return
+                        result["cancelled"] = True
+                        break
                     except Exception as exc:
                         result["failed"] += 1
                         _LOG.warning("Library import failed for %s: %s", Path(filename).name, exc)
             elif state == "removing":
-                media_library.remove_item(args[0])
+                for media_id in args:
+                    if self._cancel.is_set():
+                        return
+                    try:
+                        media_library.remove_item(media_id)
+                    except (OSError, ValueError) as exc:
+                        result["error"] = True
+                        result["failed"] += 1
+                        _LOG.warning("Could not remove library item %s: %s", media_id, exc)
             result["items"] = media_library.list_items()
         except Exception as exc:
             _LOG.warning("Could not update library: %s", exc)
@@ -112,9 +167,18 @@ class MediaLibraryController(QObject):
                             "thumbnailUrl": QUrl.fromLocalFile(row["thumbnail"]) if row["thumbnail"] else QUrl()}
                            for row in result["items"]]
         if result["state"] != "loading" or result.get("error"):
-            self._summary = {key: value for key, value in result.items() if key != "items"}
+            self._summary = {} if result.get("cancelled") else {key: value for key, value in result.items() if key != "items"}
         self.changed.emit()
+        if result.get("urlImport"):
+            self._url_importer.complete_import(
+                bool(result["added"] or result["duplicates"]),
+                "" if result.get("cancelled") or result["added"] or result["duplicates"] else "Could not add the downloaded media to the library.",
+                cancelled=bool(result.get("cancelled")),
+                success_status="Added to library",
+            )
 
     def shutdown(self):
         self._cancel.set()
+        self._url_importer.cancel()
         self._executor.shutdown(wait=True, cancel_futures=True)
+        self._url_importer.shutdown()

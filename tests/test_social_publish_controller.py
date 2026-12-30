@@ -2,7 +2,7 @@ import unittest
 import tempfile
 from queue import Empty
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 from PySide6.QtWidgets import QMessageBox
 
 from haizflow.services import social_publish as tiktok_publish, zernio
@@ -412,6 +412,66 @@ class SocialPublishControllerTests(unittest.TestCase):
             remove.assert_called_once_with(self.controller._project_root, "done")
         self.assertTrue(self.controller._busy)
         self.assertTrue(self.controller._consent_confirmed)
+
+    def test_bulk_remove_uses_project_and_stable_ids_and_refuses_active_entries(self):
+        done = {"id": "done", "status": "published"}
+        ready = {"id": "ready", "status": "ready"}
+        self.controller._project_key = "posts"
+        self.controller._state["items"] = [done, {"id": "busy", "status": "publishing"}, ready,
+                                           {"id": "verify", "status": tiktok_publish.VERIFY_POST_STATUS}]
+        self.assertEqual(self.controller.removable_item_ids("posts"), ["ready", "done"])
+        with (patch.object(self.controller, "_ensure_publish_project", return_value=True),
+              patch.object(self.controller, "_reload"),
+              patch.object(tiktok_publish, "remove_items", return_value=[done, ready]) as remove):
+            self.assertFalse(self.controller.remove_items("other", ["done"]))
+            self.assertFalse(self.controller.remove_items("posts", ["done", "busy"]))
+            self.assertFalse(self.controller.remove_items("posts", ["done", "verify"]))
+            remove.assert_not_called()
+            self.assertTrue(self.controller.remove_items("posts", ["done", "ready", "done"]))
+            remove.assert_called_once_with(self.controller._project_root, ["done", "ready"])
+
+    def test_bulk_publish_snapshot_limits_queue_and_requires_same_target_and_items(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dummy.mp4"
+            path.touch()
+            def entry(item_id, status="ready", **fields):
+                return {"id": item_id, "file_path": str(path), "status": status, **fields}
+
+            owner = self.controller
+            owner._project_key = "posts"
+            older, newer = entry("older"), entry("newer")
+            done = entry("done", "published", zernio_post_id="remote")
+            unknown = entry("unknown", tiktok_publish.VERIFY_POST_STATUS)
+            outside = entry("outside")
+            owner._state.update(selected_account_id="account", items=[outside, older, done, unknown, newer])
+            plan = owner.publish_selection_plan("posts", ["newer", "done", "older", "unknown"])
+            self.assertEqual(plan["itemIds"], ["older", "newer"])
+            self.assertEqual(plan["skipped"], 2)
+            self.assertEqual(owner.publish_selection_plan("other", ["older"]), {})
+            with (patch.object(type(owner), "api_key_verified", new_callable=PropertyMock, return_value=True),
+                  patch.object(type(owner), "account_ready", new_callable=PropertyMock, return_value=True),
+                  patch.object(owner, "_ensure_publish_project", return_value=True),
+                  patch.object(owner, "_publish_item", return_value=True) as publish):
+                owner._state["selected_account_id"] = "another-account"
+                self.assertFalse(owner.publish_selected(plan))
+                owner._state["selected_account_id"] = "account"
+                newer["status"] = "uploading"
+                self.assertFalse(owner.publish_selected(plan))
+                publish.assert_not_called()
+                newer["status"] = "ready"
+                self.assertTrue(owner.publish_selected(plan))
+                publish.assert_called_once_with(older, continue_queue=True)
+
+                owner._auto_continue = True
+                older["status"] = "published"
+                owner._state["items"].insert(0, entry("imported-after-confirmation"))
+                self.assertTrue(owner._continue_owned_queue())
+                publish.assert_called_with(newer, continue_queue=True, background=True)
+                self.assertEqual(publish.call_count, 2)
+
+                owner._state["selected_account_id"] = "another-account"
+                self.assertFalse(owner._continue_owned_queue())
+                self.assertEqual(publish.call_count, 2)
 
     def test_remove_rechecks_identity_after_confirmation_queue_advances(self):
         item = {"id": "next", "file_name": "next.mp4", "status": "ready"}

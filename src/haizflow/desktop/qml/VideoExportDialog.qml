@@ -48,7 +48,7 @@ AppDialog {
         openConfigured(false, {videoId: videoId, startMs: startMs, endMs: endMs, generation: generation});
     }
     function openForProcessing() { openForSelection(true); }
-    function openForBatch(processFirst = true) {
+    function openForBatch(processFirst = true, selectedIds = []) {
         batchMode = true;
         processBeforeExport = processFirst;
         processingMode.currentIndex = 0;
@@ -58,8 +58,8 @@ AppDialog {
         destination = "";
         destinationExists = false;
         exportRange.currentIndex = 0;
-        batchScope.scope = processFirst ? "unfinished" : "all";
-        batchScope.selectedIds = [];
+        batchScope.scope = selectedIds.length > 0 ? "selection" : processFirst ? "unfinished" : "all";
+        batchScope.selectedIds = selectedIds;
         batchScope.searchText = "";
         quality.currentIndex = Math.max(0, (configuration.presets || []).findIndex(item => item.value === configuration.preset));
         open();

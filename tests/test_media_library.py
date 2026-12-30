@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from PIL import Image
@@ -56,8 +56,15 @@ def test_library_files_keep_originals_and_project_copies_independent(sample_medi
     copies = [desktop_videos.set_desktop_watermark_image(info, media_library.find_path(ids[0], "image")),
               desktop_videos.set_desktop_watermark_video(info, media_library.find_path(ids[1], "watermark-video")),
               desktop_videos.set_desktop_background_music(info, media_library.find_path(ids[2], "audio"))]
-    for identifier, copy, original in zip(ids, copies, (moved, video, audio)):
-        media_library.remove_item(identifier)
+    from haizflow.desktop.media_library_controller import MediaLibraryController
+
+    worker = SimpleNamespace(_cancel=cancel, _completed=Mock())
+    MediaLibraryController._work(worker, "removing", (ids[0], ids[2]))
+    [remaining] = media_library.list_items()
+    assert remaining["id"] == ids[1]
+    assert not worker._completed.emit.call_args.args[0].get("error")
+    media_library.remove_item(ids[1])
+    for copy, original in zip(copies, (moved, video, audio)):
         assert Path(copy).is_relative_to(workspace)
         assert Path(copy).read_bytes() == original.read_bytes()
     assert media_library.list_items() == []
@@ -203,15 +210,31 @@ def test_batch_video_music_is_an_audio_only_draft(sample_media, tmp_path, monkey
 def exercise_qml(sample_media, library_root):
     import os
 
-    from PySide6.QtCore import QObject, QPoint, QPointF, Property, Qt, QUrl, Signal
+    from PySide6.QtCore import QObject, QPoint, QPointF, Property, Qt, QUrl, Signal, Slot
     from PySide6.QtGui import QFontDatabase, QGuiApplication, QWheelEvent
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     from PySide6.QtQuick import QQuickWindow
     from PySide6.QtTest import QTest
     from PySide6.QtMultimedia import QVideoSink
     from haizflow.desktop.media_library_controller import MediaLibraryController
+    from haizflow.desktop.models import DownloadProjectSourceListModel
+    from haizflow.desktop.project_import_controller import ProjectImportController
+    from haizflow.desktop import url_import
+    from haizflow.services import project_store, video_download
 
     media_library.LIBRARY_ROOT = library_root
+
+    class Session(QObject):
+        ready = Property(bool, lambda self: False, constant=True)
+        busy = Property(bool, lambda self: False, constant=True)
+        status = Property(str, lambda self: "", constant=True)
+
+        @Slot(str, result=bool)
+        def requiresSession(self, value):
+            return False
+
+        def request_error(self, value):
+            return ""
 
     class Host(QObject):
         contextChanged = Signal()
@@ -220,6 +243,24 @@ def exercise_qml(sample_media, library_root):
         selectedVideoSourceKey = Property(str, lambda self: self.context, notify=contextChanged)
         mediaImportBusy = Property(bool, lambda self: False, constant=True)
         mediaLibrary = Property(QObject, lambda self: self.library, constant=True)
+        douyinSession = Property(QObject, lambda self: self._douyin_session, constant=True)
+        downloadProjectSourcesChanged = Signal()
+        downloadProjectSourceModel = Property(QObject, lambda self: self.download_project_sources, constant=True)
+        downloadProjectSourceSelectedCount = Property(
+            int, lambda self: self.download_project_sources.selected_count, notify=downloadProjectSourcesChanged)
+
+        @Slot(str)
+        def refreshDownloadProjectSources(self, mode):
+            self.imports.refresh_download_project_sources(mode)
+
+        @Slot(bool)
+        def selectVisibleDownloadProjectSources(self, selected):
+            self.download_project_sources.selectVisible(selected)
+            self.downloadProjectSourcesChanged.emit()
+
+        @Slot(str, result=bool)
+        def importSelectedDownloadProjectVideos(self, mode):
+            return self.imports.import_selected_download_project_videos(mode)
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QGuiApplication.instance() or QGuiApplication([])
@@ -230,7 +271,10 @@ def exercise_qml(sample_media, library_root):
                 QFontDatabase.addApplicationFont(str(path))
     host = Host()
     host.context = "source-1"
+    host._douyin_session = Session(host)
     host.library = MediaLibraryController(host)
+    host.download_project_sources = DownloadProjectSourceListModel()
+    host.imports = ProjectImportController(host)
     engine = QQmlEngine()
     engine.rootContext().setContextProperty("AppController", host)
     engine.rootContext().setContextProperty("layerVideoUrl", QUrl.fromLocalFile(str(sample_media[1])))
@@ -496,6 +540,60 @@ ApplicationWindow {{
         chooser.setProperty("selectedId", library_ids[1])
         dialog.findChild(QObject, "useLibraryMedia").clicked.emit()
         assert Path(window.property("chosen")).suffix == ".mp4"
+        wait_for(lambda: not dialog.property("opened"))
+
+        with patch.object(project_store, "PROJECT_INDEX_PATH", str(library_root.parent / "downloads-index.json")):
+            project = project_store.create_project("Downloaded media", str(library_root.parent / "downloads"), "download")
+            download_root = Path(project_store.project_downloads_dir_for_key(project["key"]))
+            originals = [download_root / "video" / "demo.mp4", download_root / "audio" / "demo.wav"]
+            shutil.copy2(sample_media[1], originals[0])
+            subprocess.run([_binary("ffmpeg"), "-v", "error", "-i", str(sample_media[2]),
+                            "-af", "volume=0.5", str(originals[1])], check=True, capture_output=True)
+            click(add_button)
+            add_button.findChild(QObject, "mediaSourceFromDownloads").triggered.emit()
+            def find_dialog(name):
+                found = window.findChild(QObject, name)
+                return found if found and found.property("opened") else None
+            wait_for(lambda: find_dialog("downloadProjectSourceDialog"))
+            download_dialog = find_dialog("downloadProjectSourceDialog")
+            assert {item["category"] for item in host.download_project_sources._items} == {"video", "audio"}
+            host.selectVisibleDownloadProjectSources(True)
+            click(download_dialog.findChild(QObject, "downloadProjectAdd"))
+            wait_for(lambda: host.library.summary.get("added") == 1 and host.library.summary.get("duplicates") == 1)
+            copied = Path(next(item["mediaUrl"].toLocalFile() for item in host.library.items if item["name"] == "demo.wav"))
+            assert copied.is_relative_to(library_root) and copied.read_bytes() == originals[1].read_bytes()
+            assert all(path.is_file() for path in originals)
+
+        def fake_video(metadata, folder, progress, cancel, *, require_audio):
+            assert not require_audio
+            return str(shutil.copy2(sample_media[1], Path(folder) / "clip.mp4"))
+
+        def fake_audio(url, destination, progress, cancel):
+            video_download._normalize_downloaded_audio(sample_media[2], destination, cancel)
+            return str(destination)
+
+        def inspect(url, _cancel):
+            return url_import.VideoMetadata(url, "Tư liệu thử", "YouTube", 3, "", "")
+
+        with (patch.object(url_import, "inspect_video_url", side_effect=inspect),
+              patch.object(url_import, "download_video", side_effect=fake_video) as video,
+              patch.object(url_import, "download_audio", side_effect=fake_audio) as audio):
+            for audio_only in (False, True):
+                click(add_button)
+                add_button.findChild(QObject, "mediaSourceFromLink").triggered.emit()
+                wait_for(lambda: find_dialog("urlImportDialog"))
+                link_dialog = find_dialog("urlImportDialog")
+                link_dialog.setProperty("audioOnly", audio_only)
+                link_dialog.findChild(QObject, "urlImportField").setProperty("text", "https://www.youtube.com/watch?v=test-local")
+                primary = link_dialog.findChild(QObject, "urlImportPrimary")
+                click(primary)
+                wait_for(lambda: host.library.urlImporter.state == "ready")
+                click(primary)
+                wait_for(lambda: host.library.urlImporter.state == "success")
+                wait_for(lambda: not find_dialog("urlImportDialog"))
+            assert video.call_count == audio.call_count == 1
+        assert any(item["name"] == "Tư liệu thử.m4a" for item in host.library.items)
+        assert not (library_root / ".downloads").exists()
     finally:
         window.close()
         window.deleteLater()

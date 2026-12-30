@@ -11,6 +11,7 @@ from pydub.exceptions import CouldntDecodeError
 from PySide6.QtGui import QGuiApplication
 
 from haizflow.desktop.manual_preview_audio_controller import ManualPreviewAudioController
+from haizflow.pipeline import audio_timeline
 from haizflow.utils import ffmpeg
 
 
@@ -61,6 +62,38 @@ def test_batched_voice_is_byte_identical_to_existing_decoder_and_starts_one_proc
         assert actual == expected
         audio._prefetch_voice_pcm(requests, audio._generation)
         assert run.call_count == 1  # Warm requests never restart decoding.
+
+
+def test_manual_speed_change_extends_audible_speech_in_preview_and_export(audio, tmp_path):
+    parts = tmp_path / "parts"
+    parts.mkdir()
+    source = parts / "voice_0001.mp3"
+    speech_wav(source, 48000, 1, .45)
+    slot_ms = 1100
+    regular = audio._decode(source, slot_ms, False)
+    stretched = audio._decode(source, slot_ms, True)
+    assert len(regular) < 25000
+    assert len(stretched) == 52800
+
+    segments = tmp_path / "segments.json"
+    segments.write_text(json.dumps([{"start": .2, "end": 1.3, "text": "test",
+        "_voice_slot_end_ms": 1300, "_voice_stretch": True}]), encoding="utf-8")
+    destination = tmp_path / "mix.wav"
+    with (patch.object(audio_timeline, "get_video_duration", return_value=1.5),
+          patch.object(audio_timeline, "log_to_video")):
+        audio_timeline.build_audio_timeline(str(segments), str(parts), "unused.mp4", str(destination), "test",
+                                            original_video_volume=0, require_background_audio=False,
+                                            fit_voice_to_slots=True)
+    mixed = audio_timeline.AudioSegment.from_wav(destination).set_sample_width(2)
+    assert mixed.frame_rate == 48000
+    output = np.asarray(mixed.get_array_of_samples()).reshape(-1, 2)
+    # Both still have voiced energy near the new end, not silence padding.
+    for samples in (stretched[40000:47000, 0], output[49600:56600, 0]):
+        assert np.max(np.abs(samples)) > 1000
+        spectrum = np.abs(np.fft.rfft(samples * np.hanning(len(samples))))
+        assert np.argmax(spectrum) * 48000 / len(samples) == pytest.approx(219, abs=9)
+    assert not np.any(output[:9500])
+    assert not np.any(output[62400:])
 
 
 def test_old_path_key_pcm_remains_reusable_without_redecode(audio, tmp_path):

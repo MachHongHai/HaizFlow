@@ -16,6 +16,8 @@ Control {
     required property int progress
     required property string thumbnailSource
     required property string videoSize
+    property bool selectionMode: false
+    property bool bulkSelected: false
 
     signal activated
     signal openRequested
@@ -35,13 +37,17 @@ Control {
     background: Rectangle {
         objectName: "projectCardBackground"
         radius: Theme.radius
-        color: hoverHandler.hovered ? Theme.surfaceMuted : Theme.surface
+        color: root.bulkSelected ? Theme.surfaceStrong : hoverHandler.hovered ? Theme.surfaceMuted : Theme.surface
         border.width: root.visualFocus ? 2 : 1
-        border.color: root.visualFocus ? Theme.controlFocus : hoverHandler.hovered ? Theme.outlineStrong : Theme.outline
+        border.color: root.visualFocus ? Theme.controlFocus
+            : root.bulkSelected ? Theme.selectionOutline : hoverHandler.hovered ? Theme.outlineStrong : Theme.outline
     }
     focusPolicy: Qt.TabFocus
-    Accessible.role: Accessible.Button
+    Accessible.role: selectionMode ? Accessible.CheckBox : Accessible.Button
     Accessible.name: projectName
+    Accessible.checked: selectionMode && bulkSelected
+    Accessible.onPressAction: root.activated()
+    Accessible.onToggleAction: if (root.selectionMode) root.activated()
     scale: tapHandler.pressed ? 0.99 : 1
 
     function resetFocusState() {
@@ -70,6 +76,7 @@ Control {
 
     TapHandler {
         acceptedButtons: Qt.RightButton
+        enabled: !root.selectionMode
         onTapped: function (eventPoint) {
             root.focus = false;
             root.forceActiveFocus(Qt.MouseFocusReason);
@@ -168,7 +175,7 @@ Control {
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.margins: Theme.space8
-                visible: (root.projectType === "single" || root.projectType === "manual") && root.videoSize.length > 0
+                visible: !root.selectionMode && (root.projectType === "single" || root.projectType === "manual") && root.videoSize.length > 0
                 implicitWidth: sizeLabel.implicitWidth + Theme.space12
                 implicitHeight: 26
                 radius: Theme.radiusSmall
@@ -183,6 +190,14 @@ Control {
                     font.weight: Font.DemiBold
                     textFormat: Text.PlainText
                 }
+            }
+
+            BulkSelectionMark {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: Theme.space8
+                visible: root.selectionMode
+                selected: root.bulkSelected
             }
 
             Rectangle {

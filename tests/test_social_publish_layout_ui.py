@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 import unittest
 
-from PySide6.QtCore import QPoint, QPointF, Qt, QUrl
+from PySide6.QtCore import QObject, QPoint, QPointF, Property, Qt, QUrl, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication, QWheelEvent
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlPropertyMap
 from PySide6.QtQuick import QQuickItem, QQuickWindow
@@ -17,6 +17,48 @@ from haizflow.desktop.models import SocialPublishListModel
 
 
 QML_DIR = Path(__file__).resolve().parents[1] / "src/haizflow/desktop/qml"
+
+
+class BulkController(QObject):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+        self.requests = []
+        self.publications = []
+
+    @Property(str, constant=True)
+    def zernioSelectedAccountName(self):
+        return "Tài khoản thử"
+
+    @Property(str, constant=True)
+    def zernioSelectedPlatform(self):
+        return "tiktok"
+
+    @Slot(str, result="QVariantList")
+    def removableSocialItemIds(self, project_key):
+        if project_key != "posts":
+            return []
+        items = [self.model.item_at(row) for row in range(self.model.rowCount())]
+        return [item["id"] for item in items if item["status"] in {"published", "ready"}]
+
+    @Slot(str, "QVariantList", result="QVariantMap")
+    def socialPublishSelectionPlan(self, project_key, ids):
+        if project_key != "posts":
+            return {}
+        items = [self.model.item_at(row) for row in range(self.model.rowCount())]
+        ready = [item["id"] for item in items if item["id"] in ids and item["status"] == "ready"]
+        return {"target": {"platform": "tiktok", "publishNow": True}, "accountName": self.zernioSelectedAccountName,
+                "itemIds": ready, "skipped": len(ids) - len(ready)}
+
+    @Slot("QVariantMap", result=bool)
+    def publishSelectedSocialItems(self, plan):
+        self.publications.append(plan)
+        return True
+
+    @Slot(str, "QVariantList", result=bool)
+    def removeSocialPublishItems(self, project_key, ids):
+        self.requests.append((project_key, ids))
+        return True
 
 
 class SocialPublishLayoutUiTests(unittest.TestCase):
@@ -44,7 +86,7 @@ class SocialPublishLayoutUiTests(unittest.TestCase):
             "platform_post_url": "https://example.com/post", "platform_post_url_verified": True,
         } for index in range(count)])
         for name, value in {
-            "projectName": "Hàng đợi", "tiktokPublishBusy": False, "socialImportBusy": False,
+            "projectName": "Hàng đợi", "projectKey": "posts", "tiktokPublishBusy": False, "socialImportBusy": False,
             "tiktokWaitingCount": 0, "tiktokPublishCount": count, "tiktokPublishModel": model,
             "tiktokDefaultCaption": "Nội dung mặc định", "tiktokDefaultHashtags": "#video",
             "zernioApiKeyConfigured": True, "zernioApiKeyVerified": True, "zernioCredentialBusy": False,
@@ -56,9 +98,15 @@ class SocialPublishLayoutUiTests(unittest.TestCase):
             state.insert(name, value)
         engine.rootContext().setContextProperty("TestController", state)
         engine.rootContext().setContextProperty("AppController", state)
+        self.bulk = BulkController(model)
+        engine.rootContext().setContextProperty("BulkController", self.bulk)
         component = QQmlComponent(engine)
-        component.setData((QML_DIR / "SocialPublishPage.qml").read_text(encoding="utf-8")
-                          .replace("AppController", "TestController").encode(),
+        qml = (QML_DIR / "SocialPublishPage.qml").read_text(encoding="utf-8").replace(
+            "AppController", "TestController")
+        for method in ("removableSocialItemIds", "socialPublishSelectionPlan", "removeSocialPublishItems"):
+            qml = qml.replace("TestController." + method, "BulkController." + method)
+        qml = qml.replace("SocialPublishConfirmDialog {", "SocialPublishConfirmDialog {\n                controller: BulkController")
+        component.setData(qml.encode(),
                           QUrl.fromLocalFile(str(QML_DIR / "SocialPublishPage.qml")))
         self.assertTrue(component.isReady(), "\n".join(error.toString() for error in component.errors()))
         page = component.create()
@@ -98,6 +146,68 @@ class SocialPublishLayoutUiTests(unittest.TestCase):
         if os.environ.get("HAIZFLOW_UI_CAPTURE"):
             target = QML_DIR.parents[3] / "build" / "social-queue-short.png"
             self.assertTrue(window.grabWindow().save(str(target)))
+
+    def test_bulk_selection_excludes_post_that_starts_uploading(self):
+        window, page = self.create_page(4)
+        state, model = self.context_objects
+
+        def click(name):
+            item = page.findChild(QQuickItem, name)
+            self.assertIsNotNone(item, name)
+            self.assertTrue(item.isEnabled(), name)
+            point = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+            QTest.qWait(60)
+
+        click("bulkSelectionStart")
+        click("bulkSelectionAll")
+        original = dict(model.item_at(1))
+        model.update_item(original["id"], {**original, "status": "uploading"})
+        QTest.qWait(60)
+        QTest.keyClick(window, Qt.Key_Delete)
+        QTest.qWait(80)
+        click("bulkRemovalConfirm")
+        self.assertEqual(self.bulk.requests, [("posts", ["post-0", "post-2", "post-3"])])
+        click("bulkSelectionStart")
+        click("bulkSelectionAll")
+        state.insert("projectKey", "another")
+        QTest.qWait(60)
+        self.assertFalse(page.findChild(QQuickItem, "bulkSelectionBar").property("active"))
+
+    def test_bulk_publish_needs_confirmation_and_keeps_toggle_position(self):
+        window, page = self.create_page(4)
+        _, model = self.context_objects
+        first = dict(model.item_at(0))
+        model.update_item(first["id"], {**first, "status": "ready", "zernio_post_id": ""})
+
+        def click(name):
+            item = page.findChild(QQuickItem, name)
+            self.assertIsNotNone(item, name)
+            self.assertTrue(item.isEnabled(), name)
+            QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                             item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint())
+            QTest.qWait(150)
+
+        toggle = page.findChild(QQuickItem, "bulkSelectionStart")
+        position = toggle.mapToScene(QPointF())
+        click("bulkSelectionStart")
+        self.assertEqual(toggle.objectName(), "bulkSelectionDone")
+        self.assertAlmostEqual(toggle.mapToScene(QPointF()).x(), position.x(), delta=1)
+        click("bulkSelectionAll")
+        click("bulkSelectionSecondary")
+        dialog = page.findChild(QObject, "socialPublishConfirmDialog")
+        self.assertIsNotNone(dialog)
+        self.assertTrue(dialog.property("visible"))
+        self.assertFalse(self.bulk.publications)
+        QTest.keyClick(window, Qt.Key_Escape)
+        QTest.qWait(150)
+        self.assertFalse(self.bulk.publications)
+        click("bulkSelectionSecondary")
+        click("socialPublishConfirmButton")
+        self.assertEqual(len(self.bulk.publications), 1)
+        self.assertEqual(self.bulk.publications[0]["itemIds"], ["post-0"])
+        self.assertEqual(self.bulk.publications[0]["skipped"], 3)
+        self.assertEqual(toggle.objectName(), "bulkSelectionStart")
 
     def test_long_queue_scrolls_down_up_and_after_resize(self):
         window, page = self.create_page(80)

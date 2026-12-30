@@ -64,6 +64,7 @@ Module {
         prototype: "QObject"
         accessSemantics: "reference"
         Property { name: "frame"; type: "QVariantMap"; isReadonly: true }
+        Property { name: "overlays"; type: "QVariantList"; isReadonly: true }
         Property { name: "timeMs"; type: "int"; isReadonly: true }
         Method { name: "setTime"; Parameter { name: "seconds"; type: "double" } }
         Method { name: "refresh" }
@@ -114,6 +115,14 @@ Module {
         Method { name: "continueVideoExportJob"; type: "bool"; Parameter { name: "videoId"; type: "QString" } Parameter { name: "expectedStatus"; type: "QString" } }
         Method { name: "exportFolderPath"; type: "QString"; Parameter { name: "url"; type: "QUrl" } }
         Method { name: "removeBatchVideo"; type: "bool"; Parameter { name: "projectKey"; type: "QString" } Parameter { name: "videoId"; type: "QString" } }
+        Method { name: "removeBatchVideos"; type: "bool"; Parameter { name: "projectKey"; type: "QString" } Parameter { name: "videoIds"; type: "QVariantList" } }
+        Method { name: "removableBatchVideoIds"; type: "QVariantList" }
+        Method { name: "requestSelectedBatchProcessing"; Parameter { name: "projectKey"; type: "QString" } Parameter { name: "videoIds"; type: "QVariantList" } }
+        Method { name: "deleteProjectsByKey"; type: "bool"; Parameter { name: "projectKeys"; type: "QVariantList" } }
+        Method { name: "removableSocialItemIds"; type: "QVariantList"; Parameter { name: "projectKey"; type: "QString" } }
+        Method { name: "removeSocialPublishItems"; type: "bool"; Parameter { name: "projectKey"; type: "QString" } Parameter { name: "itemIds"; type: "QVariantList" } }
+        Method { name: "socialPublishSelectionPlan"; type: "QVariantMap"; Parameter { name: "projectKey"; type: "QString" } Parameter { name: "itemIds"; type: "QVariantList" } }
+        Method { name: "publishSelectedSocialItems"; type: "bool"; Parameter { name: "plan"; type: "QVariantMap" } }
         Method { name: "batchVideoRemovalPending"; type: "bool"; Parameter { name: "videoId"; type: "QString" } }
         Property { name: "batchVideoRemovalBlockedIds"; type: "QVariantList"; read: "batchVideoRemovalBlockedIds"; notify: "batchVideoRemovalChanged"; isReadonly: true }
         Signal { name: "batchVideoRemovalChanged" }
@@ -2128,6 +2137,8 @@ Module {
             Parameter { name: "a1"; type: "QString" }
         }
         Method { name: "refreshDownloadProjectSources" }
+        Method { name: "refreshDownloadProjectSources"; Parameter { name: "mode"; type: "QString" } }
+        Method { name: "selectVisibleDownloadProjectSources"; Parameter { name: "selected"; type: "bool" } }
         Method {
             name: "setDownloadProjectSourceSelected"
             type: "bool"
@@ -2582,6 +2593,7 @@ Module {
         Signal { name: "manualAssemblyChanged" }
         Signal { name: "manualAssemblyFailed"; Parameter { name: "reason"; type: "string" } }
         Property { name: "manualAssemblyBusy"; type: "bool"; isReadonly: true }
+        Property { name: "manualHasRetainedPrefix"; type: "bool"; isReadonly: true }
         Property { name: "previousMainSubtitlesAvailable"; type: "bool"; isReadonly: true }
         Method { name: "openPreviousMainSubtitles" }
         Method { name: "detachManualSourceAudio"; type: "bool"; Parameter { name: "videoId"; type: "string" } Parameter { name: "sourceKey"; type: "string" } Parameter { name: "clipId"; type: "string" } }
@@ -2627,6 +2639,7 @@ Module {
         Method { name: "openExportDestinationFolder"; Parameter { name: "a1"; type: "QString" } }
         Method { name: "openVideoFolder" }
         Signal { name: "batchProcessingRequested"; Parameter { name: "processFirst"; type: "bool" } }
+        Signal { name: "selectedBatchProcessingRequested"; Parameter { name: "videoIds"; type: "QVariantList" } }
         Method { name: "requestBatchProcessing" }
         Method { name: "batchExportSettings"; type: "QVariantMap" }
         Method { name: "chooseBatchExportDestination"; type: "QString" }

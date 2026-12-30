@@ -21,9 +21,13 @@ Rectangle {
     required property string platformPostUrl
     required property bool platformPostUrlVerified
     required property string targetPlatform
+    property bool selectionMode: false
+    property bool selectionAvailable: true
+    property bool bulkSelected: false
 
     signal editRequested()
     signal publishRequested()
+    signal selectionRequested()
 
     readonly property bool hasRemotePost: zernioPostId.length > 0
     readonly property bool published: publishStatus === "published" || publishStatus === "posted"
@@ -53,13 +57,33 @@ Rectangle {
         : publishStatus === "missing" ? qsTr("Thiếu tệp") : ""
 
     implicitHeight: 64
-    color: hoverHandler.hovered ? Theme.surfaceMuted : "transparent"
+    color: bulkSelected ? Theme.surfaceStrong : hoverHandler.hovered ? Theme.surfaceMuted : "transparent"
+
+    TapHandler {
+        enabled: root.selectionMode && root.selectionAvailable
+        onTapped: point => {
+            if (!bulkCheck.contains(bulkCheck.mapFromItem(root, point.position))) {
+                bulkCheck.forceActiveFocus(Qt.MouseFocusReason);
+                root.selectionRequested();
+            }
+        }
+    }
 
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: Theme.space16
         anchors.rightMargin: Theme.space12
         spacing: Theme.space12
+
+        StudioCheckBox {
+            id: bulkCheck
+            objectName: "socialBulkCheck"
+            visible: root.selectionMode
+            enabled: root.selectionAvailable
+            checked: root.bulkSelected
+            Accessible.name: qsTr("Chọn %1").arg(root.fileName)
+            onClicked: root.selectionRequested()
+        }
 
         MediaThumbnail {
             Layout.preferredWidth: 70
@@ -123,7 +147,7 @@ Rectangle {
         }
 
         StudioIconButton {
-            visible: root.publishError.length > 0 && !root.needsVerification
+            visible: !root.selectionMode && root.publishError.length > 0 && !root.needsVerification
             iconName: "info"
             toolTipText: qsTr("Xem chi tiết lỗi")
             onClicked: AppController.showAppAlert(qsTr("Lỗi đăng bài"), root.publishError, "warning")
@@ -131,6 +155,7 @@ Rectangle {
 
         StudioIconButton {
             objectName: "socialRemoveButton"
+            visible: !root.selectionMode
             iconName: "delete"
             toolTipText: qsTr("Xóa khỏi danh sách (không xóa bài trên mạng xã hội)")
             showToolTip: true
@@ -140,6 +165,7 @@ Rectangle {
 
         StudioButton {
             objectName: "socialPostButton"
+            visible: !root.selectionMode
             text: root.published ? (root.awaitingUrl ? qsTr("Đang hoàn tất") : qsTr("Mở bài đăng"))
                 : root.needsVerification ? qsTr("Xác nhận chưa đăng")
                 : root.publishStatus === "failed" || root.publishStatus === "partial" ? qsTr("Đăng lại") : qsTr("Đăng")
@@ -161,7 +187,7 @@ Rectangle {
             id: moreButton
             objectName: "socialRowMenuButton"
             property bool menuWasOpenOnPress: false
-            visible: true
+            visible: !root.selectionMode
             iconName: "more"
             toolTipText: qsTr("Tùy chọn")
             onPressed: menuWasOpenOnPress = actionMenu.visible

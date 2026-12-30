@@ -14,21 +14,38 @@ ColumnLayout {
     property bool previewEnabled: false
     property bool expanded: false
     readonly property bool hasEffects: entrance !== "none" || exit !== "none"
+    readonly property var entranceChoices: choices(false)
+    readonly property var exitChoices: choices(true)
     signal edited(var patch)
     signal previewRequested(bool ending)
 
     spacing: Theme.space4
 
     function choices(ending) {
+        const basic = qsTr("Nhẹ");
+        const sweep = qsTr("Lướt");
+        const zoom = qsTr("Thu phóng");
+        const rotate = qsTr("Xoay & phối hợp");
+        function option(value, text, category) { return {text, value, category}; }
         return [
             {text: qsTr("Không có"), value: "none"},
-            {text: ending ? qsTr("Mờ dần") : qsTr("Hiện dần"), value: "fade"},
-            {text: qsTr("Nâng nhẹ"), value: "rise"},
-            {text: ending ? qsTr("Trượt sang phải") : qsTr("Trượt từ trái"), value: "drift"},
-            {text: qsTr("Hạ nhẹ"), value: "fall"},
-            {text: ending ? qsTr("Trượt sang trái") : qsTr("Trượt từ phải"), value: "drift_right"},
-            {text: ending ? qsTr("Chéo lên phải") : qsTr("Chéo từ dưới trái"), value: "diagonal"},
-            {text: ending ? qsTr("Chéo lên trái") : qsTr("Chéo từ dưới phải"), value: "diagonal_right"}
+            option("fade", ending ? qsTr("Mờ dần") : qsTr("Hiện dần"), basic),
+            option("rise", qsTr("Nâng nhẹ"), basic),
+            option("drift", ending ? qsTr("Trượt sang phải") : qsTr("Trượt từ trái"), basic),
+            option("fall", qsTr("Hạ nhẹ"), basic),
+            option("drift_right", ending ? qsTr("Trượt sang trái") : qsTr("Trượt từ phải"), basic),
+            option("diagonal", ending ? qsTr("Chéo lên phải") : qsTr("Chéo từ dưới trái"), basic),
+            option("diagonal_right", ending ? qsTr("Chéo lên trái") : qsTr("Chéo từ dưới phải"), basic),
+            option("sweep_left", ending ? qsTr("Lướt sang phải") : qsTr("Lướt từ trái"), sweep),
+            option("sweep_right", ending ? qsTr("Lướt sang trái") : qsTr("Lướt từ phải"), sweep),
+            option("sweep_up", qsTr("Lướt lên"), sweep),
+            option("sweep_down", qsTr("Lướt xuống"), sweep),
+            option("zoom_in", ending ? qsTr("Thu nhỏ dần") : qsTr("Phóng lớn dần"), zoom),
+            option("zoom_out", ending ? qsTr("Phóng ra") : qsTr("Thu về"), zoom),
+            option("pop", ending ? qsTr("Nhún rồi thu") : qsTr("Bật nhẹ"), zoom),
+            option("tilt_left", ending ? qsTr("Nghiêng phải") : qsTr("Từ nghiêng trái"), rotate),
+            option("tilt_right", ending ? qsTr("Nghiêng trái") : qsTr("Từ nghiêng phải"), rotate),
+            option("cinematic", qsTr("Lướt điện ảnh"), rotate)
         ];
     }
 
@@ -47,7 +64,7 @@ ColumnLayout {
             objectName: (root.draftPreview ? "manualTitle" : "manualVisual") + (row.ending ? "Exit" : "Entrance")
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            model: root.choices(row.ending)
+            model: row.ending ? root.exitChoices : root.entranceChoices
             textRole: "text"
             valueRole: "value"
             currentIndex: Math.max(0, model.findIndex(option => option.value === row.selected))

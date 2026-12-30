@@ -356,12 +356,20 @@ def recover_interrupted_posts(project_root: str) -> int:
 
 
 def remove_item(project_root: str, item_id: str) -> dict[str, Any] | None:
+    removed = remove_items(project_root, [item_id])
+    return removed[0] if removed else None
+
+
+def remove_items(project_root: str, item_ids: list[str]) -> list[dict[str, Any]]:
+    ids = set(item_ids)
+    if not ids:
+        return []
     with _STATE_LOCK:
         state = load_state(project_root)
-        removed = next((candidate for candidate in state["items"] if candidate["id"] == item_id), None)
-        if removed is None:
-            return None
-        state["items"] = [candidate for candidate in state["items"] if candidate["id"] != item_id]
+        removed = [candidate for candidate in state["items"] if candidate["id"] in ids]
+        if len(removed) != len(ids):
+            return []
+        state["items"] = [candidate for candidate in state["items"] if candidate["id"] not in ids]
         for order, item in enumerate(state["items"]):
             item["order"] = order
         save_state(project_root, state)

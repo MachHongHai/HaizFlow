@@ -360,30 +360,15 @@ def write_subtitles(document: EditorDocument | None, destination: str | Path) ->
     )
     if not clips:
         return False
-    from haizflow.pipeline.speech_timing import voiced_subtitle_segments
-
-    voice_track = next((track for track in document.tracks if track.track_id == "voice"), None)
-    voice_audible = bool(voice_track and voice_track.visible and not voice_track.muted)
-    voices = {clip.segment_id: clip for clip in document.clips
-              if clip.track_id == "voice" and clip.enabled and not clip.muted}
-    assets = {asset.asset_id: asset.path for asset in document.assets}
-    paths = []
-    for clip in clips:
-        voice = voices.get(clip.segment_id)
-        compatible = bool(voice and " ".join(voice.name.split()) == " ".join(clip.name.split()))
-        paths.append(assets.get(voice.asset_id, "") if voice_audible and compatible else "")
-    segments = voiced_subtitle_segments([
-        {"start": clip.start_ms / 1000, "end": (clip.start_ms + clip.duration_ms) / 1000, "text": clip.name}
-        for clip in clips
-    ], paths)
+    # The editor's subtitle track is the display clock, independent of speech.
     subtitles = [
         srt.Subtitle(
             index=index,
-            start=timedelta(seconds=segment["start"]),
-            end=timedelta(seconds=segment["end"]),
-            content=segment["text"],
+            start=timedelta(milliseconds=clip.start_ms),
+            end=timedelta(milliseconds=clip.start_ms + clip.duration_ms),
+            content=clip.name,
         )
-        for index, segment in enumerate(segments, start=1)
+        for index, clip in enumerate(clips, start=1)
     ]
     Path(destination).write_text(srt.compose(subtitles), encoding="utf-8")
     return True
@@ -797,20 +782,6 @@ def apply_overlays(
                   else f"between(t,{start:.6f},{end:.6f})")
         x_percent = keyframe_expression(clip, "position_x", clip.transform.position_x_percent)
         y_percent = keyframe_expression(clip, "position_y", clip.transform.position_y_percent)
-        phases = title_entrance.windows(clip)
-        gains = []
-        for effect, phase_start, duration_ms, ending in phases:
-            progress = title_entrance.ffmpeg_progress("T", phase_start, duration_ms)
-            alpha = f"(1-{progress})" if ending else progress
-            gains.append(f"{alpha}*{alpha}*(3-2*{alpha})")
-            progress = _escape_expression(title_entrance.ffmpeg_progress("t", phase_start, duration_ms))
-            p = progress if ending else f"(1-{progress})"
-            dx, dy = title_entrance.OFFSETS[effect]
-            sign = -1 if ending else 1
-            if dx:
-                x_percent = f"({x_percent})+({sign * dx})*{p}*{p}"
-            if dy:
-                y_percent = f"({y_percent})+({sign * dy})*{p}*{p}"
         opacity = keyframe_expression(clip, "opacity", clip.transform.opacity_percent)
         scale = keyframe_expression(clip, "scale", clip.transform.scale_x_percent)
         scale_y = (
@@ -819,6 +790,20 @@ def apply_overlays(
             else _number(float(clip.transform.scale_y_percent))
         )
         rotation = keyframe_expression(clip, "rotation", clip.transform.rotation_degrees)
+        phases = title_entrance.windows(clip)
+        gains = []
+        for effect, phase_start, duration_ms, ending in phases:
+            motion = title_entrance.ffmpeg_pose(effect, phase_start, duration_ms, ending=ending)
+            gains.append(motion["alpha"])
+            if "dx" in motion:
+                x_percent = f"({x_percent})+{_escape_expression(motion['dx'])}"
+            if "dy" in motion:
+                y_percent = f"({y_percent})+{_escape_expression(motion['dy'])}"
+            if "scale" in motion:
+                factor = _escape_expression(motion["scale"])
+                scale, scale_y = f"({scale})*{factor}", f"({scale_y})*{factor}"
+            if "angle" in motion:
+                rotation = f"({rotation})+{_escape_expression(motion['angle'])}"
         next_base = f"base{stage + 1}"
         if clip.kind in {"text", "image", "video"}:
             input_index = media_indices.get(clip.clip_id)

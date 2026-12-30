@@ -7,6 +7,8 @@ import "."
 
 Item {
     id: root
+    readonly property alias selectionState: selection
+    Keys.onDeletePressed: event => selection.handleDelete(event)
 
     signal openVideoDetail
     signal requestBatchSettings
@@ -22,6 +24,7 @@ Item {
     property string removalProjectKey: ""
     property string removalVideoName: ""
     property bool removingVideo: false
+    onVisibleChanged: if (!visible) selection.finish()
     readonly property var removalBlockedIds: AppController.batchVideoRemovalBlockedIds
     readonly property bool preparingBatch: (AppController.videoExportJobs || []).some(job =>
         job.status === "preparing" && (AppController.videoExportScope || []).includes(job.videoId))
@@ -47,6 +50,7 @@ Item {
             }
         }
         function onBatchResultsChanged() { root.results = AppController.batchResults(); }
+        function onBatchVideoRemovalChanged() { selection.refresh(); }
     }
 
     function importDrop(drop) {
@@ -126,6 +130,25 @@ Item {
             RowLayout {
                 Layout.alignment: root.narrow ? Qt.AlignLeft : Qt.AlignRight
                 spacing: Theme.space8
+                BulkSelectionBar {
+                    id: selection
+                    visible: queueList.count > 0 || active
+                    sourceModel: AppController.batchVideoModel
+                    refreshOnDataChanged: true
+                    scopeKey: AppController.projectKey
+                    actionsEnabled: !root.removingVideo
+                    idsProvider: () => AppController.removableBatchVideoIds()
+                    removeTitle: qsTr("Xóa %1 video khỏi dự án?")
+                    removeMessage: qsTr("Bản sao trong dự án và kết quả xử lý sẽ bị xóa. Tệp nguồn bên ngoài dự án được giữ nguyên.")
+                    secondaryText: qsTr("Xử lý mục đã chọn…")
+                    secondaryEnabled: selectedIds.length > 0 && !AppController.isBatchRunning
+                        && !AppController.mediaImportBusy && !AppController.videoExportBusy
+                    onSecondaryRequested: ids => AppController.requestSelectedBatchProcessing(selection.scopeKey, ids)
+                    onRemovalConfirmed: (ids, scope) => {
+                        if (AppController.removeBatchVideos(scope, ids))
+                            selection.finish();
+                    }
+                }
                 MediaSourceImportButton {
                     objectName: "batchImportButton"
                     text: qsTr("Thêm video")
@@ -185,6 +208,8 @@ Item {
             }
         }
 
+        BulkSelectionActions { selection: root.selectionState }
+
         Rectangle {
             id: queuePanel
             objectName: "batchQueuePanel"
@@ -229,6 +254,9 @@ Item {
                     required property var model
                     step: String(card.model.step || "")
                     customSettings: root.settingOverrides.some(item => item.videoId === videoId)
+                    selectionMode: selection.active
+                    selectionAvailable: selection.canSelect(videoId)
+                    bulkSelected: selection.includes(videoId)
                     removalEnabled: !root.removingVideo && card.status !== "processing"
                         && !root.removalBlockedIds.includes(card.videoId)
                     onRemovalRequested: {
@@ -240,8 +268,12 @@ Item {
                     width: queueList.cardWidth
                     height: queueList.cardHeight
                     onActivated: {
-                        AppController.selectBatchVideo(index);
-                        root.openVideoDetail();
+                        if (selection.active)
+                            selection.toggle(videoId);
+                        else {
+                            AppController.selectBatchVideo(index);
+                            root.openVideoDetail();
+                        }
                     }
                 }
                 ScrollBar.vertical: ScrollBar {
@@ -345,7 +377,7 @@ Item {
                 spacing: Theme.space8
                 DeferredActionButton {
                     objectName: "batchResumeButton"
-                    visible: !AppController.isBatchRunning && AppController.batchPausedCount > 0
+                    visible: !selection.active && !AppController.isBatchRunning && AppController.batchPausedCount > 0
                     readyText: qsTr("Tiếp tục")
                     variant: "secondary"
                     actionEnabled: !AppController.videoExportBusy && !AppController.mediaImportBusy
@@ -358,7 +390,7 @@ Item {
                 }
                 DeferredActionButton {
                     objectName: "batchProcessButton"
-                    visible: !AppController.isBatchRunning
+                    visible: !selection.active && !AppController.isBatchRunning
                     readyText: AppController.batchPausedCount > 0 || (root.results.succeeded || 0) > 0
                         || (root.results.failed || 0) > 0 ? qsTr("Xử lý lại") : qsTr("Xử lý")
                     iconGlyph: "\uE768"

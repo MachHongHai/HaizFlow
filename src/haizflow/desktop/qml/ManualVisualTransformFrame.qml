@@ -8,6 +8,7 @@ Item {
 
     required property Item coordinateSpace
     required property point centerInCanvas
+    property point positionOffset: Qt.point(0, 0)
     required property real angle
     required property real sizePercent
     signal draftChanged(var patch)
@@ -61,9 +62,9 @@ Item {
             if (!centered && coordinateSpace.width > 0 && coordinateSpace.height > 0) {
                 const delta = (size / Math.max(1, initialSize)) - 1;
                 next.position_x_percent = Math.max(0, Math.min(100,
-                    (initialCenter.x + cornerVector.x * delta) * 100 / coordinateSpace.width));
+                    (initialCenter.x + cornerVector.x * delta) * 100 / coordinateSpace.width - positionOffset.x));
                 next.position_y_percent = Math.max(0, Math.min(100,
-                    (initialCenter.y + cornerVector.y * delta) * 100 / coordinateSpace.height));
+                    (initialCenter.y + cornerVector.y * delta) * 100 / coordinateSpace.height - positionOffset.y));
             }
             patch = next;
         }

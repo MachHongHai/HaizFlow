@@ -7,11 +7,14 @@ import "."
 
 Item {
     id: root
+    readonly property alias selectionState: selection
+    Keys.onDeletePressed: event => selection.handleDelete(event)
 
     property string projectType: "single"
     property var projectModel: null
     signal requestNewProject
     signal openProject(string projectType)
+    onVisibleChanged: if (!visible) selection.finish()
 
     function newProjectLabel() {
         return qsTr("Dự án mới")
@@ -38,6 +41,19 @@ Item {
             Layout.fillWidth: true
             title: root.pageTitle()
 
+            BulkSelectionBar {
+                id: selection
+                scopeKey: root.projectType
+                sourceModel: root.projectModel
+                idsProvider: () => root.projectModel ? root.projectModel.projectKeys() : []
+                removeTitle: qsTr("Xóa %1 dự án?")
+                removeMessage: qsTr("Toàn bộ tệp trong thư mục của các dự án đã chọn sẽ bị xóa.")
+                onRemovalConfirmed: (ids, scope) => {
+                    if (AppController.deleteProjectsByKey(ids))
+                        selection.finish();
+                }
+            }
+
             StudioButton {
                 objectName: "newProjectButton"
                 text: root.newProjectLabel()
@@ -46,6 +62,8 @@ Item {
                 onClicked: root.requestNewProject()
             }
         }
+
+        BulkSelectionActions { selection: root.selectionState }
 
         GridView {
             id: projectGrid
@@ -71,8 +89,12 @@ Item {
                 onRenameRequested: key => AppController.requestProjectRename(key)
                 width: projectGrid.cardWidth
                 height: projectGrid.cardHeight
+                selectionMode: selection.active
+                bulkSelected: selection.includes(projectKey)
                 onActivated: {
-                    if (AppController.selectProjectInMode(index, root.projectType))
+                    if (selection.active)
+                        selection.toggle(projectKey);
+                    else if (AppController.selectProjectInMode(index, root.projectType))
                         root.openProject(root.projectType)
                 }
                 onOpenRequested: {

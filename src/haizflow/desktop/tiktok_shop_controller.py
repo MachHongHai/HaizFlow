@@ -7,27 +7,31 @@ from queue import Empty, SimpleQueue
 from threading import Thread
 
 from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QMessageBox
 
 from haizflow.services import tiktok_shop as shop
 
 _OFFER_DURATION = 6.0
 _PHOTO_DURATION = 3.0
+_LOCAL_OFFER_FILES = ("tiktok-shop-v3.json", "tiktok-shop.json")
+_LOCAL_DIRECTORY_FILES = ("tiktok-products-v3.json", "tiktok-products.json")
+
+
+def _first_preview_file(folder: Path, names: tuple[str, ...]) -> Path | None:
+    return next((path for name in names if (path := folder / name).is_file()), None)
 
 
 def local_preview_catalog(root: Path, *, frozen: bool) -> Path | None:
     if frozen:
         return None
-    path = root / "build" / "tiktok-shop-local" / "tiktok-shop.json"
-    return path if path.is_file() else None
+    return _first_preview_file(root / "build" / "tiktok-shop-local", _LOCAL_OFFER_FILES)
 
 
 def local_preview_directory(catalog: Path | None) -> Path | None:
     if catalog is None:
         return None
-    path = catalog.with_name("tiktok-products.json")
-    return path if path.is_file() else catalog
+    return _first_preview_file(catalog.parent, _LOCAL_DIRECTORY_FILES) or catalog
 
 
 def _read_local(path: Path, limit: int) -> bytes:
@@ -38,12 +42,20 @@ def _read_local(path: Path, limit: int) -> bytes:
     return data
 
 
+def _read_local_catalog(path: Path, *, directory: bool = False) -> dict:
+    raw = _read_local(path, shop.MAX_DIRECTORY_JSON if directory else shop.MAX_JSON)
+    try:
+        return shop.parse_catalog(raw, directory=directory, video_links=True)
+    except ValueError:
+        return shop.parse_catalog(raw, directory=directory)
+
+
 def _load_offer(path: Path, mailbox: SimpleQueue, started: float, preview: Path | None) -> None:
     if preview is None:
         catalog = shop.load_catalog(path, started + 4.0)
     else:
         try:
-            catalog = shop.parse_catalog(_read_local(preview, shop.MAX_JSON))
+            catalog = _read_local_catalog(preview)
         except (OSError, ValueError):
             catalog = None
     products = (catalog["products"] if catalog and catalog["enabled"] else [])
@@ -73,10 +85,8 @@ def _load_directory(path: Path, mailbox: SimpleQueue, started: float, preview: P
     try:
         if preview is None:
             catalog = shop.load_catalog(path, started + 4.0, directory=True)
-        elif preview.name == "tiktok-shop.json":
-            catalog = shop.parse_catalog(_read_local(preview, shop.MAX_JSON))
         else:
-            catalog = shop.parse_catalog(_read_local(preview, shop.MAX_DIRECTORY_JSON), directory=True)
+            catalog = _read_local_catalog(preview, directory=preview.name not in _LOCAL_OFFER_FILES)
     except (OSError, ValueError):
         catalog = None
     if catalog is None:
@@ -139,7 +149,8 @@ class TikTokShopController(QObject):
     @Property("QVariantList", notify=productsChanged)
     def products(self) -> list[dict]:
         # Keep opening links behind the controller; QML requests display text separately.
-        return [{key: row[key] for key in ("name", "description", "image")} for row in self._products]
+        return [{**{key: row[key] for key in ("name", "description", "image")},
+                 "hasVideo": bool(self._video_link(index))} for index, row in enumerate(self._products)]
 
     @Property("QVariantMap", notify=imagesChanged)
     def images(self) -> dict[str, str]:
@@ -226,7 +237,7 @@ class TikTokShopController(QObject):
             return False
         if self._preview_catalog is not None:
             QMessageBox.information(
-                None, "TikTok Shop · Bản xem thử", "Đây là sản phẩm mẫu, không mở liên kết bán hàng."
+                None, "TikTok Shop · Bản xem thử", "Bản xem thử không mở liên kết bán hàng. Bạn vẫn có thể sao chép link."
             )
             return True
         link = self.productLink(index)
@@ -234,3 +245,28 @@ class TikTokShopController(QObject):
             return False
         url = QUrl.fromEncoded(link.encode("ascii"), QUrl.ParsingMode.StrictMode)
         return url.isValid() and QDesktopServices.openUrl(url)
+
+    def _video_link(self, index: int) -> str:
+        if not 0 <= index < len(self._products):
+            return ""
+        link = self._products[index].get("video_url")
+        return link if shop.valid_video_link(link) and link != self.productLink(index) else ""
+
+    @Slot(int, result=bool)
+    def openVideo(self, index: int) -> bool:
+        link = self._video_link(index)
+        if not link:
+            return False
+        if self._preview_catalog is not None:
+            QMessageBox.information(None, "TikTok · Bản xem thử", "Bản xem thử không mở video. Bạn vẫn có thể sao chép link.")
+            return True
+        url = QUrl.fromEncoded(link.encode("ascii"), QUrl.ParsingMode.StrictMode)
+        return url.isValid() and QDesktopServices.openUrl(url)
+
+    @Slot(int, result=bool)
+    def copyVideo(self, index: int) -> bool:
+        link = self._video_link(index)
+        if not link or QGuiApplication.instance() is None:
+            return False
+        QGuiApplication.clipboard().setText(link)
+        return True

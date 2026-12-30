@@ -10,7 +10,10 @@ AppDialog {
 
     property string importMode: "single"
     property string inspectedText: ""
-    readonly property var importer: AppController.urlImporter
+    property var library: null
+    property bool audioOnly: false
+    readonly property var importer: library ? library.urlImporter : AppController.urlImporter
+    readonly property string errorTitle: library ? qsTr("Không thêm được tư liệu") : qsTr("Không nhập được video")
     readonly property bool inspectedLinkMatches: inspectedText.length > 0 && inspectedText === videoUrl.text.trim()
     readonly property bool hasMetadata: inspectedLinkMatches && importer.title.length > 0
     readonly property bool hasStatus: inspectedLinkMatches && importer.status.length > 0
@@ -18,16 +21,16 @@ AppDialog {
     readonly property bool canDownload: importer.state === "ready" || importer.state === "retry"
     readonly property bool failed: importer.state === "error" || importer.state === "retry"
     readonly property string statusText: importer.state === "inspecting" ? qsTr("Đang lấy thông tin video…")
-        : importer.state === "downloading" ? qsTr("Đang tải video…")
-        : importer.state === "importing" ? qsTr("Đang nhập video…")
+        : importer.state === "downloading" ? (audioOnly ? qsTr("Đang tải âm thanh…") : qsTr("Đang tải video…"))
+        : importer.state === "importing" ? (library ? qsTr("Đang thêm vào thư viện…") : qsTr("Đang nhập video…"))
         : importer.state === "cancelling" ? qsTr("Đang dừng tải…")
         : failed && importer.status.indexOf("Douyin did not provide playable video data.") >= 0
             ? I18n.runtimeStatus(importer.status)
-        : failed && importer.status.length > 160 ? qsTr("Không nhập được video. Xem chi tiết lỗi.")
+        : failed && importer.status.length > 160 ? errorTitle
         : I18n.runtimeStatus(importer.status)
 
     title: qsTr("Nhập từ liên kết")
-    subtitle: qsTr("YouTube, TikTok hoặc Douyin")
+    subtitle: library ? qsTr("Thêm video hoặc chỉ lấy âm thanh từ liên kết") : qsTr("YouTube, TikTok hoặc Douyin")
     preferredWidth: 620
     maximumWidth: 660
     maximumHeight: 620
@@ -53,7 +56,16 @@ AppDialog {
     }
 
     Connections {
-        target: AppController
+        target: root.library ? root.importer : null
+
+        function onImportFinished() {
+            if (root.opened)
+                root.close()
+        }
+    }
+
+    Connections {
+        target: root.library ? null : AppController
 
         function onUrlImportFinished() {
             if (root.opened)
@@ -68,6 +80,7 @@ AppDialog {
 
     StudioField {
         id: videoUrl
+        objectName: "urlImportField"
 
         Layout.fillWidth: true
         enabled: !root.importer.busy
@@ -85,6 +98,16 @@ AppDialog {
                 root.inspectLink()
             }
         }
+    }
+
+    SegmentedControl {
+        objectName: "libraryLinkFormat"
+        visible: !!root.library
+        enabled: !root.importer.busy
+        Layout.preferredWidth: 270
+        currentValue: root.audioOnly ? "audio" : "video"
+        options: [{value: "video", label: qsTr("Video")}, {value: "audio", label: qsTr("Chỉ âm thanh")}]
+        onActivated: value => root.audioOnly = value === "audio"
     }
 
     Rectangle {
@@ -180,14 +203,14 @@ AppDialog {
             visible: root.failed
             iconName: "info"
             toolTipText: qsTr("Chi tiết lỗi")
-            onClicked: AppController.showAppAlert(qsTr("Không nhập được video"),
+            onClicked: AppController.showAppAlert(root.errorTitle,
                 I18n.runtimeStatus(root.importer.status), "warning")
         }
     }
 
     UserErrorNotice {
         Layout.fillWidth: true
-        title: qsTr("Không nhập được video")
+        title: root.errorTitle
         details: root.failed ? root.importer.status : ""
     }
     DouyinSessionAction {
@@ -218,16 +241,20 @@ AppDialog {
             }
         },
         StudioButton {
+            objectName: "urlImportPrimary"
             text: root.canDownload && root.inspectedLinkMatches
-                ? (root.importer.state === "retry" ? qsTr("Thử tải lại") : qsTr("Tải và nhập"))
+                ? (root.importer.state === "retry" ? qsTr("Thử tải lại") : root.library ? qsTr("Tải và thêm") : qsTr("Tải và nhập"))
                 : qsTr("Kiểm tra")
             iconName: root.canDownload && root.inspectedLinkMatches ? "download" : "search"
             variant: "primary"
             enabled: !root.importer.busy && videoUrl.text.trim().length > 0 && douyinAction.permitsRequest
             onClicked: {
-                if (root.canDownload && root.inspectedLinkMatches)
-                    AppController.downloadInspectedVideo()
-                else {
+                if (root.canDownload && root.inspectedLinkMatches) {
+                    if (root.library)
+                        root.library.downloadLink(root.audioOnly);
+                    else
+                        AppController.downloadInspectedVideo();
+                } else {
                     root.inspectLink()
                 }
             }

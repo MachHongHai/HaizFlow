@@ -45,8 +45,7 @@ ColumnLayout {
     ]
     readonly property var currentPreset: openingTemplates.concat(basicPresets).find(option => option.key === preset)
         || basicPresets[basicPresets.length - 1]
-    readonly property var entranceOffset: (owner.titleEntranceOffsets || ({}))[previewEnding ? exit : entrance] || [0, 0]
-    readonly property real entranceRemaining: (1 - entrancePreviewProgress) * (1 - entrancePreviewProgress)
+    readonly property var effectMotion: (owner.titleEffectMotion || ({}))[previewEnding ? exit : entrance] || ({})
     readonly property var artworkStyle: ({
         text: message.text, size: size.value, color: titleColor, bold: bold.checked, preset,
         alignment, background_color: backgroundColor, background_opacity: backgroundOpacity.value
@@ -277,13 +276,19 @@ ColumnLayout {
         border.color: Theme.divider
         clip: true
         Item {
-            anchors.fill: parent
+            objectName: "manualTitleEffectPreview"
+            anchors.centerIn: parent
+            width: parent.width
+            height: parent.height
             readonly property real p: root.entrancePreviewProgress
+            readonly property real remaining: (1 - p) ** 2
+            readonly property real direction: root.previewEnding ? -1 : 1
+            anchors.horizontalCenterOffset: Number(root.effectMotion.dx || 0) * remaining * width / 100 * direction
+            anchors.verticalCenterOffset: Number(root.effectMotion.dy || 0) * remaining * height / 100 * direction
             opacity: p * p * (3 - 2 * p)
-            transform: Translate {
-                x: Number(root.entranceOffset[0]) * root.entranceRemaining * root.width / 100 * (root.previewEnding ? -1 : 1)
-                y: Number(root.entranceOffset[1]) * root.entranceRemaining * root.width / 100 * (root.previewEnding ? -1 : 1)
-            }
+            scale: 1 + Number(root.effectMotion.zoom || 0) * remaining
+                + Number(root.effectMotion.overshoot || 0) * 4 * p * (1 - p)
+            rotation: Number(root.effectMotion.angle || 0) * remaining * direction
             Image {
                 objectName: "manualTitleDraftArtwork"
                 anchors.fill: parent

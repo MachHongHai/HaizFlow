@@ -129,22 +129,19 @@ ColumnLayout {
         visible: root.scope === "selection"
         Layout.fillWidth: true
         spacing: Theme.space8
-        RowLayout {
+        SelectionControls {
+            id: selectionControls
+            objectName: "manualVoiceSelectionCount"
             Layout.fillWidth: true
-            Text {
-                objectName: "manualVoiceSelectionCount"
-                Layout.fillWidth: true
-                text: qsTr("Đã chọn %1 / %2 câu").arg(root.selectedIds.length).arg(root.visibleSegments.length)
-                color: Theme.textMuted
-                font.pixelSize: TypeScale.metadata
-                textFormat: Text.PlainText
-            }
+            readonly property var visibleIds: root.visibleSegments.map(item => String(item.segment_id || ""))
+            countText: qsTr("Đã chọn %1 / %2 câu").arg(root.selectedIds.length).arg(visibleIds.length)
+            selectEnabled: visibleIds.length > 0
+            allSelected: visibleIds.length > 0 && visibleIds.every(id => root.selectedIds.includes(id))
+            onSelectRequested: root.selectedIds = allSelected ? [] : visibleIds
             StudioButton {
-                text: qsTr("Chọn tất cả")
-                onClicked: root.selectedIds = root.visibleSegments.map(item => String(item.segment_id || ""))
-            }
-            StudioButton {
+                visible: root.selectedIds.length > 0 && !selectionControls.allSelected
                 text: qsTr("Bỏ chọn")
+                variant: "ghost"
                 onClicked: root.selectedIds = []
             }
         }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
@@ -13,6 +14,7 @@ from haizflow.services.video_download import (
     VideoMetadata,
     cleanup_download_workspace,
     create_download_workspace,
+    download_audio,
     download_video,
     inspect_video_url,
     validate_video_url,
@@ -181,7 +183,11 @@ class VideoUrlImportCoordinator(QObject):
 
         self._start_worker(inspect_link, "video-link-inspection")
 
-    def start_download(self, project_root: str) -> bool:
+    @property
+    def cancellation(self) -> threading.Event:
+        return self._cancel_event
+
+    def start_download(self, project_root: str, *, audio=False, require_audio=True) -> bool:
         if self._state not in {"ready", "retry"} or not self._metadata:
             return False
         error = self._request_guard(self._url) if self._request_guard else ""
@@ -210,12 +216,15 @@ class VideoUrlImportCoordinator(QObject):
 
         def download_link():
             try:
-                path = download_video(
-                    metadata,
-                    workspace,
-                    lambda progress, detail: self._progressResolved.emit(generation, progress, detail),
-                    cancel_event,
-                )
+                def progress(value, detail):
+                    self._progressResolved.emit(generation, value, detail)
+
+                if audio:
+                    path = download_audio(metadata.url, Path(workspace) / "audio.m4a", progress, cancel_event)
+                elif require_audio:
+                    path = download_video(metadata, workspace, progress, cancel_event)
+                else:
+                    path = download_video(metadata, workspace, progress, cancel_event, require_audio=False)
                 if cancel_event.is_set():
                     raise DownloadCancelled("Import cancelled")
                 self._downloadResolved.emit(generation, path, workspace)
@@ -238,11 +247,11 @@ class VideoUrlImportCoordinator(QObject):
         self._status = "Cancelling download"
         self.changed.emit()
 
-    def complete_import(self, success: bool, message: str = "") -> None:
+    def complete_import(self, success: bool, message: str = "", *, cancelled=False, success_status="Video added to project") -> None:
         cleanup_download_workspace(self._workspace)
         self._workspace = ""
-        self._state = "success" if success else "error"
-        self._status = "Video added to project" if success else message
+        self._state = "idle" if cancelled else "success" if success else "error"
+        self._status = "Import cancelled" if cancelled else success_status if success else message
         self.changed.emit()
         if success:
             self.importFinished.emit()

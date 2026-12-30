@@ -854,12 +854,11 @@ def rename_project_by_key(project_key_value: str, new_name: str) -> dict[str, An
         return updated
 
 
-def list_download_project_videos() -> list[dict[str, Any]]:
-    """List importable videos owned by download projects.
+def list_download_project_videos(*, include_audio: bool = False) -> list[dict[str, Any]]:
+    """List owned output files; only the Library opts into audio downloads."""
+    from haizflow.services.source_media import SOURCE_AUDIO_EXTENSIONS
 
-    Only the two video output areas are exposed. Audio downloads, temporary
-    files and project metadata must never appear as processing inputs.
-    """
+    categories = (*DOWNLOAD_VIDEO_CATEGORIES, "audio") if include_audio else DOWNLOAD_VIDEO_CATEGORIES
     items: list[dict[str, Any]] = []
     for record in list_projects():
         if normalize_project_type(record.get("project_type")) != "download":
@@ -867,37 +866,36 @@ def list_download_project_videos() -> list[dict[str, Any]]:
         project_key_value = str(record.get("key") or "")
         project_name = str(record.get("project_name") or "")
         try:
-            downloads_root = Path(project_downloads_dir_for_key(project_key_value)).resolve()
+            downloads_root = Path(project_downloads_dir_for_key(project_key_value))
+            owned_path(downloads_root, downloads_root, allow_root=True)
         except (OSError, ValueError):
             continue
 
-        for category in DOWNLOAD_VIDEO_CATEGORIES:
-            category_root = downloads_root / category
-            if not category_root.is_dir():
-                continue
+        for category in categories:
+            is_audio = category == "audio"
+            extensions = SOURCE_AUDIO_EXTENSIONS if is_audio else DOWNLOAD_VIDEO_EXTENSIONS
             try:
-                candidates = sorted(
-                    category_root.rglob("*"),
-                    key=lambda path: path.stat().st_mtime_ns if path.is_file() else 0,
-                    reverse=True,
-                )
-            except OSError:
+                category_root = owned_path(downloads_root / category, downloads_root)
+                candidates = list(category_root.rglob("*")) if category_root.is_dir() else []
+            except (OSError, ValueError):
                 continue
+            category_items = []
             for path in candidates:
+                relative = path.relative_to(category_root)
+                if path.suffix.lower() not in extensions or any(part.startswith(".") for part in relative.parts):
+                    continue
                 try:
-                    resolved = path.resolve()
-                    relative = resolved.relative_to(category_root.resolve())
-                    if (
-                        not resolved.is_file()
-                        or resolved.suffix.lower() not in DOWNLOAD_VIDEO_EXTENSIONS
-                        or any(part.startswith(".") for part in relative.parts)
-                    ):
-                        continue
+                    resolved = owned_path(path, downloads_root)
                     stat_result = resolved.stat()
+                    if not stat.S_ISREG(stat_result.st_mode) or stat_result.st_size <= 0:
+                        continue
                 except (OSError, ValueError):
                     continue
-                thumb_key = hashlib.sha256(f"{category}/{relative.as_posix()}".encode()).hexdigest()
-                items.append({
+                thumb = ""
+                if not is_audio:
+                    thumb_key = hashlib.sha256(f"{category}/{relative.as_posix()}".encode()).hexdigest()
+                    thumb = str(downloads_root / ".thumbnails" / f"{thumb_key}.jpg")
+                category_items.append({
                     "item_id": f"{project_key_value}:{category}:{relative.as_posix()}",
                     "project_key": project_key_value,
                     "project_name": project_name,
@@ -907,9 +905,28 @@ def list_download_project_videos() -> list[dict[str, Any]]:
                     "file_size": int(stat_result.st_size),
                     "modified_ns": int(stat_result.st_mtime_ns),
                     "thumbnail_root": str(downloads_root),
-                    "thumbnail_path": str(downloads_root / ".thumbnails" / f"{thumb_key}.jpg"),
+                    "thumbnail_path": thumb,
                 })
+            items.extend(sorted(category_items, key=lambda item: item["modified_ns"], reverse=True))
     return items
+
+
+def resolve_library_download(item: dict) -> str:
+    """Recheck the chosen file against its original download workspace."""
+    from haizflow.services.source_media import SOURCE_AUDIO_EXTENSIONS
+
+    category = item.get("category")
+    if category not in (*DOWNLOAD_VIDEO_CATEGORIES, "audio"):
+        raise ValueError("Unsupported download category.")
+    root = Path(project_downloads_dir_for_key(item["project_key"]))
+    category_root = owned_path(root / category, root)
+    path = owned_path(item["file_path"], root)
+    relative = path.relative_to(category_root)
+    extensions = SOURCE_AUDIO_EXTENSIONS if category == "audio" else DOWNLOAD_VIDEO_EXTENSIONS
+    if (any(part.startswith(".") for part in relative.parts)
+            or path.suffix.lower() not in extensions or not path.is_file()):
+        raise ValueError("The downloaded media is unavailable.")
+    return str(path)
 
 
 def touch_project_by_key(project_key_value: str) -> bool:

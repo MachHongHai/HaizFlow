@@ -90,15 +90,17 @@ Item {
                 objectName: "editorOverlay-" + clipId
                 readonly property var transformData: modelData.transform || ({})
                 readonly property var entrancePose: modelData.entrancePose || ({})
+                readonly property real effectScale: Number(entrancePose.scale ?? 1)
+                readonly property point effectOffset: Qt.point(Number(entrancePose.dx ?? 0), Number(entrancePose.dy ?? 0))
                 readonly property bool selected: root.selectedClipIds.indexOf(clipId) >= 0
                 readonly property bool handlesVisible: root.selectedClipIds[0] === clipId && transformable && root.interactive
                     && root.imageEditingEnabled && !root.playing && width > 0 && height > 0
                 property var handleDraft: null
                 readonly property var pose: handleDraft || ({})
                 readonly property real ratioX: Math.max(0.01, Number(
-                    pose.scale_x_percent ?? transformData.scale_x_percent ?? 100) / 100)
+                    pose.scale_x_percent ?? transformData.scale_x_percent ?? 100) / 100) * effectScale
                 readonly property real ratioY: Math.max(0.01, Number(
-                    pose.scale_x_percent ?? transformData.scale_y_percent ?? 100) / 100)
+                    pose.scale_x_percent ?? transformData.scale_y_percent ?? 100) / 100) * effectScale
                 onHandlesVisibleChanged: if (!handlesVisible) handleDraft = null
                 readonly property Item loadedItem: contentLoader.item as Item
                 readonly property real cropLeft: Math.max(0, Math.min(95,
@@ -119,13 +121,14 @@ Item {
                     : Math.max(24, loadedItem ? loadedItem.implicitHeight : 68)
                 x: canvas.width * (hitArea.moved ? hitArea.draftX
                     : Number(pose.position_x_percent ?? transformData.position_x_percent ?? 50)) / 100 - width / 2
-                    + canvas.width * Number(entrancePose.dx ?? 0) / 100
+                    + canvas.width * effectOffset.x / 100
                 y: canvas.height * (hitArea.moved ? hitArea.draftY
                     : Number(pose.position_y_percent ?? transformData.position_y_percent ?? 50)) / 100 - height / 2
-                    + canvas.height * Number(entrancePose.dy ?? 0) / 100
+                    + canvas.height * effectOffset.y / 100
                 z: root.trackDepth(modelData.track_id)
                     + entryIndex / (root.overlays.length + 1)
                 rotation: Number(pose.rotation_degrees ?? transformData.rotation_degrees ?? 0)
+                    + Number(entrancePose.rotation ?? 0)
                 transformOrigin: Item.Center
                 transform: Scale {
                     origin.x: overlay.width / 2
@@ -475,6 +478,7 @@ Item {
                     sourceComponent: ManualVisualTransformFrame {
                         coordinateSpace: canvas
                         centerInCanvas: Qt.point(overlay.x + overlay.width / 2, overlay.y + overlay.height / 2)
+                        positionOffset: overlay.effectOffset
                         angle: Number(overlay.transformData.rotation_degrees ?? 0)
                         sizePercent: Number(overlay.transformData.scale_x_percent ?? 100)
                         onDraftChanged: patch => { overlay.handleDraft = patch; }

@@ -50,23 +50,32 @@ ColumnLayout {
         placeholderText: qsTr("Tìm video")
         accessibleName: placeholderText
     }
-    RowLayout {
+    Text {
         Layout.fillWidth: true
-        Text {
-            Layout.fillWidth: true
-            text: qsTr("%1 / %2 video").arg(root.targetIds.length).arg(root.videos.length)
-            color: Theme.textMuted
-            font.pixelSize: TypeScale.metadata
+        visible: root.scope !== "selection"
+        text: qsTr("%1 / %2 video").arg(root.targetIds.length).arg(root.videos.length)
+        color: Theme.textMuted
+        font.pixelSize: TypeScale.metadata
+    }
+    SelectionControls {
+        id: selectionControls
+        Layout.fillWidth: true
+        visible: root.scope === "selection"
+        countText: qsTr("%1 / %2 video").arg(root.targetIds.length).arg(root.videos.length)
+        readonly property var visibleIds: root.visibleVideos.map(video => video.videoId)
+        allSelected: visibleIds.length > 0 && visibleIds.every(id => root.selectedIds.includes(id))
+        selectEnabled: visibleIds.length > 0
+        selectText: searchField.text.trim().length > 0
+            ? (allSelected ? qsTr("Bỏ chọn kết quả") : qsTr("Chọn kết quả"))
+            : (allSelected ? qsTr("Bỏ chọn tất cả") : qsTr("Chọn tất cả"))
+        onSelectRequested: {
+            const results = new Set(visibleIds);
+            root.selectedIds = allSelected ? root.selectedIds.filter(id => !results.has(id))
+                : [...new Set([...root.selectedIds, ...visibleIds])];
         }
         StudioButton {
-            visible: root.scope === "selection"
-            text: searchField.text.trim().length > 0 ? qsTr("Chọn kết quả") : qsTr("Chọn tất cả")
-            variant: "ghost"
-            enabled: root.visibleVideos.length > 0
-            onClicked: root.selectedIds = [...new Set([...root.selectedIds, ...root.visibleVideos.map(video => video.videoId)])]
-        }
-        StudioButton {
-            visible: root.scope === "selection"
+            visible: root.selectedIds.length > 0 && (!selectionControls.allSelected
+                || root.selectedIds.length !== selectionControls.visibleIds.length)
             text: qsTr("Bỏ chọn")
             variant: "ghost"
             onClicked: root.selectedIds = []

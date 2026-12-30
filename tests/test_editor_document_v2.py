@@ -962,7 +962,7 @@ def test_source_decisions_share_the_same_clock_for_preview_and_export(tmp_path):
     assert "00:00:01,300 --> 00:00:01,700" in text
 
 
-def test_retired_solo_flag_does_not_suppress_voice_aligned_subtitles(tmp_path):
+def test_retired_solo_flag_does_not_suppress_editor_subtitles(tmp_path):
     document = EditorDocument(
         video_id="manual-1",
         sequence=EditorSequence(duration_ms=1000),
@@ -981,10 +981,8 @@ def test_retired_solo_flag_does_not_suppress_voice_aligned_subtitles(tmp_path):
         ],
     )
     output = tmp_path / "subtitles.srt"
-    with patch("haizflow.pipeline.speech_timing.voiced_subtitle_segments") as align:
-        align.side_effect = lambda segments, paths: segments
-        assert write_subtitles(document, output)
-    assert align.call_args.args[1] == ["voice-a.wav"]
+    assert write_subtitles(document, output)
+    assert "00:00:00,000 --> 00:00:00,900" in output.read_text(encoding="utf-8")
 
 
 def test_keyframe_easing_uses_clip_local_time():

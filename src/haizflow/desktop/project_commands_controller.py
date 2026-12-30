@@ -277,6 +277,9 @@ class ProjectCommandsController:
                                                   "warning" if committed else "error")
 
     def remove_batch_video(self, project_key: str, video_id: str) -> bool:
+        return self.remove_batch_videos(project_key, [video_id])
+
+    def _can_remove_batch_video(self, project_key: str, video_id: str) -> bool:
         host = self._host
         video = video_store.get_video(video_id)
         if (project_key != str(host._selected_project_key or "")
@@ -286,47 +289,65 @@ class ProjectCommandsController:
                 or video.status == "processing" or host._processing_queue.contains(video_id)):
             return False
         exports = getattr(host, "_video_exports", None)
-        if exports and video_id in exports.blocked_video_removal_ids():
+        return not exports or video_id not in exports.blocked_video_removal_ids()
+
+    def remove_batch_videos(self, project_key: str, video_ids: list[str]) -> bool:
+        host = self._host
+        ids = tuple(dict.fromkeys(video_ids))
+        if not ids or not all(self._can_remove_batch_video(project_key, video_id) for video_id in ids):
             return False
-        self._video_deletions.add(video_id)
-        host._deleted_video_ids.add(video_id)
+        self._video_deletions.update(ids)
+        host._deleted_video_ids.update(ids)
 
         def remove():
-            try:
-                from haizflow.services import processing_runs
+            for video_id in ids:
+                try:
+                    from haizflow.services import processing_runs
 
-                video_store.validate_video_restart(video_id)
-                processing_runs.forget_restarted(video_id)
-                video_store.delete_video(video_id)
-                self._video_deletion_events.put((project_key, video_id, ""))
-            except Exception as exc:
-                self._video_deletion_events.put((project_key, video_id, str(exc)))
+                    video_store.validate_video_restart(video_id)
+                    processing_runs.forget_restarted(video_id)
+                    video_store.delete_video(video_id)
+                    self._video_deletion_events.put((project_key, video_id, ""))
+                except Exception as exc:
+                    self._video_deletion_events.put((project_key, video_id, str(exc)))
 
-        threading.Thread(target=remove, name="batch-video-delete", daemon=False).start()
+        try:
+            threading.Thread(target=remove, name="batch-video-delete", daemon=False).start()
+        except RuntimeError:
+            self._video_deletions.difference_update(ids)
+            host._deleted_video_ids.difference_update(ids)
+            raise
         return True
 
     def _queue_project_delete(self, project: dict, videos: list) -> bool:
+        return self._queue_project_deletions([(project, videos)])
+
+    def _queue_project_deletions(self, entries: list[tuple[dict, list]]) -> bool:
         host = self._host
         if not hasattr(host, "_background_events_timer"):
-            self._delete_project_files(project, videos, background=False)
-            self._finish_project_delete(project, videos)
+            for project, videos in entries:
+                self._delete_project_files(project, videos, background=False)
+                self._finish_project_delete(project, videos)
             return True
 
         def remove():
-            try:
-                self._delete_project_files(project, videos, background=True)
-                self._deletion_events.put(("done", project, videos, ""))
-            except Exception as exc:
-                self._deletion_events.put(("error", project, videos, str(exc)))
+            for project, videos in entries:
+                try:
+                    self._delete_project_files(project, videos, background=True)
+                    self._deletion_events.put(("done", project, videos, ""))
+                except Exception as exc:
+                    self._deletion_events.put(("error", project, videos, str(exc)))
 
         worker = threading.Thread(target=remove, name="project-delete", daemon=True)
-        self._deletions[project["key"]] = worker
-        host._deleted_video_ids.update(video.video_id for video in videos)
+        for project, videos in entries:
+            self._deletions[project["key"]] = worker
+            host._deleted_video_ids.update(video.video_id for video in videos)
         try:
             worker.start()
         except Exception:
-            self._deletions.pop(project["key"], None)
-            host._deleted_video_ids.difference_update(video.video_id for video in videos)
+            for project, videos in entries:
+                self._deletions.pop(project["key"], None)
+                host._deleted_video_ids.difference_update(video.video_id for video in videos)
             raise
         return True
 
@@ -2122,34 +2143,10 @@ class ProjectCommandsController:
         activity timestamp and can re-sort the proxy model before the command
         finishes. Resolve the project once, then operate on its stable key.
         """
-        host = self._host
         project = dict(project or {})
         project_key = str(project.get("key") or "")
         project_name = str(project.get("project_name") or "")
-        project_type = str(project.get("project_type") or "single")
-        if not project_key or self.is_deleting(project_key):
-            return False
-        assembly = getattr(host, "_main_assembly", None)
-        if assembly is not None and assembly.project_key == project_key:
-            host.appAlertRequested.emit(
-                "Không thể xóa dự án",
-                "Hãy hủy hoặc chờ chuẩn bị bản ghép hoàn tất.",
-                "info",
-            )
-            return False
-        if project_type == "download" and host._media_downloader.has_project_work(project_key):
-            host.appAlertRequested.emit(
-                "Không thể xóa dự án",
-                "Hãy hủy hoặc chờ các tác vụ tải xuống hoàn tất.",
-                "info",
-            )
-            return False
-        if project_type == "publish" and host._tiktok_publisher.has_project_work(project_key):
-            host.appAlertRequested.emit(
-                "Không thể xóa dự án",
-                "Hãy chờ tác vụ đăng hoặc nhập video hoàn tất.",
-                "info",
-            )
+        if not self._project_can_be_deleted(project):
             return False
 
         project_videos = self._project_videos_for_delete(project)
@@ -2163,13 +2160,65 @@ class ProjectCommandsController:
                 f"Xóa dự án '{project_name}' và toàn bộ tệp trong thư mục dự án?{suffix}",
             ) != QMessageBox.StandardButton.Yes:
                 return False
+            if not self._project_can_be_deleted(project):
+                return False
             queued = self._delete_confirmed_project(project, project_videos)
             return queued
         finally:
             if not queued or not self.is_deleting(project_key):
                 self._deletion_dialog_state("finished")
 
+    def _project_can_be_deleted(self, project: dict, *, notify: bool = True) -> bool:
+        host = self._host
+        key, kind = project.get("key"), project.get("project_type")
+        if not key or self.is_deleting(key):
+            return False
+        assembly = getattr(host, "_main_assembly", None)
+        message = ""
+        if assembly is not None and assembly.project_key == key:
+            message = "Hãy hủy hoặc chờ chuẩn bị bản ghép hoàn tất."
+        elif kind == "download" and host._media_downloader.has_project_work(key):
+            message = "Hãy hủy hoặc chờ các tác vụ tải xuống hoàn tất."
+        elif kind == "publish" and host._tiktok_publisher.has_project_work(key):
+            message = "Hãy chờ tác vụ đăng hoặc nhập video hoàn tất."
+        if notify and message:
+            host.appAlertRequested.emit("Không thể xóa dự án", message, "info")
+        return not message
+
+    def delete_confirmed_projects(self, projects: list[dict]) -> bool:
+        host = self._host
+        entries = [(project, self._project_videos_for_delete(project)) for project in projects]
+        if not entries:
+            return False
+        if any(not self._project_can_be_deleted(project, notify=False)
+               or any(video.status == "processing" or host._processing_queue.contains(video.video_id)
+                      for video in videos)
+               for project, videos in entries):
+            vi = getattr(host, "_settings_language", "vi") == "vi"
+            host.appAlertRequested.emit(
+                "Chưa thể xóa các dự án" if vi else "Cannot delete projects yet",
+                "Bỏ chọn dự án đang có tác vụ, hoặc chờ tác vụ kết thúc rồi thử lại." if vi
+                else "Deselect projects with active tasks, or wait for those tasks to finish and try again.",
+                "info",
+            )
+            return False
+        try:
+            if not all(self._prepare_project_delete(project, videos) for project, videos in entries):
+                return False
+            return self._queue_project_deletions(entries)
+        except Exception as exc:
+            host.appAlertRequested.emit("Xóa dự án thất bại", str(exc), "error")
+            return False
+
     def _delete_confirmed_project(self, project: dict, project_videos: list) -> bool:
+        try:
+            return (self._prepare_project_delete(project, project_videos)
+                    and self._queue_project_delete(project, project_videos))
+        except Exception as exc:
+            self._host.appAlertRequested.emit("Xóa dự án thất bại", str(exc), "error")
+            return False
+
+    def _prepare_project_delete(self, project: dict, project_videos: list) -> bool:
         host = self._host
         project_key = project["key"]
         if not self._stop_project_processing(project_videos):
@@ -2192,9 +2241,5 @@ class ProjectCommandsController:
         for session_id, target in tuple(host._channel_import_targets.items()):
             if target.get("project_key") == project_key:
                 host._channel_import_targets.pop(session_id, None)
-        try:
-            self._release_project_preview(project_key, project_videos)
-            return self._queue_project_delete(project, project_videos)
-        except Exception as exc:
-            host.appAlertRequested.emit("Xóa dự án thất bại", str(exc), "error")
-            return False
+        self._release_project_preview(project_key, project_videos)
+        return True

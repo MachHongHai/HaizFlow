@@ -1,7 +1,6 @@
 """One audio owner: stream an untouched source, mix PCM only when needed."""
 from __future__ import annotations
 
-import bisect
 import hashlib
 import json
 import logging
@@ -26,6 +25,7 @@ from haizflow.config import TMP_DIR
 from haizflow.core.audio_automation import apply_fades, gain_curve
 from haizflow.core.audio_ducking import envelope as ducking_envelope
 from haizflow.core.interval_index import IntervalIndex
+from haizflow.services import manual_voice_timing
 from haizflow.services.subtitle_identity import voice_source_indices
 from haizflow.utils.ffmpeg import _binary
 
@@ -46,6 +46,15 @@ def voice_segment_is_compatible(current_segment, source_segment, multiple_speake
     current_id = str(current_segment.get("segment_id") or current_segment.get("id") or "")
     source_id = str(source_segment.get("segment_id") or source_segment.get("id") or "")
     return not (current_id and source_id and current_id != source_id)
+
+
+def _voice_pcm_window(raw_ms, slot_ms, stretch):
+    from haizflow.pipeline.audio_timeline import _atempo_filters
+    from haizflow.pipeline.speech_timing import fitted_speech_duration_ms
+
+    target = max(1, fitted_speech_duration_ms(raw_ms, slot_ms, stretch=stretch))
+    filters = _atempo_filters(raw_ms / target) if raw_ms > slot_ms or (stretch and raw_ms != target) else ""
+    return target, f"{filters},apad" if stretch and filters else filters
 
 
 class IndexedAudioTracks(list):
@@ -417,7 +426,8 @@ class ManualPreviewAudioController(QObject):
     def _pcm_cache_path(self, key):
         if self._pcm_cache_directory is None:
             return None
-        digest = hashlib.sha256(json.dumps((key, "pcm-stereo-48k-fit-v1"), default=str).encode()).hexdigest()
+        version = "pcm-stereo-48k-stretch-v2" if key[-1] else "pcm-stereo-48k-fit-v1"
+        digest = hashlib.sha256(json.dumps((key, version), default=str).encode()).hexdigest()
         return self._pcm_cache_directory / f"{digest}.pcm"
 
     def _cached_pcm(self, key, generation, legacy_key=None):
@@ -464,21 +474,16 @@ class ManualPreviewAudioController(QObject):
         cache_path = self._pcm_cache_path(key)
         command = [_binary("ffmpeg"), "-v", "error", "-threads", "2", "-i", str(path), "-vn"]
         if duration is not None:
-            from haizflow.pipeline.audio_timeline import _atempo_filters, trim_silence
+            from haizflow.pipeline.audio_timeline import trim_silence
             from haizflow.utils.audio import AudioSegment
             audio = trim_silence(AudioSegment.from_file(path))
-            # Match export: compress only an overrun. A shorter narration must
-            # end naturally and leave the remainder of its slot silent.
-            from haizflow.pipeline.speech_timing import fitted_speech_duration_ms
-
-            target = max(1, fitted_speech_duration_ms(len(audio), duration))
-            speed = len(audio) / target
+            target, filters = _voice_pcm_window(len(audio), duration, fit)
             with tempfile.TemporaryDirectory(prefix="haizflow-preview-voice-", dir=TMP_DIR) as work:
                 source = Path(work) / "voice.wav"
                 audio.export(source, format="wav").close()
                 command = [_binary("ffmpeg"), "-v", "error", "-threads", "2", "-i", str(source)]
-                if len(audio) > duration:
-                    command += ["-af", _atempo_filters(speed)]
+                if filters:
+                    command += ["-af", filters]
                 command += ["-t", str(target / 1000), "-ac", "2", "-ar", str(RATE), "-f", "s16le", "-"]
                 samples = self._decode_to_pcm(command, generation, cache_path)
         else:
@@ -524,24 +529,22 @@ class ManualPreviewAudioController(QObject):
         return {request: ready[key] for request, key in keyed_requests if key in ready}
 
     def _decode_voice_batch(self, batch, generation):
-        from haizflow.pipeline.audio_timeline import _atempo_filters, trim_silence
-        from haizflow.pipeline.speech_timing import fitted_speech_duration_ms
+        from haizflow.pipeline.audio_timeline import trim_silence
         from haizflow.utils.audio import AudioSegment
 
         with tempfile.TemporaryDirectory(prefix="voice-batch-", dir=self._pcm_directory.name) as work:
             command = [_binary("ffmpeg"), "-v", "error", "-y",
                        "-filter_threads", "1", "-filter_complex_threads", "1"]
             outputs = []
-            for index, (path, duration, _fit, _signature, key) in enumerate(batch):
+            for index, (path, duration, fit, _signature, key) in enumerate(batch):
                 if self._closed or generation != self._generation:
                     raise CancelledError()
                 audio = trim_silence(AudioSegment.from_file(path))
-                target = max(1, fitted_speech_duration_ms(len(audio), duration))
+                target, filters = _voice_pcm_window(len(audio), duration, fit)
                 source = Path(work) / f"{index}.wav"
                 audio.export(source, format="wav").close()
                 command += ["-threads", "2", "-i", str(source)]
-                outputs.append((Path(work) / f"{index}.pcm", key, target,
-                                _atempo_filters(len(audio) / target) if len(audio) > duration else ""))
+                outputs.append((Path(work) / f"{index}.pcm", key, target, filters))
             for index, (output, _key, target, filters) in enumerate(outputs):
                 command += ["-map", f"{index}:a:0"]
                 if filters:
@@ -757,6 +760,8 @@ class ManualPreviewAudioController(QObject):
                     for clip in audio_clips
                 ],
                 "assets": {name: file_identity(path) for name, path in asset_inputs.items()},
+                "voice_timing_overrides": [(clip.clip_id, bool(clip.metadata.get(manual_voice_timing.STRETCH)))
+                                           for clip in audio_clips if clip.metadata.get(manual_voice_timing.DETACHED)],
                 **({"volume_points": volume_points} if volume_points else {}),
                 "ducked_clips": [clip.clip_id for clip in audio_clips if clip.metadata.get("duck_with_voice")],
                 **({"primary_mute_windows": source_mute_windows} if source_mute_windows else {}),
@@ -934,7 +939,9 @@ class ManualPreviewAudioController(QObject):
                     if clip.track_id == "voice" and clip.segment_id
                 } if document else {}
                 source_indices = voice_source_indices(video.video_id, segments, source_segments)
-                voice_starts = sorted({clip.start_ms for clip in voice_by_segment.values() if clip.enabled})
+                voice_starts = sorted({clip.start_ms for clip in voice_by_segment.values() if clip.enabled and not clip.muted})
+                if document is None:
+                    voice_starts = sorted({round(float(segment["start"]) * 1000) for segment in segments})
                 video_end = (document.sequence.duration_ms if document
                              else int(max((s["end"] for s in segments), default=0) * 1000))
                 voice_plans = []
@@ -955,14 +962,10 @@ class ManualPreviewAudioController(QObject):
                     clip_path = str(clip_outputs.get(f"clip_{source_index + 1}") or "")
                     if not clip_path:
                         continue
-                    from haizflow.pipeline.audio_timeline import _segment_slot_end_ms
-                    start = voice_clip.start_ms if voice_clip else int(segment["start"] * 1000)
-                    end = start + (voice_clip.duration_ms if voice_clip else int(
+                    start = voice_clip.start_ms if voice_clip else round(segment["start"] * 1000)
+                    end = start + (voice_clip.duration_ms if voice_clip else round(
                         (segment["end"] - segment["start"]) * 1000))
-                    next_index = bisect.bisect_right(voice_starts, start)
-                    next_start = voice_starts[next_index] if next_index < len(voice_starts) else video_end
-                    duration = _segment_slot_end_ms(start, end, next_start, video_end,
-                                                   is_last=next_start >= video_end) - start
+                    duration = manual_voice_timing.slot_end_ms(start, end, voice_starts, video_end) - start
                     if duration <= 0:
                         continue
                     baseline = max(1, int(video.tts_volume or 100))
@@ -974,7 +977,7 @@ class ManualPreviewAudioController(QObject):
                         "fade_in_frames": int((voice_clip.fade_in_ms if voice_clip else 0) * RATE / 1000),
                         "fade_out_frames": int((voice_clip.fade_out_ms if voice_clip else 0) * RATE / 1000)}
                     voice_plans.append((index, track, (clip_path, duration,
-                                                      bool(segment.get("fit_voice_to_timing")), signature)))
+                                                      manual_voice_timing.stretches(voice_clip, segment), signature)))
                 for batch_start in range(0, len(voice_plans), 8):
                     batch = voice_plans[batch_start:batch_start + 8]
                     prepared = self._prefetch_voice_pcm([request for _index, _track, request in batch], generation)

@@ -8,8 +8,12 @@ Rectangle {
     required property string name
     required property string description
     required property string productLink
+    required property var catalog
+    required property int productIndex
+    property bool hasVideo: false
     property url photoSource
     signal openRequested
+    signal videoOpenFinished(bool success)
     signal actionFocused
 
     radius: Theme.radius
@@ -79,6 +83,15 @@ Rectangle {
             Accessible.name: qsTr("Xem %1 trên TikTok Shop").arg(root.name)
             onClicked: root.openRequested()
             onActiveFocusChanged: if (activeFocus) root.actionFocused()
+        }
+
+        ShopProductVideoActions {
+            Layout.fillWidth: true
+            catalog: root.catalog
+            productIndex: root.productIndex
+            hasVideo: root.hasVideo
+            onOpenFinished: success => root.videoOpenFinished(success)
+            onActionFocused: root.actionFocused()
         }
     }
 }

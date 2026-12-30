@@ -35,6 +35,12 @@ def _root() -> Path:
     return owned_path(LIBRARY_ROOT, LIBRARY_ROOT, allow_root=True)
 
 
+def download_root() -> Path:
+    root = _root()
+    owned_path(root / ".downloads", root)
+    return root
+
+
 def _media_kind(extension: str) -> str:
     return next((kind for kind, values in EXTENSIONS.items() if extension in values), "")
 
@@ -168,7 +174,7 @@ def _inspect(path, kind, thumbnail, cancel):
     return round(duration * 1000)
 
 
-def add_file(filename, cancel) -> tuple[str, bool]:
+def add_file(filename, cancel, *, display_title="") -> tuple[str, bool]:
     """Copy off the UI thread and publish only complete media and metadata."""
     source = Path(filename)
     suffix = source.suffix.casefold()
@@ -181,7 +187,7 @@ def add_file(filename, cancel) -> tuple[str, bool]:
         folder = Path(work) / "item"
         content = folder / "content"
         content.mkdir(parents=True)
-        name = source.name[:255]
+        name = _media_filename(str(display_title)[:200] + suffix, suffix) if display_title else source.name[:255]
         target = content / _media_filename(name, suffix)
         digest = hashlib.sha256(kind.encode("ascii") + b"\0")
         with source.open("rb") as reader, target.open("xb") as writer:

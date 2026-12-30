@@ -7,6 +7,8 @@ import "."
 
 Item {
     id: root
+    readonly property alias selectionState: selection
+    Keys.onDeletePressed: event => selection.handleDelete(event)
 
     property var projectModel: null
     property string pageTitle: qsTr("Dự án")
@@ -39,6 +41,7 @@ Item {
         if (visible)
             syncFilters();
         else {
+            selection.finish();
             searchField.deselect();
             searchField.focus = false;
         }
@@ -67,6 +70,18 @@ Item {
         PageHeader {
             Layout.fillWidth: true
             title: root.pageTitle
+
+            BulkSelectionBar {
+                id: selection
+                sourceModel: root.projectModel
+                idsProvider: () => root.projectModel ? root.projectModel.projectKeys() : []
+                removeTitle: qsTr("Xóa %1 dự án?")
+                removeMessage: qsTr("Toàn bộ tệp trong thư mục của các dự án đã chọn sẽ bị xóa.")
+                onRemovalConfirmed: (ids, scope) => {
+                    if (AppController.deleteProjectsByKey(ids))
+                        selection.finish();
+                }
+            }
 
             StudioButton {
                 id: newProjectButton
@@ -132,6 +147,8 @@ Item {
             }
         }
 
+        BulkSelectionActions { selection: root.selectionState }
+
         GridView {
             id: projectGrid
             readonly property int columnCount: Math.max(1, Math.floor((width + Theme.space20) / (224 + Theme.space20)))
@@ -152,7 +169,14 @@ Item {
             delegate: ProjectCard {
                 width: projectGrid.cardWidth
                 height: projectGrid.cardHeight
-                onActivated: root.openProject(index, projectType)
+                selectionMode: selection.active
+                bulkSelected: selection.includes(projectKey)
+                onActivated: {
+                    if (selection.active)
+                        selection.toggle(projectKey);
+                    else
+                        root.openProject(index, projectType);
+                }
                 onOpenRequested: root.openProject(index, projectType)
                 onProjectFolderRequested: {
                     if (AppController.selectProjectFromBrowser(index))

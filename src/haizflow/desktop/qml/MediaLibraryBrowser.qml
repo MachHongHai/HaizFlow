@@ -16,6 +16,8 @@ ColumnLayout {
     property string selectedId: ""
     property bool manage: false
     property bool removalAllowed: true
+    property BulkSelectionBar bulkMode: null
+    readonly property bool selectionActive: !!bulkMode && bulkMode.active
     readonly property var shown: (library.items || []).filter(item => {
         const eligible = root.usage === "all" || item.kind === root.usage
             || (root.usage === "source" && item.kind !== "image")
@@ -42,6 +44,8 @@ ColumnLayout {
     }
 
     function reset() {
+        if (root.bulkMode)
+            root.bulkMode.finish();
         category = "all";
         selectedId = "";
         search.clear();
@@ -69,7 +73,7 @@ ColumnLayout {
             onActivated: value => { root.category = value; }
         }
         Text {
-            visible: root.manage && root.width >= 610
+            visible: root.manage && !root.selectionActive && root.width >= 610
             text: qsTr("%1 tệp").arg(root.shown.length)
             color: Theme.textMuted
             font.family: Theme.fontFamily
@@ -98,6 +102,8 @@ ColumnLayout {
         }
     }
 
+    BulkSelectionActions { selection: root.bulkMode }
+
     RowLayout {
         id: workspace
         Layout.fillWidth: true
@@ -125,7 +131,7 @@ ColumnLayout {
                 clip: true
                 keyNavigationEnabled: true
                 onCurrentIndexChanged: {
-                    if (activeFocus && currentIndex >= 0 && currentIndex < root.shown.length)
+                    if (!root.selectionActive && activeFocus && currentIndex >= 0 && currentIndex < root.shown.length)
                         root.selectedId = root.shown[currentIndex].id;
                 }
                 ScrollBar.vertical: ScrollBar {}
@@ -137,13 +143,19 @@ ColumnLayout {
                     width: list.cellWidth - Theme.space8
                     height: list.cellHeight - Theme.space8
                     padding: Theme.space4
-                    highlighted: root.selectedId === modelData.id
+                    highlighted: root.selectionActive ? root.bulkMode.includes(modelData.id) : root.selectedId === modelData.id
+                    Accessible.role: root.selectionActive ? Accessible.CheckBox : Accessible.ListItem
                     Accessible.selected: highlighted
+                    Accessible.checked: root.selectionActive && highlighted
                     Accessible.name: modelData.name
                     Accessible.description: root.kindLabel(modelData.kind)
                     onClicked: {
                         list.currentIndex = index;
-                        root.selectedId = modelData.id;
+                        if (root.selectionActive) {
+                            row.forceActiveFocus(Qt.MouseFocusReason);
+                            root.bulkMode.toggle(modelData.id);
+                        } else
+                            root.selectedId = modelData.id;
                     }
                     background: Rectangle {
                         radius: Theme.radiusSmall
@@ -177,7 +189,7 @@ ColumnLayout {
                                 iconSize: Theme.iconSmall
                             }
                             Rectangle {
-                                visible: row.highlighted
+                                visible: !root.selectionActive && row.highlighted
                                 anchors.top: parent.top
                                 anchors.right: parent.right
                                 anchors.margins: Theme.space4
@@ -192,6 +204,13 @@ ColumnLayout {
                                     iconSize: Theme.iconSmall
                                     Accessible.ignored: true
                                 }
+                            }
+                            BulkSelectionMark {
+                                anchors.top: parent.top
+                                anchors.right: parent.right
+                                anchors.margins: Theme.space4
+                                visible: root.selectionActive
+                                selected: row.highlighted
                             }
                             Rectangle {
                                 visible: Number(row.modelData.durationMs || 0) > 0
@@ -244,7 +263,8 @@ ColumnLayout {
                 width: Math.min(340, parent.width - Theme.space32)
                 visible: root.shown.length === 0
                 text: root.library.state === "loading" ? qsTr("Đang mở thư viện…") : root.query || root.category !== "all"
-                    ? qsTr("Không tìm thấy tệp phù hợp") : qsTr("Chưa có tệp phù hợp. Bấm Thêm tệp để bắt đầu.")
+                    ? qsTr("Không tìm thấy tệp phù hợp") : root.manage
+                        ? qsTr("Chưa có tư liệu. Bấm Thêm để bắt đầu.") : qsTr("Chưa có tệp phù hợp. Bấm Thêm tệp để bắt đầu.")
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
@@ -264,7 +284,7 @@ ColumnLayout {
             headerActions: [
                 StudioIconButton {
                     objectName: "libraryRemoveFile"
-                    visible: root.manage && !!root.selected.id
+                    visible: root.manage && !root.selectionActive && !!root.selected.id
                     enabled: root.removalAllowed && !root.library.state
                     iconName: "delete"
                     tone: "danger"

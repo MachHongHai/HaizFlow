@@ -1771,15 +1771,16 @@ ManualTitleInspector {
         effect.activated.emit(2)
         self.assertEqual(dialog.property("entrance"), "rise")
         ending = window.findChild(QQuickItem, "manualTitleExit")
-        ending.activated.emit(7)
-        self.assertEqual(dialog.property("exit"), "diagonal_right")
+        options = ending.property("model")
+        ending.activated.emit(next(i for i, entry in enumerate(options) if entry["value"] == "cinematic"))
+        self.assertEqual(dialog.property("exit"), "cinematic")
         button.clicked.emit()
         QTest.qWait(200)
         self.assertEqual(backend.property("titleText"), "Phần 2")
         self.assertEqual(backend.property("titleStart"), 400)
         self.assertEqual(backend.property("titlePreset"), "cinema")
         self.assertEqual(backend.property("titleEntrance"), "rise")
-        self.assertEqual(backend.property("titleExit"), "diagonal_right")
+        self.assertEqual(backend.property("titleExit"), "cinematic")
         self.assertFalse(dialog.property("visible"))
 
     def test_existing_title_applies_only_changed_fields_without_save_button(self):
@@ -1819,6 +1820,32 @@ ManualTitleInspector {
         QTest.qWait(320)
         self.assertEqual(backend.property("edits").toVariant()[-1], {"text": "Phần 2"})
 
+    def test_title_draft_uses_catalog_rotation_and_scale(self):
+        window = self.create_window('''
+QtObject {
+    id: backend
+    function manualTitleSettings(id) {
+        return {videoId: "manual", sourceKey: "current", durationMs: 3000,
+                titleEffectMotion: {cinematic: {dy: 5, zoom: -0.17}, tilt_left: {dx: -3, angle: -28}}};
+    }
+}
+ManualTitleInspector {
+    width: 300
+    controller: backend
+    request: ({sourceKey: "current", clipId: "", startMs: 0, endMs: 2000})
+}
+''')
+        inspector = window.findChild(QQuickItem, "manualTitleInspector")
+        art = window.findChild(QQuickItem, "manualTitleEffectPreview")
+        inspector.setProperty("entrance", "cinematic")
+        inspector.setProperty("entrancePreviewProgress", .5)
+        self.assertAlmostEqual(art.scale(), 1 - .17 * .25)
+        self.assertAlmostEqual(art.opacity(), .5)
+        inspector.setProperty("exit", "tilt_left")
+        inspector.setProperty("previewEnding", True)
+        self.assertAlmostEqual(art.rotation(), 7)
+        self.assertAlmostEqual(art.scale(), 1)
+
     def test_manual_title_rows_are_separate_and_visual_effect_controls_are_scoped(self):
         window = self.create_window('''
 property var patch: ({})
@@ -1853,8 +1880,11 @@ ManualImageInspector {
         outside = window.findChild(QQuickItem, "manualVisualExit")
         self.assertEqual(inside.property("currentValue"), "rise")
         self.assertEqual(outside.property("currentValue"), "fall")
-        outside.activated.emit(6)
-        self.assertEqual(window.property("patch").toVariant(), {"exit": "diagonal"})
+        options = outside.property("model")
+        self.assertEqual({entry["value"] for entry in options},
+                         {entry["value"] for entry in inside.property("model")})
+        outside.activated.emit(next(i for i, entry in enumerate(options) if entry["value"] == "pop"))
+        self.assertEqual(window.property("patch").toVariant(), {"exit": "pop"})
         self.assertEqual(inside.property("currentValue"), "rise")
 
     def test_title_opening_gallery_displays_art_and_keeps_custom_episode_text(self):
@@ -1940,6 +1970,13 @@ ManualSelectionPanel {
         self.assertEqual(sections.property("currentValue"), "tall")
         choose(visual(window.contentItem(), "manualTitlePreset-portrait_seal"))
         self.assertEqual(dialog.property("preset"), "portrait_seal")
+        self.assertEqual(message.property("text"), "Phần 2")
+        layered = visual(window.contentItem(), "manualTitlePreset-layered_archive")
+        self.assertEqual(layered.property("preset")["label"], "Hồ sơ phim")
+        layered.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Space)
+        QTest.qWait(140)
+        self.assertEqual(dialog.property("preset"), "layered_archive")
         self.assertEqual(message.property("text"), "Phần 2")
         if directory := os.getenv("HAIZFLOW_UI_PREVIEWS"):
             Path(directory).mkdir(parents=True, exist_ok=True)

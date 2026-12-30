@@ -19,6 +19,7 @@ Flickable {
     property bool canMoveImageBack: false
     property bool canMoveImageFront: false
     property bool canEditTitle: false
+    property bool voiceTimingEditable: false
     property bool titlePortrait: false
     property int playheadMs: 0
     property bool positionEditable: true
@@ -101,6 +102,7 @@ Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: root.audioClip ? Math.max(100, root.height - Theme.space24) : 0
             clipData: root.clipData
+            timingEditable: root.voiceTimingEditable
         }
 
         FormSection {

@@ -215,6 +215,7 @@ class SocialPublishController:
         self._can_post_more = True
         self._auto_continue = False
         self._auto_post_ids: set[str] | None = None
+        self._auto_selection_target: dict | None = None
         self._consent_confirmed = False
         self._oauth_sync_pending = False
         self._oauth_account_ids_before: set[str] = set()
@@ -1844,8 +1845,54 @@ class SocialPublishController:
 
     def publish_all(self) -> bool:
         # Consent covers this selection, not videos imported later.
+        if self.busy:
+            return False
+        self._auto_selection_target = None
         self._auto_post_ids = {item["id"] for item in self._queue_items() if self._waiting_to_publish(item)}
         return self.publish_next(continue_queue=True)
+
+    def _publish_selection_target(self) -> dict:
+        return {
+            "projectKey": self._project_key,
+            "accountId": str(self._state.get("selected_account_id") or ""),
+            "platform": self.selected_platform,
+            "privacy": self.privacy_level,
+            "publishNow": self.publish_now,
+        }
+
+    def publish_selection_plan(self, project_key: str, item_ids: list[str]) -> dict:
+        if not project_key or project_key != self._project_key:
+            return {}
+        ids = set(item_ids)
+        ready = [item["id"] for item in reversed(self._queue_items())
+                 if item["id"] in ids and not self._item_in_flight(item) and self._waiting_to_publish(item)]
+        return {"target": self._publish_selection_target(), "accountName": self.selected_account_name, "itemIds": ready,
+                "skipped": len(ids) - len(ready)}
+
+    def publish_selected(self, plan: dict) -> bool:
+        target = plan.get("target") or {}
+        ids = plan.get("itemIds") or []
+        if (not ids or self.busy or target != self._publish_selection_target()
+                or getattr(self._host, "_selected_project_key", self._project_key) != self._project_key
+                or not target.get("accountId") or not self.api_key_verified or not self.account_ready
+                or not self._ensure_publish_project()):
+            return False
+        # A stale confirmation must not start a different batch, even if some
+        # of the requested items are still eligible.
+        current = self.publish_selection_plan(self._project_key, ids)
+        if current.get("itemIds") != ids:
+            return False
+        first = next(item for item in self._queue_items() if item["id"] == ids[0])
+        self._auto_post_ids = set(ids)
+        self._auto_selection_target = target
+        previous_consent = self._consent_confirmed
+        self._consent_confirmed = True
+        if self._publish_item(first, continue_queue=True):
+            return True
+        self._consent_confirmed = previous_consent
+        self._auto_post_ids = None
+        self._auto_selection_target = None
+        return False
 
     def _continue_owned_queue(self) -> bool:
         if self._busy or self._import_busy or self._cancel.is_set():
@@ -1858,15 +1905,22 @@ class SocialPublishController:
                 return True
             self._sync_model()
         self._emit_changed()
-        # Only the already-confirmed Publish All workflow may continue without
+        # Only an already-confirmed bulk publish may continue without
         # a visible publishing workspace. Never derive its owner from the newly
         # selected Manual/Auto project or from a different screen's row model.
         if not self._auto_continue or self._cancel.is_set():
+            return False
+        if self._auto_selection_target is not None and self._auto_selection_target != self._publish_selection_target():
+            self._auto_continue = False
+            self._auto_selection_target = None
+            self._status = "Publishing settings changed. Review the remaining selection before publishing."
+            self._emit_changed()
             return False
         for item in reversed(self._queue_items()):
             if (self._auto_post_ids is None or item["id"] in self._auto_post_ids) and self._waiting_to_publish(item):
                 return self._publish_item(item, continue_queue=True, background=True)
         self._auto_continue = False
+        self._auto_selection_target = None
         self._status = "No videos are waiting to be published."
         self._emit_changed()
         return False
@@ -2582,8 +2636,36 @@ class SocialPublishController:
             }
         )
 
+    def removable_item_ids(self, project_key: str) -> list[str]:
+        if not project_key or project_key != self._project_key:
+            return []
+        return [item["id"] for item in self._queue_items() if not self._item_in_flight(item)]
+
+    def remove_items(self, project_key: str, item_ids: list[str]) -> bool:
+        if project_key != self._project_key or not self._ensure_publish_project():
+            return False
+        ids = list(dict.fromkeys(item_ids))
+        if not ids or not set(ids).issubset(self.removable_item_ids(project_key)):
+            return False
+        try:
+            removed = tiktok_publish.remove_items(self._project_root, ids)
+        except (OSError, ValueError):
+            vi = getattr(self._host, "_settings_language", "vi") == "vi"
+            self._host.appAlertRequested.emit(
+                "Không thể xóa khỏi danh sách" if vi else "Could not remove items",
+                "Không lưu được thay đổi. Hãy thử lại." if vi else "The changes could not be saved. Try again.",
+                "warning",
+            )
+            return False
+        if not removed:
+            return False
+        self._reload()
+        self._host.refreshVideos()
+        return True
+
     def cancel(self) -> None:
         self._auto_continue = False
+        self._auto_selection_target = None
         self._pending_posts.clear()
         self._sync_model()
         self._cancel.set()

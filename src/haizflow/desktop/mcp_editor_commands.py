@@ -249,8 +249,8 @@ class McpEditorCommands:
         from haizflow.services.manual_titles import INTRO_TEMPLATES, TITLE_BACKGROUNDS
 
         return {"presets": ["plain", *TITLE_BACKGROUNDS, *INTRO_TEMPLATES],
-                "entrance_effects": list(title_entrance.OFFSETS),
-                "exit_effects": list(title_entrance.OFFSETS),
+                "entrance_effects": list(title_entrance.EFFECTS),
+                "exit_effects": list(title_entrance.EFFECTS),
                 "intro_defaults": {key: {"size": row["size"], "color": row["foreground"]}
                                    for key, row in INTRO_TEMPLATES.items()}}
 

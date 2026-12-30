@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 from haizflow.config import RUNTIME_DATA_DIR
+from haizflow.pipeline.layered_title_cards import LAYERED_TEMPLATES, paint_layered_title
 from haizflow.pipeline.render import _watermark_font_path
 from haizflow.pipeline.title_cards import INTRO_TEMPLATES, draw_card
 from haizflow.schemas.editor import EditorTextStyle
@@ -27,6 +28,8 @@ def sprite_key(text: str, style: EditorTextStyle, width: int, height: int, desig
     }
     if design in INTRO_TEMPLATES:
         payload["title_design"] = design
+    if design in LAYERED_TEMPLATES:
+        payload["layered_design_version"] = 1
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()[:32]
@@ -150,6 +153,8 @@ def paint_text_overlay(text: str, style: EditorTextStyle, reference_width: int,
         style.font_weight >= 600,
         style.italic,
     )
+    if design in LAYERED_TEMPLATES:
+        return paint_layered_title(text, style, reference_width, reference_height, design, font_path)
     if decorated and INTRO_TEMPLATES[design].get("group") == "tall":
         return _paint_portrait_card(text, style, reference_width, reference_height, design, font_path)
     font = ImageFont.truetype(str(font_path), max(6, round(style.font_size)))

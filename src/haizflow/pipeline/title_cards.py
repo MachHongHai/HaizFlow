@@ -2,6 +2,8 @@
 
 from PIL import ImageDraw
 
+from haizflow.pipeline.layered_title_cards import LAYERED_TEMPLATES
+
 
 INTRO_TEMPLATES = {
     "chapter_gold": dict(background="#221C27", foreground="#FFF1D6", accent="#DBAB65",
@@ -32,6 +34,7 @@ INTRO_TEMPLATES = {
                           font="Be Vietnam Pro", size=137, y=48, padding=24, radius=5, opacity=98, group="tall"),
     "portrait_index": dict(background="#F6EBDD", foreground="#25342F", accent="#945140",
                            font="Judson", size=145, y=49, padding=23, radius=4, opacity=100, group="tall"),
+    **LAYERED_TEMPLATES,
 }
 
 

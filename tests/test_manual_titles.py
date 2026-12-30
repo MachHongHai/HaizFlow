@@ -1,13 +1,16 @@
 import subprocess
 from base64 import b64decode
 from io import BytesIO
+from math import atan2, degrees, sqrt
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from PIL import Image
 
 from haizflow.core import title_entrance
 from haizflow.desktop.qml_controller import HaizFlowController
+from haizflow.pipeline.layered_title_cards import LAYERED_TEMPLATES, split_title
 from haizflow.pipeline.sequence_compiler import _active_overlays, apply_overlays
 from haizflow.schemas.editor import EditorAsset, EditorClip, EditorDocument, EditorSequence, EditorTextStyle, EditorTrack
 from haizflow.services import editor_documents, manual_images, manual_titles
@@ -94,6 +97,24 @@ def test_short_layer_effect_windows_do_not_overlap():
     assert title_entrance.pose(windows, 233) == {"alpha": .5, "dx": -.525, "dy": -.525}
 
 
+@pytest.mark.parametrize("effect", title_entrance.EFFECTS)
+def test_effect_catalog_round_trips_and_keeps_a_neutral_rest_pose(effect):
+    assert set(get_args(title_entrance.EntranceEffect)) == set(title_entrance.EFFECTS)
+    clip = EditorClip(clip_id="title", kind="text", track_id="titles", start_ms=400, duration_ms=2000)
+    options = title_entrance.LayerEffects(entrance=effect, exit=effect)
+    title_entrance.store(clip, options)
+    reopened = EditorClip.model_validate_json(clip.model_dump_json())
+    assert title_entrance.profile(reopened) == options
+    pose = title_entrance.pose(title_entrance.windows(reopened), 1400)
+    assert (pose["alpha"], pose["dx"], pose["dy"], pose.get("scale", 1), pose.get("rotation", 0)) == (1, 0, 0, 1, 0)
+    entered = title_entrance.sample(effect, 200, 400)
+    exited = title_entrance.sample(effect, 200, 400, ending=True)
+    assert entered["dx"] == -exited["dx"]
+    assert entered["dy"] == -exited["dy"]
+    assert entered.get("rotation", 0) == -exited.get("rotation", 0)
+    assert entered.get("scale", 1) == exited.get("scale", 1)
+
+
 def test_video_effect_edit_is_scoped_and_does_not_modify_trim_or_audio():
     doc = document()
     asset = EditorAsset(asset_id="test-video", kind="video", name="Insert", duration_ms=2400)
@@ -142,8 +163,8 @@ def test_opening_templates_share_artwork_between_panel_and_video(tmp_path, monke
 
     monkeypatch.setattr(text_overlay_sprite, "RUNTIME_DATA_DIR", str(tmp_path))
     collection = manual_titles.template_catalog(True)
-    assert len(collection) == 14
-    assert {item["key"] for item in collection if item["group"] == "chapter"} == {
+    assert len(collection) == 14 + len(LAYERED_TEMPLATES)
+    assert {item["key"] for item in collection if item["group"] == "chapter" and item["key"] not in LAYERED_TEMPLATES} == {
         "chapter_gold", "chapter_book", "chapter_filmstrip", "chapter_poster", "chapter_minimal", "chapter_bold",
     }
     assert len({item["art"] for item in collection}) == len(collection)
@@ -168,6 +189,40 @@ def test_opening_templates_share_artwork_between_panel_and_video(tmp_path, monke
             assert image.getchannel("A").getextrema()[0] == 0
             if option["group"] == "tall":
                 assert image.height > image.width * 1.35
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Phần 2\nGa cuối\nTrước khi trời sáng", ("PHẦN", "02", "Ga cuối", "Trước khi trời sáng")),
+    ("Tập 108: Lá thư\nMột cuộn phim cũ", ("TẬP", "108", "Lá thư", "Một cuộn phim cũ")),
+    ("Chapter 4 — The Archive", ("CHAPTER", "04", "The Archive", "")),
+    ("Tên bộ phim\nMột dòng phụ", ("", "", "Tên bộ phim", "Một dòng phụ")),
+    ("Phần 2 của mùa hè", ("PHẦN", "02", "của mùa hè", "")),
+    ("Tựa đề không có số", ("", "", "Tựa đề không có số", "")),
+])
+def test_layered_titles_split_only_an_explicit_episode_prefix(text, expected):
+    assert split_title(text) == expected
+
+
+@pytest.mark.parametrize("key", LAYERED_TEMPLATES)
+def test_layered_title_content_remains_when_decorations_are_hidden(key):
+    def render(opacity_percent, text):
+        value = manual_titles.draft_preview({
+            "text": text, "preset": key, "size": 148, "color": "#FFFFFF",
+            "background_opacity": opacity_percent, "portrait": True,
+        })
+        return Image.open(BytesIO(b64decode(value.split(",", 1)[1]))).getchannel("A")
+
+    long_caption = "Phần 108\n" + "MộtĐêmỞBênKiaThànhPhố" * 3 + "\nMột dòng phụ có dấu tiếng Việt"
+    full, lettering = (render(alpha, long_caption) for alpha in (100, 0))
+    assert full.size == lettering.size and full.width <= 540 and full.height <= 960
+    left, top, right, bottom = lettering.getbbox()
+    assert 0 < left < right < lettering.width
+    assert 0 < top < bottom < lettering.height
+    def alpha_mass(channel):
+        return sum(level * count for level, count in enumerate(channel.histogram()))
+
+    assert alpha_mass(full) > 3 * alpha_mass(lettering)
+    assert lettering.tobytes() != render(0, "Phần 109\nChuyến tàu khác").tobytes()
 
 
 def test_title_entrance_is_independent_of_style_and_refreshes_legacy_values():
@@ -345,9 +400,103 @@ def test_visual_exit_matches_preview_and_keeps_video_source_trim(tmp_path, monke
         assert measure(.60)[0] / hold[0] == pytest.approx(.5, abs=.14)
 
 
+@pytest.mark.parametrize("kind,enter,leave,offset", [
+    ("text", "zoom_in", "tilt_right", 0),
+    ("image", "sweep_left", "pop", .44),
+    ("video", "cinematic", "tilt_left", 0),
+    ("video", "tilt_right", "zoom_out", .44),
+])
+def test_new_motion_preview_and_export_follow_the_same_geometry(tmp_path, monkeypatch, kind, enter, leave, offset):
+    from haizflow.desktop.manual_editor_document_model import ManualEditorDocumentModel
+    from haizflow.desktop.manual_preview_composition_controller import ManualPreviewCompositionController
+    from haizflow.pipeline import sequence_compiler
+    from haizflow.pipeline.process_registry import clean_video, start_video
+    from haizflow.services import video_store
+
+    monkeypatch.setattr(video_store, "get_video", lambda _: None)
+    monkeypatch.setattr(ManualPreviewCompositionController, "_request_sprite", lambda *_: None)
+    width, height = 320, 300
+    source, output = tmp_path / "source.mp4", tmp_path / "result.mp4"
+    sprite = tmp_path / "reference.png"
+    Image.new("RGBA", (136, 56), "white").save(sprite)
+
+    def render(path, graph):
+        subprocess.run([_binary("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", graph,
+                        "-c:v", "libx264", str(path)], check=True, capture_output=True)
+
+    render(source, f"color=black:s={width}x{height}:r=25:d={1.8 - offset}")
+    project = document(1800)
+    if kind == "text":
+        # Use an asymmetric, known silhouette to measure the rotated sprite.
+        monkeypatch.setattr(sequence_compiler, "render_text_overlay_sprite", lambda *_: {"path": str(sprite)})
+        key = manual_titles.put_title(project, {"text": "Phần 9", "start_ms": 360, "end_ms": 1640})
+    else:
+        media = sprite
+        if kind == "video":
+            media = tmp_path / "insert.mp4"
+            render(media, "color=white:s=136x56:r=25:d=2")
+        asset = EditorAsset(asset_id="insert", kind=kind, path=str(media), name=kind,
+                            width=136, height=56, duration_ms=2000 if kind == "video" else 0)
+        key = manual_images.add_visual(project, asset, 360)
+    clip = editor_documents.clip_by_id(project, key)
+    clip.duration_ms = 1280
+    clip.transform.position_x_percent = 50
+    clip.transform.position_y_percent = 50
+    # Make the image wide enough for an accurate pixel-based rotation/scale check.
+    clip.transform.scale_x_percent = clip.transform.scale_y_percent = 145 if kind == "image" else 100
+    title_entrance.store(clip, title_entrance.LayerEffects(
+        entrance=enter, entrance_ms=480, exit=leave, exit_ms=480))
+
+    model = ManualEditorDocumentModel()
+    preview = ManualPreviewCompositionController(model)
+    times = (.60, 1.0, 1.40)
+    try:
+        model.set_document(project)
+        poses = []
+        for time in times:
+            preview.setTime(time)
+            layer, = preview.overlays
+            poses.append(layer["entrancePose"])
+            assert layer["transform"]["scale_x_percent"] == clip.transform.scale_x_percent
+            assert layer["transform"]["rotation_degrees"] == 0
+    finally:
+        preview.close()
+        model.close()
+
+    pid = f"new-motion-{kind}-{enter}"
+    start_video(pid)
+    try:
+        apply_overlays(str(source), str(output), project, pid, timeline_offset_seconds=offset)
+    finally:
+        clean_video(pid)
+
+    def measure(time):
+        data = subprocess.check_output([_binary("ffmpeg"), "-v", "error", "-ss", f"{time - offset:.3f}",
+            "-i", str(output), "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+        lit = [(i % width, i // width, value) for i, value in enumerate(data) if value > 12]
+        energy = sum(value for _, _, value in lit)
+        assert energy > 1000
+        cx = sum(x * value for x, _, value in lit) / energy
+        cy = sum(y * value for _, y, value in lit) / energy
+        vx = sum((x - cx) ** 2 * value for x, _, value in lit) / energy
+        vy = sum((y - cy) ** 2 * value for _, y, value in lit) / energy
+        cov = sum((x - cx) * (y - cy) * value for x, y, value in lit) / energy
+        return energy, cx, cy, sqrt(vx + vy), degrees(atan2(2 * cov, vx - vy)) / 2
+
+    enter_frame, settled, exit_frame = map(measure, times)
+    for frame, pose in ((enter_frame, poses[0]), (exit_frame, poses[2])):
+        scale = pose.get("scale", 1)
+        assert frame[0] / settled[0] == pytest.approx(pose["alpha"] * scale ** 2, abs=.10)
+        assert frame[1] - settled[1] == pytest.approx(width * pose["dx"] / 100, abs=2.2)
+        assert frame[2] - settled[2] == pytest.approx(height * pose["dy"] / 100, abs=2.2)
+        assert frame[3] / settled[3] == pytest.approx(scale, abs=.04)
+        assert frame[4] - settled[4] == pytest.approx(pose.get("rotation", 0), abs=2.5)
+
+
 @pytest.mark.parametrize("offset,preset", [(0, "plain"), (.2, "plain"), (0, "badge"), (.2, "badge"),
                                            (.2, "film_open"), (0, "retro_ticket"), (.2, "chapter_book"),
-                                           (0, "chapter_filmstrip"), (.2, "chapter_poster"), (0, "chapter_minimal")])
+                                           (0, "chapter_filmstrip"), (.2, "chapter_poster"), (0, "chapter_minimal"),
+                                           (0, "layered_spine"), (.2, "layered_archive")])
 def test_ffmpeg_title_renders_only_inside_its_window(tmp_path, monkeypatch, offset, preset):
     from haizflow.pipeline import text_overlay_sprite
     from haizflow.pipeline.process_registry import clean_video, start_video

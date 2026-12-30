@@ -76,6 +76,35 @@ class DownloadProjectTests(unittest.TestCase):
         self.assertTrue(all(item["project_key"] == project["key"] for item in items))
         self.assertTrue(all(Path(item["thumbnail_path"]).parent == downloads / ".thumbnails" for item in items))
         self.assertEqual(len({item["thumbnail_path"] for item in items}), len(items))
+        library_items = project_store.list_download_project_videos(include_audio=True)
+        audio = [item for item in library_items if item["category"] == "audio"]
+        self.assertEqual(len(audio), 1)
+        self.assertEqual(audio[0]["thumbnail_path"], "")
+        self.assertEqual(Path(project_store.resolve_library_download(audio[0])).name, "sound.mp3")
+
+        outside = self.root / "outside.mp3"
+        outside.write_bytes(b"audio")
+        with self.assertRaises(ValueError):
+            project_store.resolve_library_download({**audio[0], "file_path": str(outside)})
+
+    def test_download_picker_select_all_respects_visible_results(self):
+        from haizflow.desktop.models import DownloadProjectSourceListModel
+
+        model = DownloadProjectSourceListModel()
+        model.set_items([
+            {"item_id": name, "project_name": "Download", "file_name": name}
+            for name in ("title.mp4", "title.wav", "other.wav")
+        ])
+        model.setSearch("title")
+        model.selectVisible(True)
+        self.assertTrue(model.allVisibleSelected)
+        self.assertEqual([item["item_id"] for item in model.selected_items()], ["title.mp4", "title.wav"])
+        model.setSearch("other")
+        self.assertFalse(model.allVisibleSelected)
+        model.selectVisible(True)
+        model.setSearch("title")
+        model.selectVisible(False)
+        self.assertEqual([item["item_id"] for item in model.selected_items()], ["other.wav"])
 
     def test_thumbnail_callback_cannot_update_a_reopened_picker(self):
         from haizflow.desktop.models import DownloadProjectSourceListModel

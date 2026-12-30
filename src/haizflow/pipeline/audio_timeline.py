@@ -13,6 +13,7 @@ from haizflow.utils.audio import AudioSegment
 
 from haizflow.config import MEDIA_PROCESS_TIMEOUT_SECONDS
 from haizflow.pipeline.process_registry import check_cancellation, communicate_process
+from haizflow.pipeline.speech_timing import fitted_speech_duration_ms
 from haizflow.services.video_store import log_to_video
 from haizflow.utils.ffmpeg import _binary, get_video_duration
 
@@ -280,7 +281,7 @@ def fit_tempo_to_duration(
     speed_factor = len(audio) / target_duration_ms
     if speed_factor <= 1.0 and not allow_slowdown:
         return audio
-    if abs(len(audio) - target_duration_ms) <= 12:
+    if len(audio) == target_duration_ms or (not allow_slowdown and abs(len(audio) - target_duration_ms) <= 12):
         return audio[:target_duration_ms]
 
     input_handle, input_path = tempfile.mkstemp(prefix="tempo-input-", suffix=".wav", dir=temp_dir)
@@ -376,9 +377,8 @@ def build_audio_timeline(
 
     ``require_voice_parts`` remains true for the automatic pipeline.  Manual
     composition can set it to false to build an original/music-only mix, so
-    changing levels never becomes dependent on TTS. ``fit_voice_to_slots``
-    keeps legacy callers compatible, but never lengthens a short voice clip
-    into source pauses; recognition must create separate spoken windows.
+    changing levels never becomes dependent on TTS. Only explicitly retimed
+    Manual clips stretch; unedited speech still leaves natural pauses.
     """
     cancellation_id = process_registry_id or video_id
     log_to_video(video_id, "Starting build of the audio timeline...")
@@ -577,14 +577,14 @@ def build_audio_timeline(
                 del bg_audio
             if "music" in locals():
                 del music
-            return _finish_audio_timeline(accumulator, *arguments)
-    return _finish_audio_timeline(base_audio, *arguments)
+            return _finish_audio_timeline(accumulator, *arguments, fit_voice_to_slots=fit_voice_to_slots)
+    return _finish_audio_timeline(base_audio, *arguments, fit_voice_to_slots=fit_voice_to_slots)
 
 
 def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, cancellation_id,
                            video_dur_ms, window_start, window_end, output_duration_ms,
                            output_wav_path, tts_volume, require_voice_parts, added_audio_layers=(),
-                           added_ducking=(-12.0, 180, 420)):
+                           added_ducking=(-12.0, 180, 420), *, fit_voice_to_slots=False):
     from haizflow.services.manual_automation import points
 
     speech = None
@@ -644,7 +644,7 @@ def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, canc
                 continue
             raise RuntimeError(f"Missing or empty generated voice segment {idx}: {part_filename}")
             
-        start_ms = max(0, int(seg["start"] * 1000))
+        start_ms = max(0, round(seg["start"] * 1000))
         
         if start_ms >= video_dur_ms:
             log_to_video(video_id, f"[{idx}/{total}] Skipping TTS: its slot starts after the video ends.")
@@ -660,7 +660,9 @@ def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, canc
             
         # Keep each line anchored to its original timestamp. A long translation
         # must not push every following line later and create a cascade of cuts.
-        slot_end_ms = _segment_slot_end_ms(
+        slot_end_ms = min(video_dur_ms, int(seg["_voice_slot_end_ms"])) if (
+            fit_voice_to_slots and "_voice_slot_end_ms" in seg
+        ) else _segment_slot_end_ms(
             start_ms,
             segment_end_ms,
             next_start_ms,
@@ -683,7 +685,12 @@ def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, canc
             
             # Fit speech with FFmpeg's pitch-preserving atempo filter. Unlike
             # slicing an AudioSegment, this keeps the end of every spoken line.
-            if tts_dur > available_dur:
+            stretch = fit_voice_to_slots and bool(seg.get("_voice_stretch", seg.get("fit_voice_to_timing")))
+            if stretch and tts_dur > 0:
+                target = fitted_speech_duration_ms(tts_dur, available_dur, stretch=True)
+                tts_segment = fit_tempo_to_duration(tts_segment, target, voice_parts_dir, cancellation_id,
+                                                    allow_slowdown=True)
+            elif tts_dur > available_dur:
                 speed_factor = tts_dur / available_dur
                 log_to_video(
                     video_id,

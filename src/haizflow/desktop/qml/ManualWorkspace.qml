@@ -75,18 +75,10 @@ Item {
         const captions = editorModel.subtitleSegments;
         return captions.length > 0 ? captions : segments;
     }
-    readonly property var narrationTimings: AppController.manualPreviewAudio.voiceTimings || ({})
     readonly property var rendererSegments: captionSegments.filter(function(segment) {
         return !root.subtitleTransformDraft || (Number(segment.start || 0) <= comparePreview.positionSeconds
             && Number(segment.end || 0) > comparePreview.positionSeconds);
     }).map(function(segment) {
-        const voice = root.narrationTimings[String(segment.segment_id || "")];
-        // Use the audible, fitted duration, not the original ASR slot. Never
-        // borrow an old clip's clock after its text has changed.
-        if (voice && String(voice.text || "").trim() === String(segment.text || "").trim()
-                && Math.abs(Number(voice.start) - Number(segment.start)) < 0.05
-                && Number(voice.end) > Number(segment.start))
-            segment = Object.assign({}, segment, {_speech_end: Math.min(Number(segment.end), Number(voice.end))});
         if (root.subtitleTransformDraft)
             segment = Object.assign({}, segment, {
                 _style: Object.assign({}, segment._style || root.editorSubtitleStyle, root.subtitleTransformDraft)
@@ -1676,6 +1668,7 @@ Item {
         clipData: root.selectedEditorClip
         titleRequest: root.titleRequest
         canEditTitle: root.canEditTimelineLayers && !root.selectedTrackLocked
+        voiceTimingEditable: root.canEditQuickTrack("voice") && !root.selectedTrackLocked
         titlePortrait: root.subtitleOutputHeight > root.subtitleOutputWidth
         canMoveImageBack: root.selectedStackIndex > 0 && !root.visualStack[root.selectedStackIndex - 1].locked
         canMoveImageFront: root.selectedStackIndex >= 0 && root.selectedStackIndex + 1 < root.visualStack.length

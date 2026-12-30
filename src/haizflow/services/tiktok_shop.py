@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 CATALOG_ROOT = "https://raw.githubusercontent.com/MachHongHai/HaizFlow/main/catalog/"
 CATALOG_URL = CATALOG_ROOT + "tiktok-shop.json"
 DIRECTORY_URL = CATALOG_ROOT + "tiktok-products.json"
+VIDEO_CATALOG_URL = CATALOG_ROOT + "tiktok-shop-v3.json"
+VIDEO_DIRECTORY_URL = CATALOG_ROOT + "tiktok-products-v3.json"
 MAX_PRODUCTS = 6
 MAX_DIRECTORY_PRODUCTS = 40
 MAX_JSON = 24 * 1024
@@ -29,6 +31,11 @@ _LINK_PATHS = {
     "shop.tiktok.com": r"/view/product/[0-9]+/?",
     "www.tiktok.com": r"/(?:t/[A-Za-z0-9_-]+|shop/p/(?:[A-Za-z0-9_%.-]+/)?[0-9]+)/?",
 }
+_VIDEO_LINK_PATHS = {
+    "vt.tiktok.com": _LINK_PATHS["vt.tiktok.com"],
+    "vm.tiktok.com": _LINK_PATHS["vm.tiktok.com"],
+    "www.tiktok.com": r"/(?:@[A-Za-z0-9._]+/video/[0-9]+|t/[A-Za-z0-9_-]+)/?",
+}
 
 
 class _CatalogNotFound(OSError):
@@ -36,7 +43,15 @@ class _CatalogNotFound(OSError):
 
 
 def valid_product_link(value: object) -> bool:
-    if not isinstance(value, str) or not 0 < len(value) <= 2048:
+    return _valid_tiktok_link(value, _LINK_PATHS, 2048)
+
+
+def valid_video_link(value: object) -> bool:
+    return _valid_tiktok_link(value, _VIDEO_LINK_PATHS, 1024)
+
+
+def _valid_tiktok_link(value: object, patterns: dict[str, str], limit: int) -> bool:
+    if not isinstance(value, str) or not 0 < len(value) <= limit:
         return False
     if not value.startswith("https://") or any(
         not 33 <= ord(char) <= 126 or char in '\\"<>#' for char in value
@@ -44,7 +59,7 @@ def valid_product_link(value: object) -> bool:
         return False
     try:
         parts = urlsplit(value)
-        pattern = _LINK_PATHS.get(parts.netloc)
+        pattern = patterns.get(parts.netloc)
         return bool(parts.scheme == "https" and pattern and re.fullmatch(pattern, parts.path))
     except ValueError:
         return False
@@ -61,9 +76,12 @@ def _plain(value: object, limit: int, *, required: bool = False) -> str:
     return result
 
 
-def validate_catalog(value: object, *, directory: bool = False) -> dict:
-    version = 2 if directory else 1
+def validate_catalog(value: object, *, directory: bool = False, video_links: bool = False) -> dict:
+    version = 3 if video_links else (2 if directory else 1)
     maximum = MAX_DIRECTORY_PRODUCTS if directory else MAX_PRODUCTS
+    fields = {"name", "description", "url", "image"}
+    if video_links:
+        fields.add("video_url")
     if (
         not isinstance(value, dict)
         or set(value) != {"version", "enabled", "products"}
@@ -82,7 +100,7 @@ def validate_catalog(value: object, *, directory: bool = False) -> dict:
             if (
                 not isinstance(product, dict)
                 or not {"name", "url"} <= set(product)
-                or set(product) - {"name", "description", "url", "image"}
+                or set(product) - fields
             ):
                 raise ValueError("Thông tin sản phẩm không đúng định dạng.")
             name = _plain(product["name"], 100, required=True)
@@ -96,7 +114,13 @@ def validate_catalog(value: object, *, directory: bool = False) -> dict:
             if not isinstance(image, str) or (image and not _PHOTO_NAME.fullmatch(image)):
                 raise ValueError("Tên ảnh không hợp lệ.")
             seen.add(link)
-            products.append({"name": name, "description": description, "url": link, "image": image})
+            row = {"name": name, "description": description, "url": link, "image": image}
+            if "video_url" in product:
+                video_link = product["video_url"]
+                if not valid_video_link(video_link) or video_link == link:
+                    raise ValueError("Liên kết video TikTok không hợp lệ hoặc trùng link sản phẩm.")
+                row["video_url"] = video_link
+            products.append(row)
         except ValueError as exc:
             raise ValueError(f"Sản phẩm {number}: {exc}") from exc
     return {"version": version, "enabled": value["enabled"], "products": products}
@@ -116,10 +140,10 @@ def _decode_json(data: bytes) -> object:
         raise ValueError("Danh sách không đọc được.") from exc
 
 
-def parse_catalog(data: bytes, *, directory: bool = False) -> dict:
+def parse_catalog(data: bytes, *, directory: bool = False, video_links: bool = False) -> dict:
     if len(data) > (MAX_DIRECTORY_JSON if directory else MAX_JSON):
         raise ValueError("Danh sách quá lớn.")
-    return validate_catalog(_decode_json(data), directory=directory)
+    return validate_catalog(_decode_json(data), directory=directory, video_links=video_links)
 
 
 def atomic_write(path: Path, data: bytes) -> None:
@@ -153,7 +177,9 @@ def cached_catalog(path: Path, *, now: float, directory: bool = False) -> dict |
             or not 0 <= now - timestamp <= MAX_CACHE_AGE
         ):
             return None
-        return validate_catalog(cache.get("catalog"), directory=directory)
+        value = cache.get("catalog")
+        return validate_catalog(value, directory=directory,
+                                video_links=isinstance(value, dict) and value.get("version") == 3)
     except (OSError, ValueError, OverflowError):
         return None
 
@@ -195,20 +221,22 @@ def download(url: str, limit: int, deadline: float) -> bytes:
 
 def load_catalog(cache_path: Path, deadline: float, *, directory: bool = False) -> dict | None:
     url, limit = (DIRECTORY_URL, MAX_DIRECTORY_JSON) if directory else (CATALOG_URL, MAX_JSON)
+    video_url = VIDEO_DIRECTORY_URL if directory else VIDEO_CATALOG_URL
     try:
-        catalog = parse_catalog(download(url, limit, deadline), directory=directory)
-    except _CatalogNotFound:
-        cached = cached_catalog(cache_path, now=time.time(), directory=directory)
-        if cached is not None or not directory:
-            return cached
-        # Before the first directory publication, show the public legacy selection
-        # rather than treating an unpublished directory as a network error.
-        try:
-            return parse_catalog(download(CATALOG_URL, MAX_JSON, deadline))
-        except (OSError, ValueError):
-            return None
+        catalog = parse_catalog(download(video_url, limit, deadline), directory=directory, video_links=True)
     except (OSError, ValueError):
-        return cached_catalog(cache_path, now=time.time(), directory=directory)
+        try:
+            catalog = parse_catalog(download(url, limit, deadline), directory=directory)
+        except _CatalogNotFound:
+            cached = cached_catalog(cache_path, now=time.time(), directory=directory)
+            if cached is not None or not directory:
+                return cached
+            try:
+                return parse_catalog(download(CATALOG_URL, MAX_JSON, deadline))
+            except (OSError, ValueError):
+                return None
+        except (OSError, ValueError):
+            return cached_catalog(cache_path, now=time.time(), directory=directory)
 
     try:
         data = json.dumps({"fetched_at": time.time(), "catalog": catalog}, ensure_ascii=False)
