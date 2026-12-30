@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QUrl
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQml import QJSEngine, QQmlComponent, QQmlEngine
 
 
 QML_DIR = Path(__file__).resolve().parents[1] / "src" / "haizflow" / "desktop" / "qml"
@@ -203,15 +203,36 @@ def test_manual_layout_has_one_toolbar_and_on_demand_comparison():
     assert "root.queueWheelZoom(event.x" in timeline
 
 
-def test_voice_and_subtitles_share_one_timeline_lane_without_merging_data():
+def test_voice_keeps_a_separate_audio_lane_when_subtitles_are_reordered():
     timeline = (QML_DIR / "SubtitleTimeline.qml").read_text(encoding="utf-8")
     header = (QML_DIR / "TrackHeader.qml").read_text(encoding="utf-8")
     layout = (QML_DIR / "TimelineTrackLayout.js").read_text(encoding="utf-8")
 
-    assert 'positions.voice = y + 30' in layout
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QGuiApplication.instance() or QGuiApplication([])
+    engine = QJSEngine()
+    script = engine.evaluate(layout.removeprefix(".pragma library"))
+    assert not script.isError(), script.toString()
+    positions = engine.evaluate("""
+        const voice = {track_id: "voice", kind: "voice"};
+        const subtitles = {track_id: "subtitles", kind: "subtitles"};
+        const title = {track_id: "title-1", kind: "text"};
+        [
+            project([voice, subtitles, title], false, {}, true).positions,
+            project([title, voice, subtitles], false, {}, true).positions,
+            project([title, voice, subtitles], true, {audio: true}, false).positions
+        ]
+    """)
+    assert not positions.isError(), positions.toString()
+    before, after, audio_folded = positions.toVariant()
+    assert before["subtitles"] < before["title-1"] < before["voice"]
+    assert after["title-1"] < after["subtitles"] < after["voice"] == before["voice"]
+    assert "subtitles" in audio_folded and "voice" not in audio_folded
+    app.processEvents()
+
     assert 'y: root.trackLayout.positions[trackId]' in timeline
-    assert 'title: qsTr("Phụ đề · Giọng đọc")' in timeline
-    assert 'onSecondaryMuteToggled: root.trackStateRequested("voice", "muted", !secondaryMuted)' in timeline
+    assert 'title: qsTr("Phụ đề")' in timeline
+    assert 'title: qsTr("Phụ đề · Giọng đọc")' not in timeline
     assert 'root.clipSelected(editorClip.clipId,' in timeline
     assert 'qsTr("Tắt giọng đọc")' in header
     assert 'qsTr("Khóa chỉnh sửa")' not in header
