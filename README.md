@@ -38,9 +38,9 @@ The screenshots show the Vietnamese interface. Options and version labels may di
 
 ### Home
 
-Find recent projects, filter by project type and create a new project.
+Find recent projects, filter by project type or use **Select** to manage several projects at once.
 
-![HaizFlow home page with project cards and search filters](docs/images/screenshots/home.png)
+![HaizFlow home page with project cards, search filters and the Select button](docs/images/screenshots/home.png)
 
 ### Automatic processing
 
@@ -52,7 +52,7 @@ Choose your models and voices, then open the subtitle and picture settings to co
 
 Edit one source with separate title, subtitle, voice and media layers. Add an opening title such as “Part 1,” reorder layers and export original or translated SRT.
 
-![Manual editor with video preview, processing panel and subtitle and audio timeline](docs/images/screenshots/manual-editor.png)
+![Manual editor with a video preview, a subtitle editor and separate subtitle and title tracks](docs/images/screenshots/manual-editor.png)
 
 ### Batch processing
 
@@ -80,9 +80,9 @@ Inspect a video, channel or audio link, review the channel's video list and sele
 
 ### Social publishing
 
-Add processed videos from existing projects to the publishing queue and prepare posts for your connected account through Zernio.
+Add exported videos or an entire Batch project to the queue, then review and confirm what to publish through Zernio.
 
-![Social publishing page with an account, post queue and project video picker](docs/images/screenshots/social-publishing.png)
+![Add videos from projects dialog over the social publishing queue](docs/images/screenshots/social-publishing.png)
 
 ### Settings
 

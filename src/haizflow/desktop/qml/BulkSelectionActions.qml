@@ -12,6 +12,7 @@ AppSurface {
     Layout.fillWidth: true
     padding: Theme.space8
     tone: "muted"
+    border.width: 0
 
     SelectionControls {
         Layout.fillWidth: true

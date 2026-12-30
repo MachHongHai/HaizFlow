@@ -38,9 +38,9 @@ Xem trước video, chỉnh phụ đề và chọn giọng đọc phù hợp tr�
 
 ### Trang chủ
 
-Tìm dự án gần đây, lọc theo loại và tạo dự án mới.
+Tìm dự án gần đây, lọc theo loại hoặc dùng **Chọn** để thao tác trên nhiều dự án cùng lúc.
 
-![Trang chủ HaizFlow với các thẻ dự án và bộ lọc tìm kiếm](docs/images/screenshots/home.png)
+![Trang chủ HaizFlow với các thẻ dự án, bộ lọc và nút Chọn](docs/images/screenshots/home.png)
 
 ### Xử lý tự động
 
@@ -52,7 +52,7 @@ Chọn model nhận dạng, dịch và giọng đọc; thiết lập che phụ �
 
 So sánh video nguồn và kết quả, chạy từng bước độc lập, chia đoạn trên timeline Kết quả, nhập SRT và xuất phụ đề gốc hoặc đã dịch để dùng trong phần mềm khác.
 
-![Trình sửa Thủ công với mẫu chữ Phần 1 và các hàng phụ đề, giọng đọc trên timeline](docs/images/screenshots/manual-editor.png)
+![Trình sửa Thủ công với khung xem video, bảng sửa phụ đề và hai hàng riêng cho phụ đề và chữ mở đầu](docs/images/screenshots/manual-editor.png)
 
 ### Xử lý hàng loạt
 
@@ -80,9 +80,9 @@ Kiểm tra liên kết video, kênh hoặc âm thanh, xem trước danh sách v�
 
 ### Đăng mạng xã hội
 
-Thêm video đã xử lý từ dự án vào hàng đợi và chuẩn bị bài đăng cho tài khoản đã kết nối qua Zernio.
+Thêm video đã xuất hoặc cả dự án Hàng loạt vào hàng đợi, rồi kiểm tra và xác nhận các mục muốn đăng qua Zernio.
 
-![Trang đăng mạng xã hội với tài khoản, hàng đợi bài đăng và hộp chọn video từ dự án](docs/images/screenshots/social-publishing.png)
+![Hộp thoại Thêm video từ dự án trên hàng đợi đăng mạng xã hội](docs/images/screenshots/social-publishing.png)
 
 ### Cài đặt
 

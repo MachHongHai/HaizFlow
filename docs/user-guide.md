@@ -29,6 +29,8 @@ Select, drop, or replace a source with any of these files. For audio-only input,
 
 Back/Forward navigate pages. Undo/Redo in the editor apply to supported edits, not page history.
 
+On **Home**, use **Select** to mark several projects, or **Select all** to mark all items in the current view. Choose **Done** to leave selection mode.
+
 In **Automatic**, import a video and open the settings you need: **Translation & voice**, **Subtitles & picture**, or **Audio**. Enable **Review subtitles before dubbing** under **Translation & voice** to check the translation before voice generation. Choose **Process** to select a destination. Once complete, choose **View result** or switch between **Source** and **Result** in the preview. To rerun a completed video, use **… → Process again**.
 
 **Export SRT** saves the original subtitles, the translation, or both. The result SRT follows the exported video's speed when a matching result is available; otherwise the translation uses source timestamps.
@@ -187,7 +189,7 @@ Choose **Export**, quality and destination. Existing files require overwrite con
 
 Add and check Zernio keys in **Settings → API Key**, then choose **Use** for the key you want. A successful check is not a guarantee that a later upload will satisfy platform limits.
 
-Create a publishing project, choose the account and post content, add local videos or renders from projects, and verify the destination before confirming. Use **Open post** after successful publication to check it.
+Create a publishing project, choose the account and post content, then add local videos or use **Add videos → From projects** to select exported videos or an entire Batch project. In the queue, use **Select** to mark the posts you want to publish, then choose the selected-posts action. Check the destination and items in the confirmation dialog before publishing. Use **Open post** after successful publication to check it.
 
 Platforms and Zernio have their own limits, charges and rules. Ensure you have content rights before publishing.
 

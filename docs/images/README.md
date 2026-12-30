@@ -1,6 +1,6 @@
 # Documentation images
 
-The project owner supplied the current Home, Automatic, Manual, Batch, Downloads, Social Publishing, Settings and MCP screenshots from the running app. The OpenRouter model picker remains an example from an earlier build; a replacement API screenshot was not supplied in this set. Model lists and local paths shown are examples, not configuration or availability guarantees.
+The project owner supplied screenshots of the running app. The latest refresh replaces Home, Manual and Social Publishing in both these docs and the landing page. Automatic, Batch, Downloads, Settings and MCP keep their existing captures. The OpenRouter model picker remains an example from an earlier build. The screenshots illustrate the interface; model lists and local paths are examples, not configuration or availability guarantees.
 
 `haizflow-mark-transparent.png` is a documentation-only transparent cutout of the existing HaizFlow mark, made with the built-in image-generation/editing tool. The application icon and original branding asset are unchanged.
 

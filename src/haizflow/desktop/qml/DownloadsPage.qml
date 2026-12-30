@@ -41,22 +41,30 @@ Item {
             }
         }
 
-        RowLayout {
+        Item {
             Layout.fillWidth: true
             Layout.maximumWidth: 1120
             Layout.alignment: Qt.AlignHCenter
-            spacing: Theme.space12
+            implicitHeight: tabs.implicitHeight
 
-            AppTabBar {
-                Layout.preferredWidth: Math.min(420, root.width * 0.5)
-                currentIndex: root.currentPage
-                tabs: [qsTr("Video"), qsTr("Kênh"), qsTr("Âm thanh")]
-                onActivated: function(index) {
-                    root.currentPage = index
-                    root.downloader.saveWorkspaceState({page: index})
+            NavigationTabs {
+                id: tabs
+                anchors.left: parent.left
+                showUnderline: false
+                currentValue: tabs.options[root.currentPage]?.value ?? "video"
+                options: [
+                    { label: qsTr("Video"), value: "video" },
+                    { label: qsTr("Kênh"), value: "channel" },
+                    { label: qsTr("Âm thanh"), value: "audio" }
+                ]
+                onActivated: value => {
+                    const index = tabs.options.findIndex(option => option.value === value);
+                    if (index >= 0) {
+                        root.currentPage = index;
+                        root.downloader.saveWorkspaceState({page: index});
+                    }
                 }
             }
-            Item { Layout.fillWidth: true }
         }
 
         StackLayout {

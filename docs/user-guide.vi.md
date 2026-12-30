@@ -29,6 +29,8 @@ Bạn có thể chọn, kéo thả hoặc thay nguồn bằng các tệp này. V
 
 Dùng Quay lại/Tiến tới để chuyển trang. Hoàn tác/Làm lại trong trình sửa dành cho các thay đổi chỉnh sửa, không phải lịch sử trang.
 
+Ở **Trang chủ**, bấm **Chọn** để đánh dấu nhiều dự án, hoặc **Chọn tất cả** để đánh dấu các dự án đang hiển thị. Bấm **Xong** để thoát chế độ chọn.
+
 Trong **Tự động**, nhập video rồi mở nhóm cần chỉnh: **Dịch & giọng**, **Phụ đề & hình ảnh** hoặc **Âm thanh**. Bật **Duyệt phụ đề trước khi tạo giọng** trong nhóm **Dịch & giọng** nếu muốn kiểm tra bản dịch trước khi lồng tiếng. Bấm **Xử lý** để chọn nơi lưu; sau khi hoàn tất, bấm **Xem kết quả** hoặc chuyển giữa **Nguồn** và **Kết quả** ngay trong ô xem. Muốn chạy lại một video đã hoàn tất, mở menu **… → Xử lý lại**.
 
 **Xuất SRT** lưu phụ đề gốc, bản dịch hoặc cả hai. Khi video kết quả đã sẵn sàng, SRT bản kết quả khớp tốc độ xuất; nếu chưa có bản kết quả khớp, bản dịch dùng thời gian của video nguồn.
@@ -194,7 +196,7 @@ Chọn **Xuất**, chọn chất lượng và nơi lưu. Nếu tệp đã có, �
 
 Thêm và kiểm tra Zernio key trong **Cài đặt → API Key**, rồi chọn **Sử dụng** ở key muốn dùng. Kiểm tra thành công không bảo đảm lượt đăng sau luôn đáp ứng mọi giới hạn của nền tảng.
 
-Tạo dự án đăng bài, chọn tài khoản và nội dung, thêm video cục bộ hoặc video đã xử lý từ dự án, rồi kiểm tra nơi đăng trước khi xác nhận. Sau khi đăng, dùng **Mở bài đăng** để xem trên nền tảng.
+Tạo dự án đăng bài, chọn tài khoản và nội dung, rồi thêm video cục bộ hoặc dùng **Thêm video → Từ dự án** để chọn video đã xuất hoặc cả dự án Hàng loạt. Trong hàng đợi, bấm **Chọn**, đánh dấu các bài muốn đăng rồi bấm **Đăng mục đã chọn…**. Kiểm tra nơi đăng và danh sách bài trong hộp xác nhận trước khi đăng. Sau khi đăng, dùng **Mở bài đăng** để xem trên nền tảng.
 
 Nền tảng và dịch vụ Zernio có hạn mức, chi phí và quy định riêng. Hãy bảo đảm quyền sử dụng nội dung trước khi đăng.
 

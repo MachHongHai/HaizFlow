@@ -1362,8 +1362,12 @@ ApplicationWindow {{
         ]
         self.assertFalse((QML_DIR / "DownloadActionCard.qml").exists())
         self.assertNotIn("DownloadActionCard {", page)
-        self.assertIn("AppTabBar {", page)
-        self.assertIn('tabs: [qsTr("Video"), qsTr("Kênh"), qsTr("Âm thanh")]', page)
+        self.assertNotIn("AppTabBar {", page)
+        self.assertIn("NavigationTabs {", page)
+        self.assertIn("showUnderline: false", page)
+        self.assertIn('label: qsTr("Video"), value: "video"', page)
+        self.assertIn('label: qsTr("Kênh"), value: "channel"', page)
+        self.assertIn('label: qsTr("Âm thanh"), value: "audio"', page)
         self.assertEqual(page.count("DownloadQueueStatus {"), 1)
         for child_page in child_pages:
             self.assertNotIn("PageHeader {", child_page)
