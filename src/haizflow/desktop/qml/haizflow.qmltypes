@@ -299,6 +299,7 @@ Module {
             read: "tiktokPublishModel"
             index: 6
             isReadonly: true
+            isConstant: true
         }
         Property {
             name: "tiktokProjectSourceModel"
@@ -697,6 +698,7 @@ Module {
             read: "batchVideoModel"
             index: 46
             isReadonly: true
+            isConstant: true
         }
         Property {
             name: "isBatchRunning"

@@ -124,14 +124,14 @@ ApplicationWindow {{ width: 1000; height: 800; visible: true
             patch("haizflow.desktop.video_export_controller.validate_export_destination",
                   side_effect=AssertionError("Picker must not scan batch destinations")),
         ):
-            dialog.openForBatch(True)
+            dialog.openForBatch(True, [])
             QTest.qWait(30)
             assert QMetaObject.invokeMethod(button, "clicked")
             assert dialog.property("destination") == output
             unchanged()
             # Cancel from a second project must keep its destination untouched.
             backend.project = "batch-2"
-            dialog.openForBatch(True)
+            dialog.openForBatch(True, [])
             assert QMetaObject.invokeMethod(button, "clicked")
             assert dialog.property("destination") == ""
             unchanged()
@@ -178,7 +178,7 @@ ApplicationWindow {{ width: 970; height: 780; visible: true
     folder = "E:/output"
 
     def open_retry():
-        dialog.openForBatch(True)
+        dialog.openForBatch(True, [])
         dialog.setProperty("destination", folder)
         QTest.qWait(160)
 

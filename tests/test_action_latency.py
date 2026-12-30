@@ -203,11 +203,14 @@ ApplicationWindow {{ width: 800; height: 200; visible: true
     QtObject {{
         id: testController; objectName: "testController"
         property bool hasSelectedOutput: false
-        property bool hasOpenProject: true
+        property string selectedOutputSource: ""
         property bool isSelectedVideoProcessing: false
         property bool isSelectedVideoQueued: false
+        property bool selectedVideoExportActive: false
         property bool hasSelectedVideo: true
-        property bool videoExportBusy: false
+        property string videoPath: "source.mp4"
+        property string backgroundMusicExtractionVideoId: ""
+        property string projectKey: "project-a"
         property string selectedVideoId: "video-a"
         property string selectedStatus: "paused"
         property string selectedElapsed: ""
@@ -223,13 +226,19 @@ ApplicationWindow {{ width: 800; height: 200; visible: true
     assert window is not None
     try:
         control = window.findChild(QObject, "testController")
-        for name in ("autoResumeButton", "autoProcessButton"):
+        for name, status in (("autoResumeButton", "paused"), ("autoProcessButton", "failed")):
+            control.setProperty("selectedStatus", status)
             action = window.findChild(QObject, name)
+            assert action.property("visible") and action.property("enabled")
             before = control.property("calls")
             QMetaObject.invokeMethod(action, "clicked", Qt.DirectConnection)
             assert action.property("preparing") and not action.property("enabled")
             assert control.property("calls") == before
             QMetaObject.invokeMethod(action, "clicked", Qt.DirectConnection)
+            QTest.qWait(80)
+            assert control.property("calls") == before + 1 and not action.property("preparing")
+            QMetaObject.invokeMethod(action, "clicked", Qt.DirectConnection)
+            control.setProperty("projectKey", "project-b" if control.property("projectKey") == "project-a" else "project-a")
             QTest.qWait(80)
             assert control.property("calls") == before + 1 and not action.property("preparing")
             QMetaObject.invokeMethod(action, "clicked", Qt.DirectConnection)

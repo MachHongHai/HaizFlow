@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
 
@@ -54,7 +53,7 @@ RowLayout {
         if (event.isAutoRepeat || event.modifiers !== Qt.NoModifier)
             return;
         const focused = root.Window.window ? root.Window.window.activeFocusItem : null;
-        if (focused && typeof focused.cursorPosition === "number" && typeof focused.selectedText === "string")
+        if (focused instanceof TextInput || focused instanceof TextEdit)
             return;
         event.accepted = root.requestRemoval();
     }

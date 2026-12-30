@@ -110,7 +110,7 @@ def exercise(width, height, state):
         changed = Signal()
         batchChanged = Signal()
         batchResultsChanged = Signal()
-        removalBlocksChanged = Signal()
+        batchVideoRemovalChanged = Signal()
         projectName = field("projectName", str)
         projectKey = Property(str, lambda self: self.values["projectKey"], notify=changed)
         hasOpenProject = field("hasOpenProject", bool)
@@ -127,7 +127,7 @@ def exercise(width, height, state):
         videoExportJobs = field("videoExportJobs", "QVariantList")
         videoExportScope = field("videoExportScope", "QVariantList")
         batchVideoRemovalBlockedIds = Property("QVariantList", lambda self: self.removal_blocks,
-                                              notify=removalBlocksChanged)
+                                              notify=batchVideoRemovalChanged)
         batchVideoModel = field("batchVideoModel", QObject)
 
         def __init__(self):
@@ -169,6 +169,10 @@ def exercise(width, height, state):
         @Slot(str, result=bool)
         def batchVideoRemovalPending(self, video_id):
             return False
+
+        @Slot(result="QVariantList")
+        def removableBatchVideoIds(self):
+            return [row["videoId"] for row in model.rows if row["videoId"] not in self.removal_blocks]
 
         @Slot(str, str, result=bool)
         def removeBatchVideo(self, project_key, video_id):
@@ -308,10 +312,10 @@ def exercise(width, height, state):
         confirm = item("confirmBatchVideoRemoval")
         assert confirm.isVisible() and confirm.isEnabled()
         backend.removal_blocks.append("video-0")
-        backend.removalBlocksChanged.emit()
+        backend.batchVideoRemovalChanged.emit()
         assert not confirm.isEnabled()  # Work claimed after the dialog opened.
         backend.removal_blocks.remove("video-0")
-        backend.removalBlocksChanged.emit()
+        backend.batchVideoRemovalChanged.emit()
         assert confirm.isEnabled()
         click(confirm)
         assert backend.calls[-1] == ("remove", "batch-test", "video-0")
