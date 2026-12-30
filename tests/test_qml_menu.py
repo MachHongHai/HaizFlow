@@ -814,7 +814,8 @@ ApplicationWindow {{
             self.assertIn("PageHeader {", page, filename)
             self.assertNotIn("anchors.margins: Theme.space20", page, filename)
         downloads = (QML_DIR / "DownloadsPage.qml").read_text(encoding="utf-8")
-        self.assertIn("AppTabBar {", downloads)
+        self.assertIn("NavigationTabs {", downloads)
+        self.assertIn("showUnderline: false", downloads)
         self.assertIn("focusPolicy: Qt.TabFocus", navigation_button)
 
     def test_application_menu_buttons_open_visible_overlay_popups(self):
@@ -1322,7 +1323,10 @@ ApplicationWindow {{
         batch_page = (QML_DIR / "BatchPage.qml").read_text(encoding="utf-8")
         theme = (QML_DIR / "Theme.qml").read_text(encoding="utf-8")
 
-        self.assertIn("Theme.interactive", batch_page)
+        primary = batch_page.split('objectName: "batchProcessButton"', 1)[1].split("onExecute:", 1)[0]
+        self.assertIn('variant: "primary"', primary)
+        button = (QML_DIR / "AppButton.qml").read_text(encoding="utf-8")
+        self.assertRegex(button, r'root\.tone === "primary" \? \([^\n]+: Theme\.interactive\)')
         self.assertIn("Theme.surfaceElevated", batch_page)
         self.assertIn("Theme.divider", batch_page)
         self.assertNotIn("Theme.blueSurface", batch_page)
