@@ -252,18 +252,20 @@ class MultiProjectControllerTests(unittest.TestCase):
 
         self.assertEqual([item["item_id"] for item in model.selected_items()], ["two"])
 
-    def test_covering_original_subtitles_clears_stale_manual_layout(self):
-        host = SimpleNamespace(
-            _remove_original_subtitles=False,
-            _subtitle_layout_override=True,
-            subtitleSettingsChanged=SimpleNamespace(emit=Mock()),
-        )
+    def test_covering_original_subtitles_preserves_the_alignment_choice(self):
+        for override in (False, True):
+            with self.subTest(manual_alignment=override):
+                host = SimpleNamespace(
+                    _remove_original_subtitles=False,
+                    _subtitle_layout_override=override,
+                    subtitleSettingsChanged=SimpleNamespace(emit=Mock()),
+                )
 
-        HaizFlowController.removeOriginalSubtitles.fset(host, True)
+                HaizFlowController.removeOriginalSubtitles.fset(host, True)
 
-        self.assertTrue(host._remove_original_subtitles)
-        self.assertFalse(host._subtitle_layout_override)
-        host.subtitleSettingsChanged.emit.assert_called_once_with()
+                self.assertTrue(host._remove_original_subtitles)
+                self.assertIs(host._subtitle_layout_override, override)
+                host.subtitleSettingsChanged.emit.assert_called_once_with()
 
     def test_original_subtitle_removal_mode_rejects_unknown_values(self):
         host = SimpleNamespace(
