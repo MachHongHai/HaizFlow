@@ -7,14 +7,18 @@ import threading
 import uuid
 from collections import Counter
 from pathlib import Path
+from queue import Queue
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from haizflow.desktop.processing_lifecycle_controller import ProcessingLifecycleController
 from haizflow.pipeline import omnivoice_tts, process_registry, process_video
 from haizflow.pipeline.timing_contract import TIMING_SOURCE
 from haizflow.schemas.video import VideoConfig
 from haizflow.services import manual_artifacts, processing_runs, project_store, video_export, video_store
+from haizflow.services.gemini_translation import GeminiServiceUnavailable
 from haizflow.services.processing_queue import SerialProcessingQueue
 from haizflow.utils.ffmpeg import _binary, get_video_duration, validate_video_integrity
 
@@ -229,6 +233,89 @@ def test_pause_resume_runs_real_remaining_pipeline_and_preserves_finished_clips(
     if stage in {"voice", "voice_1_complete", "timeline", "render"}:
         assert simulation.calls[identifier, "recognition"] == 1
         assert simulation.calls[identifier, "translation"] == 1
+
+
+def test_gemini_errors_warn_once_but_later_videos_still_run(simulation):
+    first, second_error, next_video = (simulation.create() for _ in range(3))
+    original = video_store.get_video(first)
+    other = project_store.create_project("Bản dựng khác", original.project_directory, "batch")
+    unrelated = simulation.create(project_key=other["key"], project_id=other["project_id"],
+                                  project_name=other["project_name"])
+    host = SimpleNamespace(_selected_video_id="", _log_queue=Queue(), _settings_language="vi",
+                           refreshVideos=Mock(), batchChanged=Mock(), _refresh_batch_model=Mock(),
+                           processingChanged=Mock(), appAlertRequested=Mock())
+    lifecycle = ProcessingLifecycleController(host)
+    launch, idle, second_started, release_second = (threading.Event() for _ in range(4))
+
+    def issue(stage, identifier):
+        if stage == "translation" and identifier in {first, second_error}:
+            if identifier == second_error:
+                second_started.set()
+                assert release_second.wait(8)
+            raise GeminiServiceUnavailable("HTTP 503" if identifier == first else "HTTP 502")
+
+    def run(identifier):
+        assert launch.wait(3)
+        simulation.run(identifier)
+
+    simulation.hook = issue
+    tasks = SerialProcessingQueue(run, on_finished=lifecycle.on_queue_video_finished, on_idle=idle.set)
+    host._processing_queue = tasks
+    try:
+        for identifier in (first, second_error, next_video, unrelated):
+            assert tasks.enqueue(identifier)
+        launch.set()
+        assert second_started.wait(15)
+        lifecycle.drain_log_queue()
+        host.appAlertRequested.emit.assert_called_once()
+        release_second.set()
+        assert idle.wait(30)
+        paused = video_store.get_video(first)
+        assert paused.status == "paused" and paused.step_detail == "Gemini service unavailable"
+        assert video_store.get_video(second_error).error == "HTTP 502"
+        assert_complete(next_video)
+        assert_complete(unrelated)
+        lifecycle.drain_log_queue()
+        lifecycle.drain_log_queue()  # Dismissing the notice must not replay it.
+        assert host.appAlertRequested.emit.call_count == 1
+
+        simulation.hook = lambda *_: None
+        simulation.run(first)
+        assert_complete(first)
+        assert simulation.calls[first, "recognition"] == 1
+    finally:
+        launch.set()
+        release_second.set()
+        assert tasks.shutdown(timeout_seconds=10)
+
+
+def test_batch_resume_with_new_volume_reuses_recognition_and_translation(simulation, monkeypatch):
+    from haizflow.services.processing_resume import configuration_snapshot
+
+    identifier = simulation.create()
+    first = video_store.get_video(identifier)
+    video_store.update_video(identifier, processing_configuration=configuration_snapshot(first, "cpu"))
+
+    def pause(stage, key):
+        if stage == "render":
+            video_store.update_video(key, resume_step="rendering")
+            process_registry.pause_video(key)
+
+    simulation.hook = pause
+    assert simulation.run(identifier).status == "paused"
+    video_store.update_video(identifier, original_video_volume=17)
+    monkeypatch.setattr("haizflow.services.gemini_translation.key_configured", lambda: True)
+    host = SimpleNamespace(_processing_queue=SimpleNamespace(contains=lambda _: False, pending_ids=lambda: [],
+                            enqueue=Mock(return_value=True)), _batch_video_ids=[identifier],
+                           _settings_processing_device="cpu", _log_queue=Queue(),
+                           processingChanged=Mock(), selectedVideoChanged=Mock())
+    assert ProcessingLifecycleController(host).enqueue_video(identifier)
+    assert video_store.get_video(identifier).resume_step == "reuse_unchanged"
+    simulation.hook = lambda *_: None
+    simulation.run(identifier)
+    assert_complete(identifier)
+    assert simulation.calls[identifier, "recognition"] == simulation.calls[identifier, "translation"] == 1
+    assert video_store.get_video(identifier).original_video_volume == 17
 
 
 def test_restart_removes_previous_run_cache_but_keeps_source_and_external_copy(simulation, tmp_path):

@@ -1608,8 +1608,10 @@ ApplicationWindow {{
         self.assertIn("requestDownloadProjectImport", batch_page)
         self.assertIn("MediaSourceImportButton", batch_page)
         entries = [import_button.index(f'text: qsTr("{label}")')
-                   for label in ("Tệp", "Liên kết", "Thư viện", "Từ dự án tải xuống")]
+                   for label in ("Tệp", "Liên kết", "Từ dự án tải xuống")]
         self.assertEqual(entries, sorted(entries))
+        self.assertIn("model: root.includeLibrary ? 1 : 0", import_button)
+        self.assertIn("sourceMenu.insertItem(2, item)", import_button)
         self.assertIn("AppController.downloadProjectSourceModel", dialog)
         self.assertIn("AppController.importSelectedDownloadProjectVideos", dialog)
 

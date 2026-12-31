@@ -113,9 +113,10 @@ class ProjectWorkspaceController:
         host._project_type = (
             selected_project_type if selected_project_type in {"single", "manual", "batch"} else "single"
         )
+        batch_member = host._project_type == "batch"
         host._selected_project_key = host._video_project_key(video)
         if (
-            host._processing_queue.active_video_id != video.video_id
+            not batch_member and host._processing_queue.active_video_id != video.video_id
             and video.status != "processing"
             and video.source_language != "auto"
         ):
@@ -130,7 +131,7 @@ class ProjectWorkspaceController:
         vram = (getattr(getattr(host, "_hardware_capabilities", None), "total_vram_bytes", None)
                 if getattr(host, "_startup_hardware_resolved", False) else None)
 
-        if not host._processing_queue.contains(video.video_id) and video.status != "processing":
+        if not batch_member and not host._processing_queue.contains(video.video_id) and video.status != "processing":
             compatible = models_for_device(device,
                 recognition=str(getattr(video, "speech_recognition_model", "small") or "small"),
                 translation=str(getattr(video, "translation_model", "auto") or "auto"),
@@ -171,7 +172,7 @@ class ProjectWorkspaceController:
             host._tts_voice != video.tts_voice
             or host._tts_provider != getattr(video, "tts_provider", "omnivoice")
             or host._speaker_mode != stored_speaker_mode
-        ) and video.status != "processing":
+        ) and not batch_member and video.status != "processing":
             video = (
                 video_store.update_video(
                     video.video_id,
@@ -256,6 +257,8 @@ class ProjectWorkspaceController:
         input_path = host._resolve_video_file(video, ("video_input", "input_video"), ("input", "video.mp4"))
         host._video_path = input_path
         host._video_thumbnail_source = thumbnail_source(video.files.get("thumbnail") or "")
+        build = getattr(host, "_build_config", None)
+        host._batch_editor_baseline = (video.video_id, build().model_copy(deep=True)) if batch_member and callable(build) else None
         host._replace_logs(host._read_video_logs(video.video_id))
         host.videoPathChanged.emit()
         host.videoThumbnailChanged.emit()
@@ -341,8 +344,10 @@ class ProjectWorkspaceController:
                 )
         elif publisher is not None:
             publisher.detach_project()
-        if videos:
-            self.select_video(videos[0])
+        available_video = next((video for video in videos
+                                if video.video_id not in getattr(host, "_deleted_video_ids", ())), None)
+        if available_video is not None:
+            self.select_video(available_video)
         else:
             host.videoPath = ""
             host._selected_video_id = None
@@ -407,6 +412,9 @@ class ProjectWorkspaceController:
 
     def _apply_catalog(self, revision, all_videos, summaries, missing_thumbnails):
         host = self._host
+        batch_ids = tuple(getattr(host, "_batch_video_ids", ()))
+        old_catalog = getattr(host, "_catalog_videos", {})
+        previous_batch = tuple(getattr(old_catalog.get(key), "status", None) for key in batch_ids)
         previous_selection = getattr(host, "_selected_video_snapshot", None)
         if previous_selection is None:
             previous_selection = getattr(host, "_catalog_videos", {}).get(host._selected_video_id)
@@ -422,6 +430,7 @@ class ProjectWorkspaceController:
         host.batch_projects.set_projects([project for project in summaries if project["project_type"] == "batch"])
         host.download_projects.set_projects([project for project in summaries if project["project_type"] == "download"])
         host.publish_projects.set_projects([project for project in summaries if project["project_type"] == "publish"])
+        host._last_video_metadata_revision = revision
         host._refresh_batch_model()
         host._selected_video_snapshot = host._catalog_videos.get(host._selected_video_id)
         if getattr(host, "_project_catalog_state", "loading") != "ready":
@@ -442,12 +451,15 @@ class ProjectWorkspaceController:
                 daemon=True,
             )
             host._thumbnail_refresh_thread.start()
-        host._last_video_metadata_revision = revision
+        if (batch_ids != tuple(getattr(host, "_batch_video_ids", ()))
+                or previous_batch != tuple(getattr(host._catalog_videos.get(key), "status", None) for key in batch_ids)):
+            host.batchChanged.emit()
 
     def apply_video_metadata_changes(self, video_ids: set[str]) -> bool:
         host = self._host
         host._batch_metadata_settings_changed = False
         host._batch_metadata_results_changed = False
+        host._batch_metadata_status_changed = False
         batch_ids = set(getattr(host, "_batch_video_ids", []))
         if self._catalog_members_source is not host._catalog_videos:
             self._index_catalog_members()
@@ -469,6 +481,7 @@ class ProjectWorkspaceController:
                             [files.get(field) for field in (*ASSETS.values(), "video_input", "thumbnail")],
                             getattr(video, "active_artifacts", {}))
                 host._batch_metadata_settings_changed |= settings_signature(previous) != settings_signature(current)
+                host._batch_metadata_status_changed |= previous.status != current.status
                 host._batch_metadata_results_changed |= any(getattr(previous, field, None) != getattr(current, field, None)
                     for field in ("status", "error", "step", "original_filename"))
             if video_id == host._selected_video_id and getattr(current, "project_type", "") == "manual":

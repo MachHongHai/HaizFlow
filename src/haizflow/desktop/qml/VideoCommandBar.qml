@@ -27,6 +27,7 @@ Rectangle {
         && AppController.selectedStatus === "done" && root.hasOutput
     readonly property bool showRerun: root.canReview || root.canResume || root.canViewResult
     readonly property bool canStart: root.canProcess && !root.showRerun
+    readonly property bool needsBatchUpdate: AppController.selectedBatchRunKind === "update"
     readonly property string headline: root.preparingMusic
         ? qsTr("Đang lấy âm thanh từ video…")
         : AppController.selectedStatus === "failed"
@@ -41,6 +42,7 @@ Rectangle {
                         ? qsTr("Đang tạm dừng…")
                     : AppController.selectedStatus === "paused"
                         ? qsTr("Đã tạm dừng")
+                    : root.needsBatchUpdate && !root.selectedQueued ? qsTr("Cần cập nhật kết quả")
                     : AppController.selectedStatus === "pending" && !root.selectedQueued
                         ? qsTr("Chưa xử lý")
                     : root.selectedQueued && !root.selectedProcessing
@@ -107,7 +109,8 @@ Rectangle {
             DeferredActionButton {
                 objectName: "autoProcessButton"
                 visible: root.canStart
-                readyText: ["done", "failed", "cancelled"].indexOf(AppController.selectedStatus) >= 0
+                readyText: root.needsBatchUpdate ? qsTr("Cập nhật kết quả…")
+                    : ["done", "failed", "cancelled"].indexOf(AppController.selectedStatus) >= 0
                     ? qsTr("Xử lý lại") : qsTr("Xử lý")
                 iconGlyph: "\uE768"
                 variant: "primary"

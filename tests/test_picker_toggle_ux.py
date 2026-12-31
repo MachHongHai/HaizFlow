@@ -138,6 +138,22 @@ def selector_parts(window, trigger_name, popup_name):
     return selector, trigger, popup
 
 
+@pytest.mark.parametrize("include_library", [True, False])
+def test_media_source_menu_uses_only_available_entries_in_order(create_window, include_library):
+    window, warnings = create_window(
+        f'MediaSourceImportButton {{ objectName: "selector"; x: 250; y: 80; '
+        f'includeLibrary: {str(include_library).lower()} }}'
+    )
+    selector, trigger, menu = selector_parts(window, "selector", "mediaSourceMenu")
+    click(window, trigger)
+    expected = ["File", "Link"] + (["Library"] if include_library else []) + ["Downloads"]
+    assert menu.property("opened") and menu.property("count") == len(expected), warnings
+    items = [selector.findChild(QQuickItem, f"mediaSourceFrom{name}") for name in expected]
+    assert all(item is not None and item.isVisible() for item in items)
+    rows = [item.mapToScene(QPointF()).y() for item in items]
+    assert rows == sorted(set(rows))
+
+
 @pytest.mark.parametrize("type_name,properties,trigger_name,popup_name", SELECTORS)
 def test_selector_second_click_closes_and_outside_escape_do_not_reopen(
     create_window, type_name, properties, trigger_name, popup_name,

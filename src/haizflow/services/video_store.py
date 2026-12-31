@@ -755,6 +755,17 @@ def get_video(video_id: str) -> Optional[VideoInfo]:
         return _get_video_unlocked(video_id)
 
 
+def save_generated_thumbnail(video_id: str, thumbnail: str, *, expected_input: str) -> bool:
+    with _video_lock(video_id):
+        video = _get_video_unlocked(video_id)
+        if (not video or (video.files.get("video_input") or video.files.get("input_video") or "") != expected_input
+                or not os.path.isfile(thumbnail)):
+            return False
+        video.files["thumbnail"] = thumbnail
+        _save_video_unlocked(video)
+        return True
+
+
 def bind_project_video_identity(project: dict) -> None:
     """Make legacy ownership explicit without changing any workspace paths."""
     root = os.path.realpath(project_store.project_videos_dir_for_key(project["key"]))
@@ -1240,8 +1251,16 @@ def list_videos(*, projects=None) -> List[VideoInfo]:
 
 def recover_interrupted_videos() -> list[str]:
     """Turn stale in-progress metadata into resumable paused videos at startup."""
+    from haizflow.services.batch_feedback import BATCH_WAITING_PAUSE
+
     recovered: list[str] = []
     for video in list_videos():
+        if video.project_type == "batch" and video.status == "pending" and video.step == "queued":
+            # The queue is in memory. Keep membership after an exit without
+            # taking in genuinely new or previously completed videos.
+            if update_video(video.video_id, status="paused", error=None, step="paused", step_detail=BATCH_WAITING_PAUSE):
+                recovered.append(video.video_id)
+            continue
         if video.status != "processing":
             continue
         interrupted_step = video.resume_step or video.step or "processing"

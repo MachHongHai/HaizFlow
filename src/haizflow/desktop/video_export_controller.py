@@ -5,14 +5,15 @@ import queue
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, QTimer
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, QTimer, Signal
 
 from haizflow.desktop.localization import QFileDialog, QMessageBox, native_media_dialog_directory
 from haizflow.desktop.media import thumbnail_source
 from haizflow.services import desktop_settings, video_store
 from haizflow.services.video_export import (
     EXPORT_PRESETS, ExportCancelled, adopt_legacy_render, batch_filename, current_render, destination_identity,
-    export_filename, export_video, legacy_render_owned, preset_settings, project_display_name, validate_export_destination,
+    export_video, legacy_render_owned, preset_settings,
+    suggested_export_filename, validate_batch_export_destinations, validate_export_destination,
 )
 
 _ACTIVE_JOB_STATES = {"preparing", "rendering", "exporting", "pending"}
@@ -68,6 +69,8 @@ def export_job_summary(jobs):
 
 
 class VideoExportController(QObject):
+    batchConflictsReady = Signal(int, "QVariantMap", str)
+
     def __init__(self, host, *, copier=export_video):
         super().__init__(host)
         self.host = host
@@ -89,6 +92,9 @@ class VideoExportController(QObject):
         self._preparation_events = queue.Queue()
         self._preparation_worker = None
         self._preparing_video_ids = set()
+        self._conflict_events = queue.Queue()
+        self._conflict_worker = None
+        self._conflict_request_id = 0
         self.timer = QTimer(self)
         self.timer.setInterval(150)
         self.timer.timeout.connect(self.poll)
@@ -149,12 +155,13 @@ class VideoExportController(QObject):
             or (job["status"] in _TERMINAL_JOB_STATES and job.get("runScopeId") and not job.get("runSettled"))
         }
 
-    def forget_video(self, video_id):
-        self.jobs = [job for job in self.jobs if job["videoId"] != video_id]
-        self._batch_notices = [[job for job in group if job["videoId"] != video_id]
+    def forget_videos(self, video_ids):
+        self.jobs = [job for job in self.jobs if job["videoId"] not in video_ids]
+        self._batch_notices = [[job for job in group if job["videoId"] not in video_ids]
                                for group in self._batch_notices]
         self._batch_notices = [group for group in self._batch_notices if group]
-        self._copy_cancels.pop(video_id, None)
+        for video_id in video_ids:
+            self._copy_cancels.pop(video_id, None)
         self.changed()
 
     def _capture_render_owner(self, job):
@@ -195,7 +202,8 @@ class VideoExportController(QObject):
         kept = result_segments.kept_ranges(document) if document else []
         return {
             "videoId": video.video_id,
-            "filename": export_filename(project_display_name(video)),
+            "batchVideo": video.project_type == "batch",
+            "filename": suggested_export_filename(video),
             "preset": getattr(video, "export_preset", "source"),
             "ready": bool(current_render(video, verify=False)),
             "segments": result_segments.ranges(document) if document else [],
@@ -209,13 +217,24 @@ class VideoExportController(QObject):
         }
 
     def batch_settings(self) -> dict:
-        videos = [video_store.get_video(key) for key in self.host._batch_video_ids]
+        from haizflow.services.batch_feedback import batch_run_kind, batch_pause_point
+
+        deleted = getattr(self.host, "_deleted_video_ids", ())
+        catalog = getattr(self.host, "_catalog_videos", {})
+        revision = getattr(self.host, "_last_video_metadata_revision", None)
+        changes = video_store.metadata_changes_since(revision) if revision is not None and catalog else None
+        current_ids = catalog.keys() - changes[1] if changes is not None else set()
+        videos = [catalog.get(key) if key in current_ids or key in self._preparing_video_ids else video_store.get_video(key)
+                  for key in self.host._batch_video_ids if key not in deleted]
         videos = [video for video in videos if video]
-        result = self.settings(videos[0]) if videos else {}
+        result = {"preset": getattr(videos[0], "export_preset", "source") if videos else "source",
+                  "presets": [{"value": value, "label": self.text(item["label"], item["en"])}
+                              for value, item in EXPORT_PRESETS.items()]}
         result.update(projectKey=str(self.host._selected_project_key or ""),
                       videoIds=[video.video_id for video in videos], count=len(videos),
-                      videos=[{"videoId": video.video_id, "name": video.original_filename,
+                      videos=[{"videoId": video.video_id, "name": batch_filename(video) if getattr(video, "export_name", "") else video.original_filename,
                                "status": video.status, "step": getattr(video, "step", ""), "progress": video.progress,
+                               "runKind": batch_run_kind(video), "pausePoint": batch_pause_point(video),
                                "thumbnailSource": thumbnail_source((video.files or {}).get("thumbnail") or "")}
                               for video in videos])
         return result
@@ -238,6 +257,8 @@ class VideoExportController(QObject):
         try:
             targets = []
             for video_id in self.host._batch_video_ids:
+                if video_id in getattr(self.host, "_deleted_video_ids", ()):
+                    continue
                 video = video_store.get_video(video_id)
                 if video:
                     target = validate_export_destination(Path(directory) / batch_filename(video))
@@ -259,9 +280,17 @@ class VideoExportController(QObject):
         return str(Path(directory).resolve())
 
     def batch_destination_conflicts(self, project_key, video_ids, directory) -> dict[str, str]:
-        if (project_key != str(self.host._selected_project_key or "") or not directory
-                or not set(video_ids).issubset(self.host._batch_video_ids)):
-            return {}
+        return (self._scan_batch_conflicts(project_key, video_ids, directory)
+                if self._owns_batch_conflict_request(project_key, video_ids, directory) else {})
+
+    def _owns_batch_conflict_request(self, project_key, video_ids, directory) -> bool:
+        ids = set(video_ids)
+        return bool(project_key and project_key == str(self.host._selected_project_key or "") and directory and ids
+                    and not ids.intersection(getattr(self.host, "_deleted_video_ids", ()))
+                    and ids.issubset(self.host._batch_video_ids))
+
+    @staticmethod
+    def _scan_batch_conflicts(project_key, video_ids, directory) -> dict[str, str]:
         conflicts = {}
         for key in video_ids:
             video = video_store.get_video(key)
@@ -276,6 +305,28 @@ class VideoExportController(QObject):
                 # Keep the exact stat values across the QML boundary.
                 conflicts[key] = str(identity)
         return conflicts
+
+    def request_batch_conflicts(self, project_key, video_ids, directory) -> int:
+        ids = tuple(video_ids)
+        if (not self._owns_batch_conflict_request(project_key, ids, directory)
+                or self._conflict_worker and self._conflict_worker.is_alive()):
+            return 0
+        self._conflict_request_id += 1
+        token = self._conflict_request_id
+        events = self._conflict_events
+        scan = self._scan_batch_conflicts
+
+        def check():
+            try:
+                conflicts = scan(project_key, ids, directory)
+                error = None
+            except Exception as exc:
+                conflicts, error = {}, exc
+            events.put((token, project_key, ids, directory, conflicts, error))
+
+        self._conflict_worker = threading.Thread(target=check, name="batch-destination-check", daemon=True)
+        self._conflict_worker.start()
+        return token
 
     def _set_jobs(self, jobs):
         # Keep every live owner/destination when another Auto project queues.
@@ -300,7 +351,7 @@ class VideoExportController(QObject):
             return ""
         settings = desktop_settings.load_settings()
         directory = settings.get("last_export_directory") or native_media_dialog_directory()
-        filename = export_filename(project_display_name(video))
+        filename = suggested_export_filename(video)
         title = self.text("Chọn nơi xuất âm thanh", "Choose audio export location") if audio_only else self.text(
             "Chọn nơi xuất video", "Choose video export location")
         if audio_only:
@@ -455,65 +506,25 @@ class VideoExportController(QObject):
 
     def start_batch_to(self, project_key, video_ids, preset, directory, *, overwrite=False, process=True,
                        background=False, confirmed_conflicts=None, reuse_unchanged=False) -> bool:
-        """Capture destinations and validate the whole batch before enqueueing."""
+        """Capture a batch and check all targets before retiring any render."""
         if (self.busy or not video_ids or project_key != str(self.host._selected_project_key or "")
                 or len(set(video_ids)) != len(video_ids)
                 or set(video_ids).intersection(getattr(self.host, "_deleted_video_ids", set()))
                 or not set(video_ids).issubset(self.host._batch_video_ids)):
             return False
-        videos = [video_store.get_video(key) for key in video_ids]
-        if any(not video or video.project_type != "batch" or video.project_key != project_key
-               or self.host._processing_queue.contains(video.video_id) or video.status == "processing"
-               or process and video.status == "awaiting_review"
-               for video in videos):
-            return False
-        jobs = []
+        if process and background:
+            return self._start_batch_preparation(project_key, tuple(video_ids), str(preset), str(directory),
+                                                 overwrite, confirmed_conflicts, reuse_unchanged)
         try:
-            preset_settings(str(preset))
-            if not Path(directory).is_dir():
-                raise FileNotFoundError(directory)
-            for video in videos:
-                target = validate_export_destination(Path(directory) / batch_filename(video))
-                identity = destination_identity(target)
-                replace = bool(overwrite)
-                if confirmed_conflicts is not None:
-                    replace = (replace and identity is not None
-                               and confirmed_conflicts.get(video.video_id) == str(identity))
-                if identity is not None and not replace:
-                    raise FileExistsError(str(target))
-                jobs.append({"videoId": video.video_id, "name": target.name, "path": str(target),
-                             "status": "rendering" if process else "pending", "progress": 0, "error": "",
-                             "overwrite": replace, "process": bool(process), "queued": bool(process),
-                             "reuseUnchanged": bool(process and reuse_unchanged),
-                             "targetIdentity": identity if confirmed_conflicts is not None
-                             else self._chosen_targets.get(str(target), identity)})
-        except (OSError, ValueError) as exc:
+            videos, jobs = self._inspect_batch_start(project_key, video_ids, preset, directory, overwrite,
+                                                     process, confirmed_conflicts, reuse_unchanged, self._chosen_targets)
+        except (OSError, RuntimeError, ValueError) as exc:
             self.alert(exc)
             return False
         from haizflow.desktop.project_commands_controller import ProjectCommandsController
 
         if process and not ProjectCommandsController._resources_ready_for_videos(self.host, videos):
             return False
-        if process and background:
-            # Retire only the captured members' cache off the Qt click handler.
-            for job in jobs:
-                job["status"] = "preparing"
-            self._set_jobs(jobs)
-            self.cancel.clear()
-            self._watch_batch(jobs)
-            self._preparing_video_ids = {video.video_id for video in videos}
-
-            def prepare():
-                try:
-                    prepared = self._prepare_batch(videos, jobs)
-                    self._preparation_events.put((prepared, jobs, str(preset), ""))
-                except Exception as exc:
-                    self._preparation_events.put(([], jobs, str(preset), str(exc)))
-
-            self._preparation_worker = threading.Thread(target=prepare, name="batch-restart-prepare", daemon=False)
-            self.changed()
-            self._preparation_worker.start()
-            return True
         if process:
             try:
                 videos = self._prepare_batch(videos, jobs)
@@ -540,17 +551,97 @@ class VideoExportController(QObject):
         self._watch_batch(jobs)
         return True
 
-    def _prepare_batch(self, videos, jobs):
+    def _inspect_batch_start(self, project_key, video_ids, preset, directory, overwrite, process,
+                             confirmed_conflicts, reuse_unchanged, chosen_targets):
+        videos = [video_store.get_video(key) for key in video_ids]
+        if any(not video or video.project_type != "batch" or video.project_key != project_key
+               or self.host._processing_queue.contains(video.video_id) or video.status == "processing"
+               or process and video.status == "awaiting_review" for video in videos):
+            raise RuntimeError(self.text("Danh sách video đã đổi hoặc đang được xử lý.",
+                                         "The video selection changed or contains active work."))
+        preset_settings(str(preset))
+        if not Path(directory).is_dir():
+            raise FileNotFoundError(directory)
+        targets = validate_batch_export_destinations(Path(directory) / batch_filename(video) for video in videos)
+        if len({target.name.casefold() for target in targets}) != len(targets):
+            raise ValueError(self.text("Tên tệp xuất bị trùng. Hãy đổi tên một trong các video được chọn.",
+                                       "Export filenames overlap. Rename one of the selected videos."))
+        jobs = []
+        for video, target in zip(videos, targets):
+            identity = destination_identity(target)
+            replace = bool(overwrite)
+            if confirmed_conflicts is not None:
+                replace = replace and identity is not None and confirmed_conflicts.get(video.video_id) == str(identity)
+            if identity is not None and not replace:
+                raise FileExistsError(str(target))
+            jobs.append({"videoId": video.video_id, "name": target.name, "path": str(target),
+                         "status": "rendering" if process else "pending", "progress": 0, "error": "",
+                         "overwrite": replace, "process": bool(process), "queued": bool(process),
+                         "reuseUnchanged": bool(process and reuse_unchanged),
+                         "targetIdentity": identity if confirmed_conflicts is not None
+                         else chosen_targets.get(str(target), identity)})
+        return videos, jobs
+
+    def _start_batch_preparation(self, project_key, video_ids, preset, directory, overwrite,
+                                 confirmed_conflicts, reuse_unchanged) -> bool:
+        from haizflow.desktop.project_commands_controller import ProjectCommandsController
+
+        chosen = dict(self._chosen_targets)
+        conflicts = None if confirmed_conflicts is None else dict(confirmed_conflicts)
+        catalog = getattr(self.host, "_catalog_videos", {})
+        jobs = [{"videoId": key, "name": getattr(catalog.get(key), "original_filename", key), "path": "",
+                 "status": "preparing", "progress": 0, "error": "", "process": True, "queued": True}
+                for key in video_ids]
+        previous = {job["videoId"]: job for job in self.jobs
+                    if job["videoId"] in video_ids and job["status"] in {"paused", "awaiting_review"}}
+        self._set_jobs(jobs)
+        self.cancel.clear()
+        self._preparing_video_ids = set(video_ids)
+
+        def prepare():
+            restorable = previous
+            try:
+                if self.cancel.is_set():
+                    raise ExportCancelled()
+                videos, targets = self._inspect_batch_start(project_key, video_ids, preset, directory, overwrite,
+                                                             True, conflicts, reuse_unchanged, chosen)
+                if self.cancel.is_set():
+                    raise ExportCancelled()
+                if not ProjectCommandsController._resources_ready_for_videos(self.host, videos):
+                    # The readiness check already told the user what's missing.
+                    self._preparation_events.put(([], jobs, [], None, restorable))
+                    return
+                for target in targets:
+                    target["status"] = "preparing"
+                # Once a restart can replace files, the previous export job
+                # no longer necessarily describes a resumable render.
+                if not self.cancel.is_set():
+                    restorable = {}
+                prepared = self._prepare_batch(videos, targets, live_jobs=jobs)
+                for video in prepared:
+                    video_store.update_video(video.video_id, export_preset=preset)
+                self._preparation_events.put((prepared, jobs, targets, "", restorable))
+            except Exception as exc:
+                self._preparation_events.put(([], jobs, [], self.error_text(exc), restorable))
+
+        self._preparation_worker = threading.Thread(target=prepare, name="batch-restart-prepare", daemon=False)
+        self.changed()
+        self._preparation_worker.start()
+        return True
+
+    def _prepare_batch(self, videos, jobs, *, live_jobs=None):
+        live = jobs if live_jobs is None else live_jobs
         # Validate all members before the first destructive reset.
-        for video in videos:
+        for video, active in zip(videos, live):
             if self.cancel.is_set():
                 for job in jobs:
                     job.update(status="cancelled", error="")
                 return []
-            video_store.validate_video_restart(video.video_id)
+            if not active.get("cancelRequested"):
+                video_store.validate_video_restart(video.video_id)
         ready = []
-        for video, job in zip(videos, jobs):
-            if self.cancel.is_set() or job.get("cancelRequested"):
+        for video, job, active in zip(videos, jobs, live):
+            if self.cancel.is_set() or active.get("cancelRequested"):
                 job.update(status="cancelled", error="")
                 continue
             try:
@@ -567,8 +658,9 @@ class VideoExportController(QObject):
 
         ready = []
         incremental_previous = {}
+        jobs_by_id = {job["videoId"]: job for job in jobs}
         for video in videos:
-            job = next(item for item in jobs if item["videoId"] == video.video_id)
+            job = jobs_by_id[video.video_id]
             if self.cancel.is_set() or job.get("cancelRequested"):
                 job.update(status="cancelled", error="")
                 continue
@@ -694,10 +786,10 @@ class VideoExportController(QObject):
     def start_batch(self) -> bool:
         if self.busy:
             return False
-        videos = [video_store.get_video(identifier) for identifier in self.host._batch_video_ids]
+        deleted = getattr(self.host, "_deleted_video_ids", ())
+        videos = [video_store.get_video(key) for key in self.host._batch_video_ids if key not in deleted]
         videos = [video for video in videos if video]
         ready_videos = [video for video in videos if video.status == "done"
-                        and video.video_id not in getattr(self.host, "_deleted_video_ids", ())
                         and not self.host._processing_queue.contains(video.video_id)
                         and (current_render(video, verify=False)
                              or (not (video.active_artifacts or {}).get("export")
@@ -836,17 +928,33 @@ class VideoExportController(QObject):
         return min(99, raw)
 
     def poll(self):
+        while not self._conflict_events.empty():
+            token, project_key, ids, directory, conflicts, error = self._conflict_events.get_nowait()
+            if not self._owns_batch_conflict_request(project_key, ids, directory):
+                self.batchConflictsReady.emit(token, {}, self.text("Dự án hoặc danh sách video đã đổi.",
+                                                                  "The project or video selection has changed."))
+            else:
+                self.batchConflictsReady.emit(token, conflicts, self.error_text(error) if error else "")
         while not self._preparation_events.empty():
-            videos, jobs, preset, error = self._preparation_events.get_nowait()
+            videos, jobs, targets, error, previous = self._preparation_events.get_nowait()
             self._preparing_video_ids.difference_update(job["videoId"] for job in jobs)
-            if error:
+            if error != "":
+                failed = False
+                detail = error or self.text("Kiểm tra tài nguyên chưa đạt.", "Resource check did not pass.")
                 for job in jobs:
                     if job["status"] == "preparing":
-                        job.update(status="failed", error=error)
-            else:
+                        job.update(status="failed", error=detail)
+                        failed = True
+                if error and failed:
+                    self.host.appAlertRequested.emit(self.text("Chưa thể xử lý hàng loạt", "Batch could not start"),
+                                                     detail, "warning")
+                self.host.refreshVideos()
+            elif not previous:
+                self._watch_batch(jobs)
                 try:
-                    for video in videos:
-                        video_store.update_video(video.video_id, export_preset=preset)
+                    for job, target in zip(jobs, targets):
+                        if not job.get("cancelRequested"):
+                            job.update(target)
                     self._enqueue_prepared_batch(videos, jobs)
                 except (OSError, RuntimeError, ValueError) as exc:
                     from haizflow.services import processing_runs
@@ -856,6 +964,10 @@ class VideoExportController(QObject):
                                 and not self.host._processing_queue.contains(job["videoId"])):
                             processing_runs.disarm_export(job["videoId"])
                             job.update(status="failed", error=str(exc))
+            if previous:
+                placeholders = {id(job) for job in jobs}
+                self.jobs = [previous.get(job["videoId"], job) if id(job) in placeholders else job
+                             for job in self.jobs]
             self.changed()
         self._cancelling_render_tokens = {
             key: token for key, token in self._cancelling_render_tokens.items()
@@ -893,6 +1005,12 @@ class VideoExportController(QObject):
                 pending_cleanup = pending_cleanup or not complete
                 settled_run = settled_run or bool(job.get("runScopeId"))
             if job["status"] not in {"rendering", "paused", "awaiting_review"}:
+                continue
+            if (job["status"] == "rendering" and pending_video_ids is not None
+                    and job["videoId"] in pending_video_ids and (job.get("process") or job.get("renderRequired"))):
+                if not job.get("queued"):
+                    job["queued"] = True
+                    changed = True
                 continue
             video = video_store.get_video(job["videoId"])
             if video and (job.get("process") or job.get("renderRequired")):

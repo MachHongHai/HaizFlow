@@ -47,6 +47,8 @@ ApplicationWindow {
     property int routeHistoryIndex: 0
     readonly property bool compactNavigation: width < 1280
     readonly property bool videoProcessing: AppController.isProcessing && !AppController.isSwitchingProcessingDevice
+    readonly property bool currentBatchRunning: Boolean(AppController.isProcessingBatch)
+        || ((currentRoute === routeBatchWorkspace || currentRoute === routeBatchVideo) && AppController.isBatchRunning)
     readonly property var activeExportJob: (projectWorkspaceVisible
         ? AppController.videoExportScopeSummary.activeJob
         : AppController.videoExportSummary.activeJob) || ({})
@@ -56,7 +58,7 @@ ApplicationWindow {
     readonly property var downloader: AppController.mediaDownloader
     // qmllint enable stale-property-read
     readonly property bool selectedTaskFailed: projectWorkspaceVisible
-        && !root.exportWorking && AppController.selectedStatus === "failed"
+        && !root.exportWorking && !root.currentBatchRunning && AppController.selectedStatus === "failed"
     readonly property bool selectedTaskPaused: projectWorkspaceVisible
         && AppController.selectedStatus === "paused"
     readonly property bool selectedTaskQueued: projectWorkspaceVisible
@@ -358,6 +360,7 @@ ApplicationWindow {
         function onAutoProcessingRequested() { videoExportDialogLoader.invoke("openForProcessing", []); }
         function onBatchProcessingRequested(processFirst) { videoExportDialogLoader.invoke("openForBatch", [processFirst]); }
         function onSelectedBatchProcessingRequested(videoIds) { videoExportDialogLoader.invoke("openForBatch", [true, videoIds]); }
+        function onScopedBatchProcessingRequested(videoIds) { videoExportDialogLoader.invoke("openForBatch", [true, videoIds]); }
         function onVideoExportStarted() { videoExportJobsDialogLoader.invoke("openForVideos", [AppController.videoExportScope]); }
         function onVideoExportProgressRequested() { videoExportJobsDialogLoader.invoke("openForVideos", [AppController.videoExportScope]); }
     }
@@ -456,6 +459,9 @@ ApplicationWindow {
         target: AppController
         function onProjectRenameRequested(key, name) {
             projectRenameDialogLoader.invoke("openForProject", [key, name]);
+        }
+        function onBatchVideoRenameRequested(videoId, name) {
+            projectRenameDialogLoader.invoke("openForBatchVideo", [videoId, name]);
         }
 
         function onVideoDeleted() {
@@ -677,12 +683,13 @@ ApplicationWindow {
                     : root.selectedTaskQueued ? "queued" : "ready"
             message: root.selectedTaskFailed ? AppController.selectedFailureMessage
                 : root.exportWorking ? (root.activeExportJob.status === "rendering"
-                    ? qsTr("Đang dựng video") : root.activeExportJob.status === "exporting"
+                    ? (root.currentBatchRunning ? qsTr("Đang xử lý hàng loạt") : qsTr("Đang dựng video"))
+                    : root.activeExportJob.status === "exporting"
                     ? (root.activeExportJob.audioOnly ? qsTr("Đang xuất âm thanh") : qsTr("Đang hoàn thiện và lưu video"))
                     : qsTr("Đang chuẩn bị xuất"))
                 : root.videoProcessing ? (AppController.isSelectedVideoProcessing
                     ? AppController.selectedStageLabel
-                    : qsTr("Đang xử lý video khác"))
+                    : root.currentBatchRunning ? qsTr("Đang xử lý hàng loạt") : qsTr("Đang xử lý video khác"))
                 : root.selectedTaskPaused || root.selectedTaskQueued
                     ? I18n.progressDetail(AppController.selectedProgressDetail) : ""
             progress: root.exportWorking ? (root.activeExportJob.status === "exporting"
@@ -693,7 +700,7 @@ ApplicationWindow {
                 && AppController.selectedStepId !== "waiting_for_models"
                 && AppController.selectedStepId !== "starting"
                 ? Math.max(0, Math.min(1, AppController.selectedProgress / 100))
-                : root.selectedTaskPaused
+                : root.selectedTaskPaused && !root.currentBatchRunning
                     ? Math.max(0, Math.min(1, AppController.selectedProgress / 100)) : -1
         }
     }

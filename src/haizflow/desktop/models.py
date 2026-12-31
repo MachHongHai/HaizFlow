@@ -22,9 +22,13 @@ from PySide6.QtCore import (
 
 from haizflow.core.storage_ownership import owned_path
 from haizflow.desktop.media import create_video_thumbnail_path, thumbnail_source
+from haizflow.services.batch_feedback import batch_pause_point, batch_run_kind
+from haizflow.services.processing_resume import legacy_batch_gemini_failure
 
 
 def presentation_video_status(video):
+    if legacy_batch_gemini_failure(video):
+        return "paused"
     # Compatibility for Manual exports cancelled by older builds. The export
     # job was cancelled, not the project's existing completed editor work.
     if (getattr(video, "project_type", "") == "manual" and video.status == "cancelled"
@@ -235,6 +239,8 @@ class VideoListModel(QAbstractListModel):
     ThumbnailRole = Qt.ItemDataRole.UserRole + 8
     ProjectNameRole = Qt.ItemDataRole.UserRole + 9
     VideoSizeRole = Qt.ItemDataRole.UserRole + 10
+    BatchRunKindRole = Qt.ItemDataRole.UserRole + 11
+    BatchPausePointRole = Qt.ItemDataRole.UserRole + 12
 
     def __init__(self):
         super().__init__()
@@ -255,9 +261,11 @@ class VideoListModel(QAbstractListModel):
         return self._role_snapshots[index.row()].get(role)
 
     def _role_values(self, video):
+        batch = getattr(video, "project_type", "") == "batch"
+        name = getattr(video, "export_name", "") if batch else ""
         return {
             self.VideoIdRole: video.video_id,
-            self.FileRole: video.original_filename,
+            self.FileRole: name + ".mp4" if name else video.original_filename,
             self.ModeRole: "Full Auto",
             self.StatusRole: presentation_video_status(video),
             self.StepRole: video.step,
@@ -266,6 +274,8 @@ class VideoListModel(QAbstractListModel):
             self.ThumbnailRole: self._thumbnail_source(video),
             self.ProjectNameRole: video.project_name or video.original_filename,
             self.VideoSizeRole: self._video_size(video),
+            self.BatchRunKindRole: batch_run_kind(video) if batch else "",
+            self.BatchPausePointRole: batch_pause_point(video) if batch else "",
         }
 
     def roleNames(self):
@@ -280,6 +290,8 @@ class VideoListModel(QAbstractListModel):
             self.ThumbnailRole: b"thumbnailSource",
             self.ProjectNameRole: b"projectName",
             self.VideoSizeRole: b"videoSize",
+            self.BatchRunKindRole: b"batchRunKind",
+            self.BatchPausePointRole: b"batchPausePoint",
         }
 
     def set_videos(self, videos):

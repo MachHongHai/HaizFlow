@@ -603,20 +603,22 @@ class MultiProjectControllerTests(unittest.TestCase):
         host._enqueue_videos.assert_not_called()
         host.appAlertRequested.emit.assert_called_once()
 
-    def test_resume_batch_requeues_paused_and_new_pending_videos(self):
+    def test_resume_batch_only_requeues_paused_members(self):
         paused = SimpleNamespace(video_id="video-paused", status="paused")
         from haizflow.services.processing_resume import configuration_snapshot
 
         paused.processing_configuration = configuration_snapshot(paused, "cpu")
         pending = SimpleNamespace(video_id="video-pending", status="pending")
         done = SimpleNamespace(video_id="video-done", status="done")
-        videos = {video.video_id: video for video in (paused, pending, done)}
+        update = SimpleNamespace(video_id="video-old-with-new-settings", status="pending", step="batch_update_required")
+        failed = SimpleNamespace(video_id="video-failed", status="failed")
+        videos = {video.video_id: video for video in (paused, pending, done, update, failed)}
         host = SimpleNamespace(
             _batch_video_ids=list(videos),
             _batch_running=False,
             _batch_stop_requested=True,
             _processing_queue=SimpleNamespace(contains=Mock(return_value=False)),
-            _enqueue_videos=Mock(return_value=2),
+            _enqueue_videos=Mock(return_value=1),
             batchChanged=SimpleNamespace(emit=Mock()),
         )
 
@@ -627,9 +629,9 @@ class MultiProjectControllerTests(unittest.TestCase):
             ),
             patch("haizflow.desktop.project_commands_controller.video_store.log_to_video"),
         ):
-            ProjectCommandsController(host).resume_batch()
+            self.assertTrue(ProjectCommandsController(host).resume_batch())
 
-        host._enqueue_videos.assert_called_once_with([paused.video_id, pending.video_id])
+        host._enqueue_videos.assert_called_once_with([paused.video_id])
         self.assertTrue(host._batch_running)
         self.assertFalse(host._batch_stop_requested)
 
@@ -789,7 +791,7 @@ class MultiProjectControllerTests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in set_music.call_args_list], [str(music), str(music)])
         self.assertTrue(all(call.kwargs["speaker_mode"] == "single" for call in update_video.call_args_list))
 
-    def test_batch_settings_requeues_changed_results_and_preserves_unedited_subtitle_fields(self):
+    def test_batch_settings_marks_changed_results_for_explicit_update_and_preserves_subtitle_fields(self):
         config = VideoConfig(project_type="batch", tts_provider="omnivoice", target_language="vi",
                              tts_voice="omnivoice:male-natural", original_video_volume=60,
                              enable_audio_separation=False, translation_model="q4",
@@ -812,7 +814,8 @@ class MultiProjectControllerTests(unittest.TestCase):
             ))
         changes = update.call_args.kwargs
         self.assertEqual(changes["status"], "pending")
-        self.assertEqual(changes["resume_step"], "starting")
+        self.assertEqual(changes["step"], "batch_update_required")
+        self.assertEqual(changes["resume_step"], "reuse_unchanged")
         self.assertNotIn("checkpoints", changes)
         self.assertEqual(changes["subtitle_style"].font_family, "Bangers")
         self.assertFalse(changes["subtitle_style"].bold)
@@ -829,7 +832,7 @@ class MultiProjectControllerTests(unittest.TestCase):
 
         self.assertIn('text: qsTr("Cài đặt hàng loạt")', batch_page)
         self.assertNotIn("setupVisible: true", batch_page)
-        self.assertIn("AppController.batchPausedCount > 0", batch_page)
+        self.assertIn("readonly property var pausedIds: runGroups.resume", batch_page)
         self.assertIn("AppController.resumeBatch()", batch_page)
         self.assertIn("id: queueToolbar", batch_page)
         self.assertIn("id: batchCommandBar", batch_page)
@@ -855,7 +858,11 @@ class MultiProjectControllerTests(unittest.TestCase):
         self.assertIn('batchAudioMixDialogLoader.invoke("open", [])', settings)
         self.assertNotIn("AppSlider {", settings)
         self.assertNotIn("onClosed: saveDraft()", settings)
-        self.assertIn('qsTr("Áp dụng và ghi đè") : qsTr("Áp dụng")', settings)
+        self.assertIn('text: qsTr("Áp dụng cho tất cả")', settings)
+        self.assertIn("root.saveDraft(false)", settings)
+        self.assertIn("root.saveDraft(true)", settings)
+        self.assertNotIn('objectName: "batchReplaceOverrides"', settings)
+        self.assertNotIn("Theme.warningMuted", settings)
         self.assertNotIn('I18n.t("Apply to all videos")', settings)
 
         batch_audio_dialog = (ROOT / "src" / "haizflow" / "desktop" / "qml" / "BatchAudioMixDialog.qml").read_text(
@@ -1017,6 +1024,29 @@ class MultiProjectControllerTests(unittest.TestCase):
         self.assertNotIn("AppController.ttsVoice =", dialog_qml)
         self.assertNotIn("AppController.enableAudioSeparation =", dialog_qml)
         self.assertNotIn("AppController.originalVolume =", dialog_qml)
+
+    def test_batch_apply_to_all_confirms_before_overwriting_individual_settings(self):
+        host = SimpleNamespace(
+            _settings_language="vi",
+            batchSettingOverrides=Mock(return_value=[{"videoId": "custom-video"}]),
+        )
+        commands = SimpleNamespace(apply_batch_settings_values=Mock(return_value=True))
+        draft = {"ttsVolume": 75}
+        apply = HaizFlowController.applyBatchSettingsValues
+        with patch.object(HaizFlowController, "_project_commands_for", return_value=commands), \
+                patch.object(QMessageBox, "question", side_effect=[
+                    QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes,
+                ]) as confirm:
+            self.assertTrue(apply(host, "batch", draft, False))
+            confirm.assert_not_called()
+            commands.apply_batch_settings_values.assert_called_once_with("batch", draft, False)
+            commands.apply_batch_settings_values.reset_mock()
+
+            self.assertFalse(apply(host, "batch", draft, True))
+            commands.apply_batch_settings_values.assert_not_called()
+            self.assertTrue(apply(host, "batch", draft, True))
+            commands.apply_batch_settings_values.assert_called_once_with("batch", draft, True)
+            self.assertEqual(confirm.call_count, 2)
 
     def test_metadata_poll_skips_refresh_when_no_video_metadata_changed(self):
         controller = SimpleNamespace(

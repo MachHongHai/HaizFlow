@@ -166,9 +166,9 @@ class DeltaUpdateTests(unittest.TestCase):
         self.activate()
         ready = []
         self.assertEqual(launch(self.install, command_for=self.fake_command, timeout=3,
-                               on_starting=lambda: ready.append("starting"),
+                               on_starting=lambda core: ready.append(core.name),
                                on_ready=lambda: ready.append("ready")), 0)
-        self.assertEqual(ready, ["starting", "ready"])
+        self.assertEqual(ready, ["0.2.0", "ready"])
         self.assertEqual(self.layout.journal()["state"], "confirmed")
         self.assertEqual(self.layout.active()["active"], "0.2.0")
         self.assertEqual(self.before, self.user_data())
@@ -176,9 +176,13 @@ class DeltaUpdateTests(unittest.TestCase):
     def test_end_to_end_startup_failure_rolls_back_once(self):
         self.prepare()
         self.activate()
+        art_versions = []
         def command(root):
+            self.assertEqual(art_versions[-1], root.name)
             return [sys.executable, "-c", "raise SystemExit(7)"] if root.name == "0.2.0" else self.fake_command(root)
-        self.assertEqual(launch(self.install, command_for=command, timeout=3), 0)
+        self.assertEqual(launch(self.install, command_for=command, timeout=3,
+                               on_starting=lambda core: art_versions.append(core.name)), 0)
+        self.assertEqual(art_versions, ["0.2.0", "0.1.0"])
         self.assertEqual(self.layout.journal()["state"], "rolled_back")
         self.assertEqual(self.layout.active()["active"], "0.1.0")
         self.assertEqual(self.before, self.user_data())

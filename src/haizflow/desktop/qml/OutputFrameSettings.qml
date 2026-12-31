@@ -10,6 +10,8 @@ GridLayout {
     property bool editable: true
     property bool compact: false
     property bool showSpeed: false
+    property bool showFormatExamples: !compact
+    property bool compactSpeedLabel: compact
     property real outputSpeed: 1.0
     signal speedEdited(real value)
     signal edited(string value)
@@ -32,7 +34,7 @@ GridLayout {
         Layout.maximumWidth: implicitWidth
         Layout.alignment: Qt.AlignLeft
         enabled: root.editable
-        showExamples: !root.compact
+        showExamples: root.showFormatExamples
         outputFormat: root.outputFormat
         onEdited: function(value) { root.edited(value); }
     }
@@ -44,8 +46,8 @@ GridLayout {
         visible: root.showSpeed
         enabled: root.editable
         speed: root.outputSpeed
-        compactLabel: root.compact
-        explicitOutputLabel: !root.compact
+        compactLabel: root.compactSpeedLabel
+        explicitOutputLabel: !root.compactSpeedLabel
         onEdited: function(value) { root.speedEdited(value); }
     }
     Text {

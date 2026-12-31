@@ -184,11 +184,11 @@ if "--ui-smoke-test" in sys.argv:
     raise SystemExit(0)
 
 if __name__ == "__main__":
-    from haizflow.startup_splash import start, finish
-    if os.getenv("HAIZFLOW_STARTUP_SPLASH") != "1":
-        start(settings_path=Path(_runtime_config.RUNTIME_DATA_DIR) / "desktop-settings.json",
-              icon_path=Path(_runtime_config.BASE_DIR) / "desktop/assets/branding/haizflow.ico")
+    from haizflow.startup_splash import finish, start_for_core
+
     try:
+        start_for_core(settings_path=Path(_runtime_config.RUNTIME_DATA_DIR) / "desktop-settings.json",
+                       icon_path=Path(_runtime_config.BASE_DIR) / "desktop/assets/branding/haizflow.ico")
         from haizflow.desktop.main import main
         main()
     finally:

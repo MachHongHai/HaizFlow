@@ -11,6 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from haizflow.core.translation_models import is_cloud_model
 from haizflow.desktop.mcp_editor_commands import McpEditorCommands
+from haizflow.desktop.mcp_library_commands import McpLibraryCommands
 from haizflow.schemas.video import VideoConfig
 from haizflow.services import video_store
 from haizflow.services.source_media import SOURCE_MEDIA_EXTENSIONS
@@ -86,6 +87,8 @@ READ_COMMANDS = {
     "observe",
     "read_many",
     "library_items",
+    "library_status",
+    "library_downloads",
     "editor_layers",
     "title_templates",
 }
@@ -173,6 +176,12 @@ COMMANDS = READ_COMMANDS | {
     "subtitle_layout_apply",
     "translation_patch",
     "library_source",
+    "library_add_files",
+    "library_add_downloads",
+    "library_link_inspect",
+    "library_link_start",
+    "library_link_cancel",
+    "library_remove",
     "layer_add",
     "layer_order",
     "layer_effects",
@@ -201,7 +210,7 @@ def command_signature(function):
     return signature, {key: TypeAdapter(annotations[key]) for key in signature.parameters if key != "self"}
 
 
-class McpCommands(McpEditorCommands):
+class McpCommands(McpEditorCommands, McpLibraryCommands):
     def __init__(self, host, bridge):
         self.host, self.bridge = host, bridge
         self._replacement_requests = {}
@@ -463,6 +472,7 @@ class McpCommands(McpEditorCommands):
         if not scoped:
             value.update(import_busy=bool(host._media_import_busy),
                          manual_layer_import_busy=bool(getattr(host, "manualMediaImportBusy", False)),
+                         background_music_import_busy=bool(getattr(host, "backgroundMusicImportBusy", False)),
                          url_import_busy=host._url_importer.state in
                          {"inspecting", "downloading", "importing", "cancelling"})
         # Include all jobs, not just the displayed tail, in the idle decision.
@@ -479,6 +489,7 @@ class McpCommands(McpEditorCommands):
             "queued_video_ids": host._processing_queue.pending_ids(),
             "import_busy": bool(host._media_import_busy),
             "manual_layer_import_busy": bool(getattr(host, "manualMediaImportBusy", False)),
+            "background_music_import_busy": bool(getattr(host, "backgroundMusicImportBusy", False)),
             "exports": [
                 {**{key: job.get(key) for key in ("videoId", "status", "progress")},
                  "output": job.get("path"), "error": self._safe_detail(job.get("error"))}
@@ -893,10 +904,19 @@ class McpCommands(McpEditorCommands):
         self.host._project_commands.restart_selected_video(confirm=False)
         return self._accepted(self.host._processing_queue.contains(video_id))
 
-    def _background_music(self, video_id: str, path: str) -> dict:
+    def _background_music(self, video_id: str, path: str = "", media_id: str = "") -> dict:
         self._selected(video_id)
-        source = self._local_file(path, {".wav", ".mp3", ".m4a", ".flac", ".ogg"})
-        return self._accepted(self.host._project_import.set_background_music(str(source)))
+        if bool(path) == bool(media_id):
+            raise ValueError("Choose either a local audio path or a media_id from library_items.")
+        if media_id:
+            from haizflow.services import media_library
+
+            source = media_library.find_path(media_id, "source")
+            if not source:
+                raise ValueError("Choose an audio or video ID from library_items.")
+        else:
+            source = str(self._local_file(path, {".wav", ".mp3", ".m4a", ".flac", ".ogg"}))
+        return self._accepted(self.host._project_import.set_background_music(source))
 
     def _voice_reference(
         self, video_id: str, path: str, transcript: str, provider: Literal["omnivoice", "vieneu"]

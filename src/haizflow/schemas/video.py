@@ -185,6 +185,7 @@ class VideoInfo(BaseModel):
     output_format: OutputFormat
     output_speed: float = Field(default=1.0, ge=0.25, le=3.0, allow_inf_nan=False)
     export_preset: Literal["source", "1080p", "1080p-high", "720p", "2160p"] = "source"
+    export_name: str = ""
     export_history: list[dict] = Field(default_factory=list)
     crop: CropSettings = Field(default_factory=CropSettings)
     enable_audio_separation: bool = True

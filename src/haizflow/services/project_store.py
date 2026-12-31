@@ -854,7 +854,8 @@ def rename_project_by_key(project_key_value: str, new_name: str) -> dict[str, An
         return updated
 
 
-def list_download_project_videos(*, include_audio: bool = False) -> list[dict[str, Any]]:
+def list_download_project_videos(*, include_audio: bool = False,
+                                 project_key: str | None = None) -> list[dict[str, Any]]:
     """List owned output files; only the Library opts into audio downloads."""
     from haizflow.services.source_media import SOURCE_AUDIO_EXTENSIONS
 
@@ -864,6 +865,8 @@ def list_download_project_videos(*, include_audio: bool = False) -> list[dict[st
         if normalize_project_type(record.get("project_type")) != "download":
             continue
         project_key_value = str(record.get("key") or "")
+        if project_key is not None and project_key_value != project_key:
+            continue
         project_name = str(record.get("project_name") or "")
         try:
             downloads_root = Path(project_downloads_dir_for_key(project_key_value))

@@ -34,7 +34,8 @@ Item {
 
         PageHeader {
             Layout.fillWidth: true
-            title: AppController.projectName || qsTr("Xử lý video")
+            title: (root.editingBatchVideo ? AppController.selectedBatchVideoName : AppController.projectName)
+                || qsTr("Xử lý video")
 
             Text {
                 visible: root.editingBatchVideo
@@ -53,6 +54,8 @@ Item {
                 showRerun: commands.showRerun
                 rerunEnabled: commands.canProcess && !commands.preparingMusic
                 videoKey: AppController.selectedVideoId
+                renameBatchVideo: root.editingBatchVideo
+                renameVideoEnabled: !AppController.isSelectedVideoProcessing && !AppController.isSelectedVideoQueued
                 deleteEnabled: AppController.hasOpenProject
                 deleteText: root.editingBatchVideo ? qsTr("Xóa video") : qsTr("Xóa dự án")
                 onProjectFolderRequested: AppController.openProjectFolder()

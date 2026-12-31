@@ -74,6 +74,10 @@ def exercise(directory, batch):
     property string capturedMode: ""
     property string capturedCover: ""
     property int processCount: 0
+    property var batchOverrides: []
+    property int batchApplyCalls: 0
+    property bool batchApplyAll: false
+    property var appliedBatchValues: ({})
     signal sourceReplacementRequested(string videoId)
     signal selectedVideoChanged()
     signal mediaImportChanged()
@@ -86,7 +90,14 @@ def exercise(directory, batch):
     function batchPreviewMedia(videoId) { return {videoWidth: 160, videoHeight: 90}; }
     function ttsProviderOptionsForLanguage(code) { return []; }
     function voiceOptionsForLanguageAndProvider(code, provider) { return []; }
-    function batchSettingOverrides() { return []; }
+    function batchSettingOverrides() { return batchOverrides; }
+    function applyBatchSettingsValues(owner, values, forAll) {
+        if (owner !== projectKey) return false;
+        batchApplyCalls++;
+        batchApplyAll = forAll;
+        appliedBatchValues = values;
+        return true;
+    }
     function cancelBatchVoiceRecording() {}
     function prepareBatchBackgroundMusicFile(path) {
         backgroundMusicImportBusy = true; backgroundMusicImportChanged(); return "";
@@ -268,19 +279,30 @@ ApplicationWindow {
             assert QMetaObject.invokeMethod(window, "openBatchSettings", Qt.DirectConnection)
             QTest.qWait(180)
             dialog = window.findChild(QObject, "batchSettingsDialog")
+            tabs = dialog.findChild(QObject, "batchSettingsSections")
+            assert dialog.property("activeSection") == "voice"
+            tabs.activated.emit("visual")
+            QTest.qWait(90)
             for mode in ("keep", "blur", "patch"):
                 still = visual_item(window.contentItem(), "autoCoverStill_" + mode)
                 assert still is not None and still.property("loaded")
+            if os.getenv("HAIZFLOW_TEST_BATCH_SCREENSHOTS"):
+                assert window.grabWindow().save(str(directory / "batch-settings-visual.png"))
             patch = visual_item(window.contentItem(), "autoCoverMode_patch")
             patch.clicked.emit()
             assert dialog.property("draftRemoveOriginalSubtitles")
             assert dialog.property("draftOriginalSubtitleRemovalMode") == "patch"
             assert not backend.property("removeOriginalSubtitles")
+            tabs.activated.emit("audio")
+            QTest.qWait(70)
             music = dialog.findChild(QObject, "processingMusicButton")
             assert music.property("visible")
+            apply = dialog.findChild(QObject, "applyBatchSettingsButton")
+            apply_all = dialog.findChild(QObject, "applyAllBatchSettingsButton")
             music.libraryChosen.emit(source.toLocalFile())
             assert dialog.property("musicExtractionPending")
-            assert not dialog.findChild(QObject, "applyBatchSettingsButton").property("enabled")
+            assert not apply.property("enabled")
+            assert not apply_all.property("enabled")
             backend.batchBackgroundMusicFileReady.emit("another-project", "wrong.flac")
             assert dialog.property("draftBackgroundMusicPath") == ""
             backend.batchBackgroundMusicFileReady.emit("auto", "draft.flac")
@@ -288,7 +310,19 @@ ApplicationWindow {
             backend.backgroundMusicImportChanged.emit()
             assert dialog.property("draftBackgroundMusicPath") == "draft.flac"
             assert backend.property("backgroundMusicPath") == ""
-            assert QMetaObject.invokeMethod(dialog, "close", Qt.DirectConnection)
+            assert backend.property("batchApplyCalls") == 0 and apply.property("enabled")
+            apply.clicked.emit()
+            QTest.qWait(90)
+            assert not dialog.property("visible")
+            assert backend.property("batchApplyCalls") == 1 and not backend.property("batchApplyAll")
+            assert backend.property("appliedBatchValues").toVariant()["backgroundMusicPath"] == "draft.flac"
+            backend.setProperty("batchOverrides", [{"videoId": "auto-3", "fileName": "Video mẫu.mp4"}])
+            assert QMetaObject.invokeMethod(window, "openBatchSettings", Qt.DirectConnection)
+            QTest.qWait(90)
+            assert dialog.property("activeSection") == "voice"
+            assert not apply.property("enabled") and apply_all.property("enabled")
+            apply_all.clicked.emit()
+            assert backend.property("batchApplyCalls") == 2 and backend.property("batchApplyAll")
         qml_errors = [message for message in warnings if "Unable to assign" in message
                       or "Binding loop" in message or "ReferenceError" in message]
         assert not qml_errors, "\n".join(qml_errors)

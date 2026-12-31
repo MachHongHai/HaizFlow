@@ -6,7 +6,7 @@ import os
 import time
 
 from haizflow.desktop.media import thumbnail_source
-from haizflow.services import video_store
+from haizflow.services import project_store, video_store
 
 
 class CatalogMediaController:
@@ -70,6 +70,8 @@ class CatalogMediaController:
             for video_id in video_ids:
                 if shutdown_event is not None and shutdown_event.is_set():
                     break
+                if video_id in getattr(host, "_deleted_video_ids", ()):
+                    continue
                 video = video_store.get_video(video_id)
                 if not video or thumbnail_source(video.files.get("thumbnail") or ""):
                     continue
@@ -79,10 +81,13 @@ class CatalogMediaController:
                     path,
                     host._video_thumbnail_path(video.video_id),
                     cancel_event=shutdown_event,
+                    create_directory=False,
                 )
                 if thumbnail:
-                    video.files["thumbnail"] = thumbnail
-                    video_store.save_video(video)
+                    # A preview decode that started earlier must not save an
+                    # old snapshot back into a workspace that was just deleted.
+                    video_store.save_generated_thumbnail(video_id, thumbnail,
+                        expected_input=video.files.get("video_input") or video.files.get("input_video") or "")
                     self.clear_thumbnail_failure(video.video_id)
                 else:
                     self.record_thumbnail_failure(video.video_id, signature)
@@ -93,8 +98,23 @@ class CatalogMediaController:
         host = self._host
         videos, valid_ids = [], []
         catalog = getattr(host, "_catalog_videos", {})
+        deleted = getattr(host, "_deleted_video_ids", ())
+        revision = getattr(host, "_last_video_metadata_revision", None)
+        changes = video_store.metadata_changes_since(revision) if revision is not None and catalog else None
+        changed_ids = changes[1] if changes is not None else None
+        pending = getattr(getattr(host, "_project_commands", None), "_video_deletions", ())
+        preparing = getattr(getattr(host, "_video_exports", None), "_preparing_video_ids", ())
         for video_id in host._batch_video_ids:
-            video = catalog.get(video_id) or video_store.get_video(video_id)
+            if video_id in pending or video_id in preparing:
+                valid_ids.append(video_id)
+                if video_id in catalog:
+                    videos.append(catalog[video_id])
+                continue
+            if video_id in deleted:
+                continue
+            video = catalog.get(video_id)
+            if video is None or changed_ids is None or video_id in changed_ids:
+                video = video_store.get_video(video_id)
             if video:
                 valid_ids.append(video_id)
                 videos.append(self.ensure_video_dimensions(video))
@@ -112,5 +132,23 @@ class CatalogMediaController:
         host = self._host
         if host._shutdown_started or video_id in host._deleted_video_ids:
             return
-        video_store.update_video(video_id, video_width=width, video_height=height)
+        changes = {"video_width": width, "video_height": height}
+        video = video_store.get_video(video_id)
+        if (video and video.project_type == "batch" and video.project_key
+                and min(width, height) > 0 and min(video.video_width, video.video_height) <= 0):
+            from haizflow.services import batch_settings
+            from haizflow.schemas.video import SubtitleStyle
+
+            project = project_store.get_project(video.project_key) or {}
+            shared = (project.get("batch_settings") or {}).get("values") or {}
+            style = shared.get("subtitleStyle")
+            actual = {**video.subtitle_style.model_dump(), "manual": video.subtitle_layout_override}
+            if style == actual:
+                # Apply used the unscaled shared style before the probe finished.
+                # Do not turn that into a per-video override or touch a custom style.
+                sized = video.model_copy(update=changes)
+                scaled = dict(batch_settings.values_for_video(shared, sized)["subtitleStyle"])
+                scaled.pop("manual", None)
+                changes["subtitle_style"] = SubtitleStyle.model_validate(scaled)
+        video_store.update_video(video_id, **changes)
         host._log_queue.put("__VIDEO_DIMENSIONS_READY__")

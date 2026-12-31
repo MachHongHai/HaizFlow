@@ -73,8 +73,8 @@ AppDialog {
         delegate: Rectangle {
             id: row
             required property var modelData
-            readonly property string taskState: modelData.status === "pending" && modelData.step === "queued"
-                ? "queued" : modelData.status
+            readonly property string taskState: TaskPresentation.batchState(modelData.status, modelData.step,
+                modelData.runKind, modelData.pausePoint)
             width: details.width
             height: rowContent.implicitHeight + Theme.space24
             radius: Theme.radiusSmall
@@ -99,7 +99,7 @@ AppDialog {
                     }
                     Text {
                         visible: !root.overrides
-                        text: TaskPresentation.label(row.taskState)
+                        text: TaskPresentation.batchLabel(row.taskState, row.modelData.pausePoint)
                         color: TaskPresentation.foreground(row.taskState)
                         font.pixelSize: TypeScale.label
                     }

@@ -21,12 +21,14 @@ Control {
     property bool selectionAvailable: true
     property bool bulkSelected: false
     property string step: ""
+    property string runKind: ""
+    property string pausePoint: ""
 
     signal activated
     signal removalRequested
 
-    readonly property string displayStatus: status === "pending" && step === "queued" ? "queued" : status
-    readonly property string statusLabel: TaskPresentation.label(displayStatus)
+    readonly property string displayStatus: TaskPresentation.batchState(status, step, runKind, pausePoint)
+    readonly property string statusLabel: TaskPresentation.batchLabel(displayStatus, pausePoint)
     readonly property color statusColor: TaskPresentation.foreground(displayStatus)
 
     background: Rectangle {

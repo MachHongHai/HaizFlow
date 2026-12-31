@@ -55,6 +55,9 @@ class MediaLibraryController(QObject):
             self._url_importer.complete_import(False, "The library is busy. Try again.")
 
     def add_downloaded_files(self, paths):
+        return self.add_local_files(paths)
+
+    def add_local_files(self, paths):
         return bool(paths and not self._url_importer.busy and self._start("adding", tuple(paths)))
 
     @Property("QVariantList", notify=changed)
@@ -89,7 +92,7 @@ class MediaLibraryController(QObject):
         files, _ = QFileDialog.getOpenFileNames(None, "Add to library" if english else "Thêm vào thư viện",
             native_media_dialog_directory(), ("Media files" if english else "Tệp đa phương tiện") + f" ({extension_filter})")
         if files:
-            self._start("adding", tuple(files))
+            self.add_local_files(files)
 
     @Slot(str, result=bool)
     def remove(self, media_id):
@@ -97,10 +100,10 @@ class MediaLibraryController(QObject):
 
     @Slot("QVariantList", result=bool)
     def removeMany(self, media_ids):
-        if getattr(self._host, "mediaImportBusy", False) or self._url_importer.busy:
+        if self._state or getattr(self._host, "mediaImportBusy", False) or self._url_importer.busy:
             return False
         ids = tuple(dict.fromkeys(media_ids))
-        if not ids or not set(ids).issubset(row["id"] for row in self._items):
+        if not ids or any(not media_library.find_path(media_id, "all") for media_id in ids):
             return False
         return self._start("removing", ids)
 

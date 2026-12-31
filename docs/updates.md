@@ -10,6 +10,18 @@ giữa các bước không làm EXE cũ mất runtime. Không thay pointer Core 
 Lần mở kế tiếp dùng launcher mới, kể cả khi cập nhật từ 1.0.2 trong app. Các mục
 trạng thái cũ bên dưới ghi lại thiết kế và giới hạn ở thời điểm triển khai ban đầu.
 
+### Màn hình khởi động trong lần mở đầu tiên
+
+Launcher chọn ảnh theo Core mà nó sắp mở, kể cả Core đang chờ xác nhận hoặc Core
+được chọn khi rollback. Chỉ dùng bitmap có đúng đường dẫn, kích thước và SHA-256
+trong manifest của Core đã staging; nếu không tìm được ảnh hợp lệ thì dùng ảnh
+đi kèm launcher. Việc hiển thị ảnh không bỏ qua kiểm tra toàn bộ Core trước khi chạy.
+
+Khi nâng cấp từ launcher đã phát hành mà chưa hỗ trợ chọn ảnh theo Core, launcher
+cũ có thể hiện ảnh của nó trong lúc xác minh gói. Core mới tiếp quản cửa sổ chờ
+ngay trong cùng lần mở, không yêu cầu người dùng thoát rồi mở lại. Việc thay
+launcher trên đĩa vẫn chạy riêng sau lần thoát bình thường.
+
 ## Trạng thái
 
 Đã có file-level delta/full builder, manifest validation, downloader GitHub,

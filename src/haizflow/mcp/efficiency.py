@@ -9,7 +9,7 @@ COMMAND_AREAS = {
     "translation": {"translation_models", "translation_choice", "translation_api"},
     "projects": {"projects", "project", "open", "create", "rename", "prepare_delete", "delete"},
     "sources": {"import_video", "replace_source", "replace_url_inspect", "replace_url_start",
-                "import_url_inspect", "import_url_start", "import_url_cancel", "library_items", "library_source"},
+                "import_url_inspect", "import_url_start", "import_url_cancel", "library_source"},
     "processing": {"run", "pause", "resume", "auto_start", "prepare_restart", "restart", "manual_cancel"},
     "subtitles": {"subtitles", "srt", "import_srt", "remove_srt", "export_srt", "edit_subtitle",
                   "subtitle_timing", "merge_subtitle", "delete_subtitle", "split_subtitle", "subtitle_replace",
@@ -29,7 +29,8 @@ def command_area(name: str) -> str:
         if name in commands:
             return area
     for prefix, area in (("batch_", "batch"), ("export", "exports"), ("channel_", "downloads"),
-                         ("download_", "downloads"), ("social_", "social"), ("resource", "resources")):
+                         ("download_", "downloads"), ("library_", "library"),
+                         ("social_", "social"), ("resource", "resources")):
         if name.startswith(prefix):
             return area
     if name in {"publish", "prepare_publish"}:
@@ -54,6 +55,7 @@ def unsettled(value: dict) -> bool:
     return bool(value.get("queued_video_ids") or value.get("active_video_id")
                 or any(job.get("busy") for job in value.get("auxiliary", {}).values())
                 or value.get("import_busy") or value.get("url_import_busy") or value.get("manual_layer_import_busy")
+                or value.get("background_music_import_busy")
                 or any(row.get("status") in {"pending", "rendering", "exporting"}
                        for row in value.get("exports", []))
                 or any(row.get("status") == "processing"

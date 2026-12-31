@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls.Basic
 import "."
@@ -47,6 +49,7 @@ StudioButton {
         objectName: "mediaSourceMenu"
 
         width: 224
+        x: root.includeLibrary ? 0 : root.width - width
         y: root.height + Theme.space4
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnReleaseOutside
@@ -73,18 +76,22 @@ StudioButton {
         }
 
         AppMenuItem {
-            text: qsTr("Thư viện")
-            visible: root.includeLibrary
-            enabled: root.includeLibrary
-            iconGlyph: "\uE8B7"
-            onTriggered: libraryPicker.pick()
-        }
-
-        AppMenuItem {
             objectName: "mediaSourceFromDownloads"
             text: qsTr("Từ dự án tải xuống")
             iconGlyph: "\uE896"
             onTriggered: root.downloadProjectRequested()
+        }
+
+        Instantiator {
+            model: root.includeLibrary ? 1 : 0
+            delegate: AppMenuItem {
+                objectName: "mediaSourceFromLibrary"
+                text: qsTr("Thư viện")
+                iconGlyph: "\uE8B7"
+                onTriggered: libraryPicker.pick()
+            }
+            onObjectAdded: (index, item) => sourceMenu.insertItem(2, item)
+            onObjectRemoved: (index, item) => sourceMenu.removeItem(item)
         }
     }
 }

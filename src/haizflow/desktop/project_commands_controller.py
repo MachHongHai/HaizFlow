@@ -17,6 +17,7 @@ from haizflow.desktop.localization import QFileDialog, QMessageBox, native_media
 from haizflow.pipeline.process_registry import cancel_video, pause_video
 from haizflow.schemas.video import SubtitleStyle
 from haizflow.services import project_store, video_store
+from haizflow.services.batch_feedback import BATCH_UPDATE_STEP, BATCH_WAITING_PAUSE
 from haizflow.services.desktop_videos import create_desktop_video, set_desktop_background_music
 
 
@@ -230,28 +231,50 @@ class ProjectCommandsController:
         if was_selected:
             host.videoDeleted.emit()
 
+    def _drain_batch_video_deletions(self) -> None:
+        host = self._host
+        removed = set()
+        failures = {}
+        affected_projects = set()
+        while True:
+            try:
+                project_key, results = self._video_deletion_events.get_nowait()
+            except Empty:
+                break
+            affected_projects.add(project_key)
+            for video_id, error in results:
+                self._video_deletions.discard(video_id)
+                if error is None:
+                    removed.add(video_id)
+                else:
+                    host._deleted_video_ids.discard(video_id)
+                    failures[video_id] = error
+        if not affected_projects:
+            return
+
+        selected_project_affected = host._selected_project_key in affected_projects
+        if selected_project_affected:
+            host._batch_video_ids = [key for key in host._batch_video_ids if key not in removed]
+            host._refresh_batch_model()
+        if getattr(host, "_selected_video_id", None) in removed:
+            host._selected_video_id = None
+            host._settings_owner_video_id = None
+            host.selectedVideoChanged.emit()
+        exports = getattr(host, "_video_exports", None)
+        if exports is not None and removed:
+            exports.forget_videos(removed)
+        if selected_project_affected:
+            host.batchChanged.emit()
+        elif refresh_blocks := getattr(host, "_refresh_batch_video_removal_blocks", None):
+            refresh_blocks()
+        if failures:
+            vietnamese = getattr(host, "_settings_language", "vi") == "vi"
+            title = "Không thể xóa video" if vietnamese else "Could not remove videos"
+            host.appAlertRequested.emit(title, "\n".join(dict.fromkeys(failures.values())), "error")
+        host.refreshVideos()
+
     def drain_deletion_events(self) -> None:
-        while not self._video_deletion_events.empty():
-            project_key, video_id, error = self._video_deletion_events.get_nowait()
-            self._video_deletions.discard(video_id)
-            host = self._host
-            if error:
-                host._deleted_video_ids.discard(video_id)
-                host.appAlertRequested.emit("Không thể xóa video", error, "error")
-            else:
-                exports = getattr(host, "_video_exports", None)
-                if exports is not None:
-                    exports.forget_video(video_id)
-                if str(getattr(host, "_selected_video_id", "") or "") == video_id:
-                    host._selected_video_id = None
-                    host._settings_owner_video_id = None
-                    host.selectedVideoChanged.emit()
-            if str(getattr(host, "_selected_project_key", "") or "") == project_key:
-                if not error and video_id in host._batch_video_ids:
-                    host._batch_video_ids.remove(video_id)
-                host._refresh_batch_model()
-                host.batchChanged.emit()
-            host.refreshVideos()
+        self._drain_batch_video_deletions()
         while True:
             try:
                 kind, project, videos, error = self._deletion_events.get_nowait()
@@ -281,15 +304,16 @@ class ProjectCommandsController:
 
     def _can_remove_batch_video(self, project_key: str, video_id: str) -> bool:
         host = self._host
-        video = video_store.get_video(video_id)
         if (project_key != str(host._selected_project_key or "")
                 or self.is_deleting(project_key) or video_id not in host._batch_video_ids
-                or video_id in host._deleted_video_ids
-                or not video or video.project_type != "batch" or video.project_key != project_key
-                or video.status == "processing" or host._processing_queue.contains(video_id)):
+                or video_id in host._deleted_video_ids or host._processing_queue.contains(video_id)):
             return False
         exports = getattr(host, "_video_exports", None)
-        return not exports or video_id not in exports.blocked_video_removal_ids()
+        if exports and video_id in exports.blocked_video_removal_ids():
+            return False
+        video = video_store.get_video(video_id)
+        return bool(video and video.project_type == "batch" and video.project_key == project_key
+                    and video.status != "processing")
 
     def remove_batch_videos(self, project_key: str, video_ids: list[str]) -> bool:
         host = self._host
@@ -300,16 +324,19 @@ class ProjectCommandsController:
         host._deleted_video_ids.update(ids)
 
         def remove():
+            from haizflow.services import processing_runs
+
+            results = []
             for video_id in ids:
                 try:
-                    from haizflow.services import processing_runs
-
                     video_store.validate_video_restart(video_id)
                     processing_runs.forget_restarted(video_id)
                     video_store.delete_video(video_id)
-                    self._video_deletion_events.put((project_key, video_id, ""))
                 except Exception as exc:
-                    self._video_deletion_events.put((project_key, video_id, str(exc)))
+                    results.append((video_id, str(exc) or type(exc).__name__))
+                else:
+                    results.append((video_id, None))
+            self._video_deletion_events.put((project_key, results))
 
         try:
             threading.Thread(target=remove, name="batch-video-delete", daemon=False).start()
@@ -657,7 +684,8 @@ class ProjectCommandsController:
         capabilities = getattr(host, "_hardware_capabilities", None)
         vram = getattr(capabilities, "total_vram_bytes", None)
         for index, video in enumerate(videos):
-            if video and getattr(video, "status", "") != "processing":
+            if (video and getattr(video, "status", "") != "processing"
+                    and getattr(video, "project_type", "") != "batch"):
                 compatible = models_for_device(str(getattr(host, "_settings_processing_device", "cpu")),
                     recognition=getattr(video, "speech_recognition_model", "small"),
                     translation=getattr(video, "translation_model", "auto"),
@@ -709,17 +737,18 @@ class ProjectCommandsController:
         from haizflow.core.translation_models import is_api_model
         from haizflow.services.translation_connections import resolve
 
-        for video in videos:
-            if video and is_api_model(str(getattr(video, "translation_model", ""))):
+        api_models = dict.fromkeys(str(getattr(video, "translation_model", "")) for video in videos if video)
+        for model in api_models:
+            if is_api_model(model):
                 try:
-                    resolve(video.translation_model, with_key=True)
+                    resolve(model, with_key=True)
                 except (OSError, ValueError) as exc:
                     host.appAlertRequested.emit("Kết nối dịch", str(exc), "warning")
                     return False
         resource_controller = getattr(host, "_resource_packs", None)
         if resource_controller is None:
             return True
-        missing = []
+        required = {}
         for video in videos:
             context = {
                 "voice_clone": str(getattr(video, "tts_voice", "")) in {"omnivoice:clone", "vieneu:clone"},
@@ -749,13 +778,15 @@ class ProjectCommandsController:
                     and not effective_region(video)):
                 capabilities.append("ocr")
             for capability in capabilities:
-                for pack_id in resource_controller.manager.required_packs(capability, context):
-                    compatible, reason = resource_controller._hardware_compatibility(pack_id)
-                    if not compatible:
-                        host.appAlertRequested.emit("Máy không đáp ứng", reason, "warning")
-                        return False
-                missing.extend(resource_controller.manager.missing_packs(capability, context))
-        missing = list(dict.fromkeys(missing))
+                required.update(dict.fromkeys(resource_controller.manager.required_packs(capability, context)))
+        missing = []
+        for pack_id in required:
+            compatible, reason = resource_controller._hardware_compatibility(pack_id)
+            if not compatible:
+                host.appAlertRequested.emit("Máy không đáp ứng", reason, "warning")
+                return False
+            if resource_controller.manager.status(pack_id) not in {"installed", "bundled"}:
+                missing.append(pack_id)
         if not missing:
             return True
         summary = resource_controller.manager.requirement_summary(missing)
@@ -766,11 +797,14 @@ class ProjectCommandsController:
         return False
 
     def start_batch(self) -> None:
+        from haizflow.services.batch_feedback import batch_run_kind
+
         host = self._host
         pending_ids = [
             video_id
             for video_id in host._batch_video_ids
-            if (video := video_store.get_video(video_id)) and video.status == "pending"
+            if video_id not in self._video_deletions
+            and batch_run_kind(video_store.get_video(video_id)) == "new"
         ]
         if not pending_ids:
             QMessageBox.information(None, "Batch queue", "Add at least one video to the queue.")
@@ -788,24 +822,61 @@ class ProjectCommandsController:
             return
         host.batchChanged.emit()
 
-    def resume_batch(self) -> None:
-        """Resume paused work and include any newly added pending videos."""
-        host = self._host
-        resumable_ids = []
-        for video_id in host._batch_video_ids:
-            video = video_store.get_video(video_id)
-            if video and video.status in {"paused", "pending"} and not host._processing_queue.contains(video_id):
-                resumable_ids.append(video_id)
-        if not resumable_ids:
-            QMessageBox.information(None, "Batch queue", "There are no paused videos to resume.")
-            return
-        resumable_videos = [video_store.get_video(video_id) for video_id in resumable_ids]
+    def resume_batch(self, *, confirm: bool = False, video_ids=None) -> bool:
+        """Resume only unfinished members of the paused queue, optionally a subset."""
+        from haizflow.services.batch_feedback import batch_run_kind, batch_pause_point
         from haizflow.services.processing_resume import can_resume
 
+        host = self._host
+        project = str(getattr(host, "_selected_project_key", "") or "")
+        if confirm and (not project or host.isBatchRunning or getattr(host, "videoExportBusy", False)
+                        or getattr(host, "mediaImportBusy", False)):
+            return False
+        selected = set(video_ids) if video_ids is not None else None
+        resumable_videos = []
+        for video_id in host._batch_video_ids:
+            if video_id in self._video_deletions or (selected is not None and video_id not in selected):
+                continue
+            video = video_store.get_video(video_id)
+            if batch_run_kind(video) == "resume" and not host._processing_queue.contains(video_id):
+                resumable_videos.append(video)
+        resumable_ids = [video.video_id for video in resumable_videos]
+        if not resumable_ids or (selected is not None and set(resumable_ids) != selected):
+            vi = getattr(host, "_settings_language", "vi") == "vi"
+            QMessageBox.information(None, "Hàng đợi xử lý" if vi else "Batch queue",
+                "Không còn video tạm dừng trong phạm vi này. Hãy kiểm tra lại danh sách." if vi
+                else "There are no paused videos in this selection. Check the list and try again.")
+            return False
+        if confirm:
+            vi = getattr(host, "_settings_language", "vi") == "vi"
+            count = len(resumable_ids)
+            waiting = sum(batch_pause_point(video) == "waiting" for video in resumable_videos)
+            message = (f"Tiếp tục {count} video thuộc lượt đã tạm dừng? Chỉ làm lại các bước không còn khớp với cài đặt hiện tại. "
+                       "Video mới và video đã hoàn tất không chạy lại." if vi else
+                       f"Resume {count} videos from the paused queue? Only steps affected by the current settings are rerun. "
+                       "New and completed videos will not run.")
+            if waiting:
+                message += (f" Trong số này có {waiting} video chưa tới lượt." if vi else
+                            f" Of these, {waiting} had not started yet.")
+            answer = QMessageBox.question(None,
+                "Tiếp tục xử lý hàng loạt?" if vi else "Resume batch processing?",
+                message,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if (answer != QMessageBox.StandardButton.Yes or host._selected_project_key != project
+                    or host.isBatchRunning or getattr(host, "videoExportBusy", False)
+                    or getattr(host, "mediaImportBusy", False) or not set(resumable_ids).issubset(host._batch_video_ids)
+                    or self._video_deletions.intersection(resumable_ids)):
+                return False
+            resumable_videos = [video_store.get_video(key) for key in resumable_ids]
+            if any(not video or video.project_key != project
+                   or batch_run_kind(video) != "resume" or host._processing_queue.contains(video.video_id)
+                   for video in resumable_videos):
+                return False
+
         if any(not can_resume(host, video) for video in resumable_videos if video):
-            return
+            return False
         if not self._resources_ready_for_videos(host, resumable_videos):
-            return
+            return False
         host._batch_running = True
         host._batch_stop_requested = False
         exporter = getattr(host, "_video_exports", None)
@@ -818,18 +889,38 @@ class ProjectCommandsController:
         if not queued:
             host._batch_running = False
             QMessageBox.information(None, "Batch queue", "These videos are already waiting or processing.")
-            return
+            return False
         for video_id in resumable_ids:
             if host._processing_queue.contains(video_id):
                 video_store.log_to_video(video_id, "Batch resumed from its saved processing state.")
         host.batchChanged.emit()
+        return True
 
-    def batch_settings_values(self) -> dict[str, object]:
+    def _batch_presentation_videos(self) -> list:
+        host = self._host
+        catalog = getattr(host, "_catalog_videos", {})
+        revision = getattr(host, "_last_video_metadata_revision", None)
+        changes = video_store.metadata_changes_since(revision) if revision is not None and catalog else None
+        changed_ids = changes[1] if changes is not None else None
+        preparing = getattr(getattr(host, "_video_exports", None), "_preparing_video_ids", ())
+        videos = []
+        for key in host._batch_video_ids:
+            # The worker holds this workspace's lock, including Windows retries.
+            # Never wait for it from a QML settings/results read.
+            video = catalog.get(key)
+            if (key not in self._video_deletions and key not in preparing
+                    and (video is None or changed_ids is None or key in changed_ids)):
+                video = video_store.get_video(key)
+            if video is not None:
+                videos.append(video)
+        return videos
+
+    def batch_settings_values(self, *, videos=None) -> dict[str, object]:
         from haizflow.services import batch_settings
 
         host = self._host
-        videos = [video for key in host._batch_video_ids if (video := video_store.get_video(key))]
-        initial = self._legacy_batch_settings_values()
+        videos = self._batch_presentation_videos() if videos is None else videos
+        initial = self._legacy_batch_settings_values(videos)
         if not videos:
             config = host._build_config() if hasattr(host, "_build_config") else None
             if config:
@@ -843,9 +934,9 @@ class ProjectCommandsController:
         return _batch_values_for_device(values, str(getattr(host, "_settings_processing_device", "cpu")),
                                         total_vram_bytes=getattr(getattr(host, "_hardware_capabilities", None), "total_vram_bytes", None))
 
-    def _legacy_batch_settings_values(self) -> dict[str, object]:
+    def _legacy_batch_settings_values(self, videos=None) -> dict[str, object]:
         host = self._host
-        videos = [video for video_id in host._batch_video_ids if (video := video_store.get_video(video_id))]
+        videos = self._batch_presentation_videos() if videos is None else videos
         if not videos:
             return {
                 "workflowMode": "A",
@@ -981,15 +1072,15 @@ class ProjectCommandsController:
         host = self._host
         if not getattr(host, "_selected_project_key", ""):
             return self._legacy_batch_setting_overrides()
-        expected = self.batch_settings_values()
+        videos = self._batch_presentation_videos()
+        expected = self.batch_settings_values(videos=videos)
         result = []
-        for key in host._batch_video_ids:
-            video = video_store.get_video(key)
-            if video and (changed := batch_settings.differences(_batch_values_for_device(
+        for video in videos:
+            if (changed := batch_settings.differences(_batch_values_for_device(
                     batch_settings.values_for(video), str(getattr(host, "_settings_processing_device", "cpu")),
                     total_vram_bytes=getattr(getattr(host, "_hardware_capabilities", None), "total_vram_bytes", None)),
                     batch_settings.values_for_video(expected, video))):
-                result.append({"videoId": key, "fileName": video.original_filename, "differences": changed})
+                result.append({"videoId": video.video_id, "fileName": video.original_filename, "differences": changed})
         return result
 
     def batch_results(self) -> dict:
@@ -999,10 +1090,8 @@ class ProjectCommandsController:
         identifiers = set(host._batch_video_ids)
         exporter = getattr(host, "_video_exports", None)
         jobs = [job for job in getattr(exporter, "jobs", []) if job["videoId"] in identifiers]
-        catalog = (getattr(host, "_catalog_videos", {})
-                   if getattr(host, "_last_video_metadata_revision", None) == video_store.metadata_revision() else {})
-        return results([catalog[key] if key in catalog else video_store.get_video(key)
-                        for key in host._batch_video_ids], jobs)
+        owned_ids = getattr(getattr(host, "_processing_queue", None), "owned_ids", None)
+        return results(self._batch_presentation_videos(), jobs, owned_ids() if callable(owned_ids) else ())
 
     def batch_preview_sources(self) -> list[dict]:
         from PySide6.QtCore import QUrl
@@ -1010,6 +1099,8 @@ class ProjectCommandsController:
 
         sources = []
         for key in self._host._batch_video_ids:
+            if key in self._video_deletions:
+                continue
             video = video_store.get_video(key)
             if not video or not os.path.isfile(str(video.files.get("video_input") or "")):
                 continue
@@ -1027,7 +1118,7 @@ class ProjectCommandsController:
         another mutable project-level copy of the settings.
         """
         host = self._host
-        videos = [video for video_id in host._batch_video_ids if (video := video_store.get_video(video_id))]
+        videos = self._batch_presentation_videos()
         if len(videos) < 2:
             return []
 
@@ -1098,14 +1189,14 @@ class ProjectCommandsController:
         )
 
         host = self._host
-        if project_key != str(host._selected_project_key or ""):
+        if (project_key != str(host._selected_project_key or "")
+                or self._video_deletions.intersection(host._batch_video_ids)):
             return False
         videos = [video for key in host._batch_video_ids if (video := video_store.get_video(key))]
         if any(host._processing_queue.contains(video.video_id) for video in videos):
             return False
         exports = getattr(host, "_video_exports", None)
-        if (self._video_deletions.intersection(video.video_id for video in videos)
-                or exports and any(job["status"] == "preparing" and job["videoId"] in host._batch_video_ids
+        if (exports and any(job["status"] == "preparing" and job["videoId"] in host._batch_video_ids
                                    for job in exports.jobs)):
             return False
         ensure_hardware = getattr(host, "_ensure_hardware_ready_for_action", None)
@@ -1186,7 +1277,7 @@ class ProjectCommandsController:
                         setter(video_store.get_video(video.video_id), normalized[key])
                 if changed - {"workflowMode"} and video.status == "done":
                     video_store.update_video(video.video_id, status="pending", progress=0, error=None,
-                                             step="ready", resume_step=video.resume_step or "starting")
+                                             step=BATCH_UPDATE_STEP, resume_step="reuse_unchanged")
             after = {video.video_id: host._capture_video_asset_snapshot(video_store.get_video(video.video_id), preserve=True)
                      for video in selected}
             project_store.save_batch_settings(project_key, normalized)
@@ -1444,9 +1535,8 @@ class ProjectCommandsController:
                     )
                     return False
             if getattr(video, "status", "") == "done" and (settings_changed or music_changed):
-                changes.update(status="pending", progress=0, error=None, step="ready",
-                               resume_step=getattr(video, "resume_step", "") or "starting",
-                               step_detail="Settings changed; ready to process with saved checkpoints")
+                changes.update(status="pending", progress=0, error=None, step=BATCH_UPDATE_STEP,
+                               resume_step="reuse_unchanged", step_detail="")
             video_store.update_video(video_id, **changes)
             updated += 1
         if not updated:
@@ -1563,7 +1653,7 @@ class ProjectCommandsController:
         if self.is_deleting(str(getattr(host, "_selected_project_key", "") or "")):
             return False
         selected_video_id = str(host._selected_video_id or "")
-        if expected_video_id and expected_video_id != selected_video_id:
+        if selected_video_id in self._video_deletions or (expected_video_id and expected_video_id != selected_video_id):
             return False
         settings_owner = getattr(host, "_settings_owner_video_id", None)
         if settings_owner is not None and str(settings_owner or "") != selected_video_id:
@@ -1573,7 +1663,12 @@ class ProjectCommandsController:
             return False
         snapshot_for = getattr(host, "_video_settings_snapshot", None)
         snapshot = snapshot_for(video) if callable(snapshot_for) else {}
-        host._apply_setup_to_video(video)
+        apply_batch_draft = getattr(host, "_apply_batch_video_draft", None)
+        if getattr(video, "project_type", "") == "batch" and callable(apply_batch_draft):
+            if not apply_batch_draft(video):
+                return True
+        else:
+            host._apply_setup_to_video(video)
         refreshed = video_store.get_video(video.video_id)
         if refreshed and callable(snapshot_for) and snapshot == snapshot_for(refreshed):
             return True
@@ -1595,13 +1690,16 @@ class ProjectCommandsController:
         host = self._host
         if not host.isBatchRunning:
             return
-        if confirm and (
-            QMessageBox.question(
-                None, "Pause batch", "Pause the active video and the remaining queue? You can resume this batch later."
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
-            return
+        if confirm:
+            project = getattr(host, "_selected_project_key", "")
+            vi = getattr(host, "_settings_language", "vi") == "vi"
+            answer = QMessageBox.question(None, "Tạm dừng hàng loạt?" if vi else "Pause batch processing?",
+                ("Tạm dừng video đang chạy và các video đang chờ? Bạn có thể tiếp tục sau." if vi
+                 else "Pause the current video and the waiting videos? You can resume later."),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if (answer != QMessageBox.StandardButton.Yes or getattr(host, "_selected_project_key", "") != project
+                    or not host.isBatchRunning):
+                return
         host._batch_stop_requested = True
         active_video_id, waiting_video_ids = host._processing_queue.detach_pending(host._batch_video_ids)
         # Remove waiting items first so the worker cannot promote the next one
@@ -1615,7 +1713,7 @@ class ProjectCommandsController:
                     error=None,
                     step="paused",
                     resume_step=video.resume_step or "",
-                    step_detail="Paused while waiting in the processing queue",
+                    step_detail=BATCH_WAITING_PAUSE,
                 )
                 video_store.log_to_video(video_id, "Paused while waiting in the batch queue.")
         if active_video_id in host._batch_video_ids:
@@ -1638,6 +1736,10 @@ class ProjectCommandsController:
                     video_store.log_to_video(active_video_id, "Batch pause requested. Active subprocesses were stopped safely.")
         host._refresh_batch_model()
         host.batchChanged.emit()
+        selected = getattr(host, "_selected_video_id", None)
+        if selected and selected in {*waiting_video_ids, active_video_id}:
+            host._selected_video_snapshot = None
+            host.selectedVideoChanged.emit()
 
     def clear_batch(self) -> None:
         host = self._host
@@ -1813,14 +1915,37 @@ class ProjectCommandsController:
         host.refreshVideos()
 
     def resume_selected_video(self) -> None:
-        self.resume_video(str(self._host._selected_video_id or ""))
+        from haizflow.services.processing_resume import legacy_batch_gemini_failure
+
+        host = self._host
+        video_id = str(host._selected_video_id or "")
+        video = video_store.get_video(video_id) if video_id else None
+        if (video and getattr(video, "project_type", "") == "batch"
+                and (video.status == "paused" or legacy_batch_gemini_failure(video))):
+            vi = getattr(host, "_settings_language", "vi") == "vi"
+            answer = QMessageBox.question(None, "Tiếp tục xử lý video?" if vi else "Resume this video?",
+                ("Dùng cài đặt hiện tại của video và chỉ xử lý lại các bước không còn khớp." if vi
+                 else "Use the current video settings and rerun only stages that no longer match."),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes or video_id != host._selected_video_id:
+                return
+        self.resume_video(video_id)
 
     def resume_video(self, video_id: str) -> bool:
+        from haizflow.services.processing_resume import can_resume, legacy_batch_gemini_failure
+
         host = self._host
         video = video_store.get_video(video_id) if video_id else None
-        if not video or video.status != "paused" or host._processing_queue.contains(video.video_id):
+        if (not video or (video.status != "paused" and not legacy_batch_gemini_failure(video))
+                or host._processing_queue.contains(video.video_id)):
             return False
-        from haizflow.services.processing_resume import can_resume
+        if (getattr(video, "project_type", "") == "batch"
+                and getattr(host, "_settings_owner_video_id", "") == video_id
+                and getattr(host, "_selected_video_id", "") == video_id):
+            self.persist_selected_video_settings(video_id)
+            video = video_store.get_video(video_id)
+            if not video or (video.status != "paused" and not legacy_batch_gemini_failure(video)):
+                return False
 
         if not can_resume(host, video):
             return False

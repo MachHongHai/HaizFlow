@@ -28,6 +28,10 @@ _KEYS_PATH = Path(RUNTIME_DATA_DIR) / "gemini-api-keys.json"
 _KEYS_LOCK = threading.RLock()
 
 
+class GeminiServiceUnavailable(RuntimeError):
+    """This translation cannot continue now; its checkpoints can be resumed."""
+
+
 def _key_index() -> dict:
     try:
         data = json.loads(_KEYS_PATH.read_text(encoding="utf-8"))
@@ -410,7 +414,7 @@ def _request_chunk_sync(chunk: list[tuple[int, str]], *, key: str, model: str,
                     component="TRANSLATE", level="WARNING",
                 )
             if no_free_quota:
-                raise RuntimeError(
+                raise GeminiServiceUnavailable(
                     f"{MODELS[model]} không có hạn mức miễn phí cho key này. "
                     "Kiểm tra Billing trong Google AI Studio hoặc chọn model khác."
                 ) from None
@@ -427,11 +431,11 @@ def _request_chunk_sync(chunk: list[tuple[int, str]], *, key: str, model: str,
                     "Gemini yêu cầu thanh toán (HTTP 402). Kiểm tra số dư và Billing trong Google AI Studio."
                 ) from None
             if exc.code == 429:
-                raise RuntimeError(
+                raise GeminiServiceUnavailable(
                     "Gemini đã hết quota hoặc đang giới hạn tốc độ. Thử lại sau trong Google AI Studio."
                 ) from None
             if exc.code in {500, 502, 503, 504}:
-                raise RuntimeError(
+                raise GeminiServiceUnavailable(
                     f"{MODELS[model]}: dịch vụ Google tạm thời không khả dụng (HTTP {exc.code}). "
                     "Thử lại sau hoặc chọn Flash-Lite."
                 ) from None
@@ -442,7 +446,7 @@ def _request_chunk_sync(chunk: list[tuple[int, str]], *, key: str, model: str,
             if attempt < 2:
                 _retry_delay(min(8, 2 ** attempt + random.random()), video_id)
                 continue
-            raise RuntimeError("Không kết nối được Gemini. Kiểm tra mạng rồi thử lại.") from None
+            raise GeminiServiceUnavailable("Không kết nối được Gemini. Kiểm tra mạng rồi thử lại.") from None
         except (TypeError, ValueError) as exc:
             cancellable_http.check_active()
             check_cancellation(video_id)

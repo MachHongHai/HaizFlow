@@ -29,6 +29,7 @@ from haizflow.pipeline.tts import generate_voice_parts, resolve_tts_provider, vo
 from haizflow.schemas.video import SubtitleStyle
 from haizflow.services.video_store import get_video, log_to_video, update_video
 from haizflow.services.gemini_context import guidance as gemini_guidance
+from haizflow.services.gemini_translation import GeminiServiceUnavailable
 from haizflow.core.translation_models import is_api_model, is_cloud_model, translation_provider
 from haizflow.services.translation import (
     is_hymt2_worker_warm,
@@ -817,6 +818,11 @@ def process_video_sync(
             log_to_video(video_id, "Video cancelled by user.")
             return
         failed_video = get_video(video_id)
+        if isinstance(exc, GeminiServiceUnavailable) and getattr(failed_video, "project_type", "") == "batch":
+            log_to_video(video_id, error_msg, level="WARNING", component="TRANSLATE")
+            update_video(video_id, status="paused", error=error_msg, step="paused",
+                         step_detail="Gemini service unavailable", resume_step="translating")
+            return
         failed_stage = (failed_video.step if failed_video else "processing") or "processing"
         original_device = processing_device_preference()
         original_translation = translation_model_preference()

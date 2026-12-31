@@ -224,6 +224,7 @@ class HaizFlowController(QObject):
     projectSetupChanged = Signal()
     projectPrepared = Signal()
     projectRenameRequested = Signal(str, str)
+    batchVideoRenameRequested = Signal(str, str)
     urlImportFinished = Signal()
     channelImportChanged = Signal()
     mediaImportChanged = Signal()
@@ -265,6 +266,9 @@ class HaizFlowController(QObject):
     autoProcessingRequested = Signal()
     batchProcessingRequested = Signal(bool)
     selectedBatchProcessingRequested = Signal("QVariantList")
+    scopedBatchProcessingRequested = Signal("QVariantList")
+    batchProcessingAccepted = Signal(str)
+    batchExportConflictsReady = Signal(int, "QVariantMap", str)
     videoExportStarted = Signal()
     manualSubtitleSaved = Signal(str, int, str)
     manualSubtitleSaveFailed = Signal(str, str, str)
@@ -520,6 +524,7 @@ class HaizFlowController(QObject):
         self.hardwareChanged.connect(self.ttsProviderOptionsChanged.emit)
         self._app_updates = AppUpdateController(self)
         self._video_exports = VideoExportController(self)
+        self._video_exports.batchConflictsReady.connect(self.batchExportConflictsReady.emit)
         self._batch_video_removal_blocks: set[str] = set()
         for signal in (self.processingChanged, self.batchChanged, self.exportStateChanged):
             signal.connect(self._refresh_batch_video_removal_blocks)
@@ -1365,6 +1370,14 @@ class HaizFlowController(QObject):
     def isBatchRunning(self):
         return any(self._processing_queue.contains(video_id) for video_id in self._batch_video_ids)
 
+    @Property(bool, notify=processingChanged)
+    def isProcessingBatch(self):
+        active = self._processing_queue.active_video_id
+        if not active:
+            return False
+        video = self._catalog_videos.get(active)
+        return active in self._batch_video_ids or getattr(video, "project_type", "") == "batch"
+
     @Property(bool, notify=batchChanged)
     def isBatchPausing(self):
         return bool(self._batch_stop_requested and self.isBatchRunning)
@@ -1375,10 +1388,14 @@ class HaizFlowController(QObject):
 
     def _batch_catalog_videos(self):
         catalog = getattr(self, "_catalog_videos", {})
+        pending = getattr(getattr(self, "_project_commands", None), "_video_deletions", ())
+        preparing = getattr(getattr(self, "_video_exports", None), "_preparing_video_ids", ())
+        model = getattr(self, "batch_videos", None)
+        shown = {video.video_id: video for video in model._videos} if hasattr(model, "_videos") else {}
         videos = []
         for video_id in self._batch_video_ids:
-            video = catalog.get(video_id)
-            if video is None:
+            video = shown.get(video_id) or catalog.get(video_id)
+            if video is None and video_id not in pending and video_id not in preparing:
                 video = video_store.get_video(video_id)
             if video is not None:
                 videos.append(video)
@@ -1401,8 +1418,10 @@ class HaizFlowController(QObject):
 
     @Property(int, notify=batchChanged)
     def batchPausedCount(self):
-        videos = self._batch_catalog_videos()
-        return sum(1 for video in videos if video and video.status == "paused")
+        from haizflow.services.processing_resume import legacy_batch_gemini_failure
+
+        return sum(video.status == "paused" or legacy_batch_gemini_failure(video)
+                   for video in self._batch_catalog_videos() if video)
 
     @Property(int, notify=batchChanged)
     def batchProgress(self):
@@ -2987,8 +3006,19 @@ class HaizFlowController(QObject):
 
     @Property(str, notify=selectedVideoChanged)
     def selectedStatus(self):
+        from haizflow.services.processing_resume import legacy_batch_gemini_failure
+
         video = self._selected_video()
+        if legacy_batch_gemini_failure(video):
+            return "paused"
         return video.status if video else "none"
+
+    @Property(str, notify=selectedVideoChanged)
+    def selectedBatchRunKind(self):
+        from haizflow.services.batch_feedback import batch_run_kind
+
+        video = self._selected_video()
+        return batch_run_kind(video) if getattr(video, "project_type", "") == "batch" else ""
 
     @Property(str, notify=selectedVideoChanged)
     def selectedFailureMessage(self):
@@ -3087,9 +3117,13 @@ class HaizFlowController(QObject):
 
     @Property(str, notify=selectedVideoChanged)
     def selectedProgressDetail(self):
+        from haizflow.services.processing_resume import legacy_batch_gemini_failure
+
         video = self._selected_video()
         if not video:
             return ""
+        if legacy_batch_gemini_failure(video):
+            return "Gemini service unavailable"
         item_detail = f"{video.current_item}/{video.total_items}" if video.total_items else ""
         return " | ".join(part for part in (video.step_detail, item_detail) if part)
 
@@ -3833,6 +3867,55 @@ class HaizFlowController(QObject):
     def renameProject(self, key, name):
         return HaizFlowController._project_commands_for(self).rename_project(str(key), str(name))
 
+    def _batch_video_for_rename(self, video_id):
+        if (not video_id or video_id != self._selected_video_id or video_id not in self._batch_video_ids
+                or video_id in self._deleted_video_ids or self._processing_queue.contains(video_id)
+                or video_id in self._video_exports.blocked_video_removal_ids()):
+            return None
+        video = video_store.get_video(video_id)
+        return video if video and video.project_type == "batch" and video.project_key == self._selected_project_key else None
+
+    @Property(str, notify=selectedVideoChanged)
+    def selectedBatchVideoName(self):
+        video = self._selected_video()
+        if not video or video.project_type != "batch":
+            return ""
+        return video.export_name or Path(video.original_filename).stem
+
+    @Slot(str, str)
+    def requestBatchVideoRename(self, project_key, video_id):
+        if project_key != self._selected_project_key:
+            return
+        video = self._batch_video_for_rename(video_id)
+        if video is not None:
+            from haizflow.services.video_export import batch_filename
+
+            self.batchVideoRenameRequested.emit(video_id, Path(batch_filename(video)).stem)
+
+    @Slot(str, str, result=bool)
+    def renameBatchVideo(self, video_id, name):
+        video = self._batch_video_for_rename(video_id)
+        if video is None:
+            return False
+        name = name.strip()
+        if name.casefold().endswith(".mp4"):
+            name = name[:-4]
+        try:
+            name = project_store.validate_new_project_name(name)
+            saved = video_store.update_video(video_id, export_name=name)
+        except (ValueError, OSError, RuntimeError) as exc:
+            vi = self._settings_language == "vi"
+            self._show_app_alert("Không thể đổi tên video" if vi else "Could not rename the video", str(exc), "warning")
+            return False
+        if saved is None:
+            return False
+        self._selected_video_snapshot = saved
+        self._refresh_batch_model()
+        self.selectedVideoChanged.emit()
+        self.batchChanged.emit()
+        self.refreshVideos()
+        return True
+
     @Property(str, notify=projectSetupChanged)
     def projectType(self):
         return self._project_type
@@ -4283,7 +4366,13 @@ class HaizFlowController(QObject):
 
     @Slot()
     def resumeBatch(self):
-        HaizFlowController._project_commands_for(self).resume_batch()
+        HaizFlowController._project_commands_for(self).resume_batch(confirm=True)
+
+    @Slot(str, "QVariantList", result=bool)
+    def resumeSelectedBatch(self, project_key, video_ids):
+        if not video_ids or project_key != self._selected_project_key:
+            return False
+        return HaizFlowController._project_commands_for(self).resume_batch(confirm=True, video_ids=video_ids)
 
     def _sync_project_model_defaults(self) -> None:
         if getattr(self, "_device_switching", False):
@@ -4312,7 +4401,7 @@ class HaizFlowController(QObject):
                     recognition=draft.speech_recognition_model, translation=draft.translation_model,
                     voice=draft.tts_provider, total_vram_bytes=vram))
         if self._selected_video_id:
-            if self._processing_queue.contains(self._selected_video_id):
+            if self._processing_queue.contains(self._selected_video_id) or getattr(self, "_project_type", "") == "batch":
                 return
             values = {"_" + key: value for key, value in models_for_device(device,
                 recognition=self._speech_recognition_model, translation=self._translation_model,
@@ -5060,6 +5149,16 @@ class HaizFlowController(QObject):
                 and set(ids).issubset(self.removableBatchVideoIds())):
             self.selectedBatchProcessingRequested.emit(ids)
 
+    @Slot(str, str)
+    def requestScopedBatchProcessing(self, project_key, kind):
+        if (kind not in {"new", "update", "retry"} or project_key != self._selected_project_key
+                or self.isBatchRunning or self.videoExportBusy or self.mediaImportBusy):
+            return
+        commands = HaizFlowController._project_commands_for(self)
+        ids = commands.batch_results()["actions"][kind]
+        if ids:
+            self.scopedBatchProcessingRequested.emit(ids)
+
     @Slot(str, str, result=bool)
     def removeBatchVideo(self, project_key, video_id):
         started = HaizFlowController._project_commands_for(self).remove_batch_video(str(project_key), str(video_id))
@@ -5114,6 +5213,10 @@ class HaizFlowController(QObject):
     def batchExportConflicts(self, project_key, video_ids, directory):
         return self._video_exports.batch_destination_conflicts(str(project_key), list(video_ids), str(directory))
 
+    @Slot(str, "QVariantList", str, result=int)
+    def requestBatchExportConflicts(self, project_key, video_ids, directory):
+        return self._video_exports.request_batch_conflicts(str(project_key), list(video_ids), str(directory))
+
     @Slot(str, "QVariantList", str, str, bool, bool, "QVariantMap", result=bool)
     @Slot(str, "QVariantList", str, str, bool, bool, "QVariantMap", bool, result=bool)
     def processBatchTo(self, project_key, video_ids, preset, directory, overwrite, process, confirmed_conflicts=None,
@@ -5124,6 +5227,8 @@ class HaizFlowController(QObject):
             **({"reuse_unchanged": True} if reuse_unchanged else {}),
         )
         if started:
+            if process:
+                self.batchProcessingAccepted.emit(project_key)
             self.videoExportStarted.emit()
         return started
 
@@ -8001,7 +8106,7 @@ class HaizFlowController(QObject):
     @Slot(int)
     def selectBatchVideo(self, row: int):
         video = self.batch_videos.video_at(row)
-        if not video:
+        if not video or video.video_id in self._deleted_video_ids:
             return
         self._select_video(video)
 
@@ -8376,11 +8481,20 @@ class HaizFlowController(QObject):
             self.refreshVideos()
         else:
             revision, video_ids = changes
+            # These workers own their entries until their grouped result arrives.
+            # Polling them can block the GUI on a Windows file lock.
+            pending = getattr(getattr(self, "_project_commands", None), "_video_deletions", ())
+            video_ids.difference_update(pending)
+            video_ids.difference_update(getattr(getattr(self, "_video_exports", None), "_preparing_video_ids", ()))
+            if not video_ids:
+                self._last_video_metadata_revision = revision
+                return
             if not self._apply_video_metadata_changes(video_ids):
                 self.refreshVideos()
             else:
                 self._last_video_metadata_revision = revision
-                presentation_changed = getattr(self, "_batch_metadata_settings_changed", True)
+                presentation_changed = (getattr(self, "_batch_metadata_settings_changed", True)
+                                        or getattr(self, "_batch_metadata_status_changed", False))
                 if not presentation_changed and getattr(self, "_batch_metadata_results_changed", False):
                     self.batchResultsChanged.emit()
         if presentation_changed:
@@ -8817,6 +8931,21 @@ class HaizFlowController(QObject):
             review_approved,
         )
 
+    def _apply_batch_video_draft(self, video):
+        baseline = getattr(self, "_batch_editor_baseline", None)
+        if not baseline or baseline[0] != video.video_id:
+            return False
+        draft = self._build_config()
+        initial = baseline[1].model_dump()
+        fields = {name for name, value in draft.model_dump().items() if initial.get(name) != value}
+        if not fields:
+            return False
+        if "mode" in fields:
+            fields.add("review_approved")
+        HaizFlowController._apply_config_to_video(self, video, draft, fields=fields)
+        self._batch_editor_baseline = (video.video_id, draft.model_copy(deep=True))
+        return True
+
     def _sync_legacy_editor_audio_levels(self, video, track_ids: set[str]) -> None:
         """Mirror the always-visible Manual level controls into document v2."""
         if not video or getattr(video, "project_type", "") != "manual":
@@ -8911,7 +9040,7 @@ class HaizFlowController(QObject):
         if model is not None and str(getattr(self, "_selected_video_id", "") or "") == video.video_id:
             model.set_document(stored)
 
-    def _apply_config_to_video(self, video, config, review_approved=None):
+    def _apply_config_to_video(self, video, config, review_approved=None, *, fields=None):
         manual_artifacts_to_deactivate: set[str] = set()
         manual_audio_tracks_to_sync: set[str] = set()
         manual_visual_sections_to_sync: set[str] = set()
@@ -9085,9 +9214,15 @@ class HaizFlowController(QObject):
         elif getattr(video, "project_type", None) in {"single", "batch"} and config.mode != getattr(video, "mode", "A"):
             changes["review_approved"] = False
         changes = {name: value for name, value in changes.items()
-                   if getattr(video, name, None) != value}
+                   if (fields is None or name in fields) and getattr(video, name, None) != value}
         if not changes:
             return
+        if (getattr(video, "project_type", "") == "batch" and video.status == "done"
+                and changes.keys() - {"mode", "review_approved"}):
+            from haizflow.services.batch_feedback import BATCH_UPDATE_STEP
+
+            changes.update(status="pending", progress=0, error=None, step=BATCH_UPDATE_STEP,
+                           resume_step="reuse_unchanged", step_detail="")
         video_store.update_video(video.video_id, **changes)
         if manual_audio_tracks_to_sync:
             HaizFlowController._sync_legacy_editor_audio_levels(

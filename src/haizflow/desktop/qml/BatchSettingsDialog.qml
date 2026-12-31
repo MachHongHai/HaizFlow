@@ -8,8 +8,8 @@ FloatingToolDialog {
     id: root
     objectName: "batchSettingsDialog"
     modal: true
-    expandedWidth: 1120
-    expandedHeight: 760
+    expandedWidth: 840
+    expandedHeight: 690
     toolTitle: qsTr("Cài đặt hàng loạt")
     toolSubtitle: qsTr("Cài đặt mặc định cho mọi video trong dự án")
 
@@ -50,8 +50,9 @@ FloatingToolDialog {
     property int draftSubtitleMaxChars: 32
     property var settingOverrides: []
     property string openedProjectKey: ""
-    property bool replaceOverrides: false
-    readonly property bool overwriteOverrides: replaceOverrides && settingOverrides.length > 0
+    property string activeSection: "voice"
+    readonly property bool settingsEditable: openedProjectKey.length > 0
+        && AppController.projectKey === openedProjectKey && !AppController.isBatchRunning
     property bool draftBackgroundMusicLoop: true
     property bool draftAudioDuckingEnabled: false
     property int draftAudioDuckingReductionDb: -12
@@ -137,7 +138,6 @@ FloatingToolDialog {
         refreshPreview();
         draftSubtitleReferenceWidth = Number(settings.subtitleReferenceWidth || previewSource.videoWidth || 1920);
         draftSubtitleReferenceHeight = Number(settings.subtitleReferenceHeight || previewSource.videoHeight || 1080);
-        replaceOverrides = false;
         draftVoiceReferencePath = settings.voiceReferencePath || "";
         draftBackgroundMusicLoop = settings.backgroundMusicLoop !== false;
         draftAudioDuckingEnabled = Boolean(settings.audioDuckingEnabled);
@@ -265,12 +265,12 @@ FloatingToolDialog {
         }
     }
 
-    function saveDraft() {
-        if (musicExtractionPending)
+    function saveDraft(forAll) {
+        if (!settingsEditable || musicExtractionPending)
             return false;
-        if (!hasDraftChanges() && !overwriteOverrides)
-            return true;
-        if (AppController.applyBatchSettingsValues(openedProjectKey, currentDraft(), overwriteOverrides)) {
+        if (!hasDraftChanges() && (!forAll || settingOverrides.length === 0))
+            return false;
+        if (AppController.applyBatchSettingsValues(openedProjectKey, currentDraft(), forAll)) {
             baselineSettings = JSON.stringify(currentDraft())
             settingOverrides = AppController.batchSettingOverrides()
             return true;
@@ -280,7 +280,13 @@ FloatingToolDialog {
 
     onAboutToShow: {
         loadDraft();
+        activeSection = "voice";
+        settingsScroll.contentY = 0;
         placeInCenter();
+    }
+    onActiveSectionChanged: {
+        if (settingsScroll)
+            settingsScroll.contentY = 0;
     }
     onClosed: {
         cancelMusicExtraction();
@@ -312,11 +318,24 @@ FloatingToolDialog {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.space12
-        spacing: Theme.space8
+        anchors.margins: Theme.space20
+        spacing: Theme.space12
+
+        SegmentedControl {
+            objectName: "batchSettingsSections"
+            Layout.fillWidth: true
+            currentValue: root.activeSection
+            options: [
+                {label: qsTr("Dịch & giọng"), value: "voice"},
+                {label: qsTr("Hình ảnh & phụ đề"), value: "visual"},
+                {label: qsTr("Âm thanh"), value: "audio"}
+            ]
+            onActivated: value => root.activeSection = value
+        }
 
         RowLayout {
             Layout.fillWidth: true
+            visible: root.activeSection === "visual" && root.previewSources.length > 0
             Text {
                 text: qsTr("Video xem trước")
                 color: Theme.textMuted
@@ -335,43 +354,25 @@ FloatingToolDialog {
             }
         }
 
-        Rectangle {
+        RowLayout {
             Layout.fillWidth: true
             visible: root.settingOverrides.length > 0
-            implicitHeight: overrideRow.implicitHeight + Theme.space16
-            color: Theme.warningMuted
-            radius: Theme.radiusSmall
-            border.width: 1
-            border.color: Theme.outlineStrong
-
-            RowLayout {
-                id: overrideRow
-                anchors.fill: parent
-                anchors.margins: Theme.space8
-                spacing: Theme.space8
-                Text {
-                    Layout.fillWidth: true
-                    text: qsTr("%1 %2").arg(root.settingOverrides.length).arg(qsTr("video có cài đặt riêng"))
-                    color: Theme.text
-                    font.pixelSize: Theme.caption
-                    font.weight: Font.DemiBold
-                    wrapMode: Text.Wrap
-                }
-                StudioButton {
-                    text: qsTr("Chi tiết")
-                    variant: "ghost"
-                    onClicked: overrideDetailsLoader.invoke("open", [])
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: root.overwriteOverrides ? qsTr("Sẽ thay thế cài đặt riêng sau khi xác nhận")
-                        : qsTr("Cài đặt riêng của từng video được giữ nguyên")
-                    color: Theme.interactive
-                    font.pixelSize: Theme.label
-                    wrapMode: Text.Wrap
-                }
+            spacing: Theme.space8
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("%1 video có cài đặt riêng").arg(root.settingOverrides.length)
+                color: Theme.textMuted
+                font.pixelSize: TypeScale.label
+                wrapMode: Text.WordWrap
+            }
+            StudioButton {
+                text: qsTr("Chi tiết")
+                variant: "ghost"
+                onClicked: overrideDetailsLoader.invoke("open", [])
             }
         }
+
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
         FocusScroll {
             id: settingsScroll
@@ -382,8 +383,9 @@ FloatingToolDialog {
 
             ProcessingSettingsForm {
                 id: settingsForm
-                width: settingsScroll.width
-                editable: !AppController.isBatchRunning
+                width: Math.max(0, settingsScroll.width - Theme.space8)
+                sectionFilter: root.activeSection
+                editable: root.settingsEditable
                 workspaceOwner: root.openedProjectKey
                 musicEditable: editable && !AppController.backgroundMusicImportBusy
                 extractingMusic: root.musicExtractionPending
@@ -499,26 +501,34 @@ FloatingToolDialog {
             }
 
         }
-        AppCheckBox {
-            objectName: "batchReplaceOverrides"
-            Layout.fillWidth: true
-            visible: root.settingOverrides.length > 0
-            text: qsTr("Ghi đè cài đặt riêng của %1 video").arg(root.settingOverrides.length)
-            checked: root.replaceOverrides
-            enabled: !AppController.isBatchRunning
-            onToggled: root.replaceOverrides = checked
-        }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
         RowLayout {
             Layout.fillWidth: true
-            Item { Layout.fillWidth: true }
+            spacing: Theme.space8
+            Text {
+                Layout.fillWidth: true
+                visible: root.settingOverrides.length > 0
+                text: qsTr("Áp dụng sẽ giữ cài đặt riêng.")
+                color: Theme.textMuted
+                font.pixelSize: TypeScale.label
+                wrapMode: Text.WordWrap
+            }
+            Item { Layout.fillWidth: true; visible: root.settingOverrides.length === 0 }
             StudioButton { text: qsTr("Hủy"); variant: "ghost"; onClicked: root.close() }
             StudioButton {
+                objectName: "applyAllBatchSettingsButton"
+                text: qsTr("Áp dụng cho tất cả")
+                variant: "secondary"
+                enabled: root.settingsEditable && !root.musicExtractionPending
+                    && (root.hasDraftChanges() || root.settingOverrides.length > 0)
+                onClicked: if (root.saveDraft(true)) root.close()
+            }
+            StudioButton {
                 objectName: "applyBatchSettingsButton"
-                text: root.overwriteOverrides ? qsTr("Áp dụng và ghi đè") : qsTr("Áp dụng")
-                variant: root.overwriteOverrides ? "danger" : "primary"
-                enabled: !AppController.isBatchRunning && !root.musicExtractionPending
-                    && (root.overwriteOverrides || root.hasDraftChanges())
-                onClicked: if (root.saveDraft()) root.close()
+                text: qsTr("Áp dụng")
+                variant: "primary"
+                enabled: root.settingsEditable && !root.musicExtractionPending && root.hasDraftChanges()
+                onClicked: if (root.saveDraft(false)) root.close()
             }
         }
     }

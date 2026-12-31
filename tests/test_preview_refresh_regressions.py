@@ -6,7 +6,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QObject, QUrl
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtTest import QTest
 
 from haizflow.desktop import subtitle_overlay_renderer as caption_renderer
@@ -19,6 +21,109 @@ from haizflow.schemas.editor import EditorClip, EditorDocument, EditorTrack
 def gui():
     app = QGuiApplication.instance() or QGuiApplication([])
     yield app
+
+
+def test_manual_reopen_reattaches_warm_subtitles_only_for_current_owner():
+    qml = (Path(__file__).resolve().parents[1]
+           / "src/haizflow/desktop/qml/ManualWorkspace.qml").read_text(encoding="utf-8")
+    reopen = qml[qml.index("    function prepareOpenedPreview()"):
+                 qml.index("    function refreshCompletedPreview(")]
+    overlay = qml[qml.index("    readonly property bool subtitlePreviewReady:"):
+                  qml.index("    function syncVolumes()")]
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(("""
+import QtQuick
+Item { Item {
+    id: root
+    objectName: "manual"
+    property string previewVideoId: "clip-a"
+    property bool sourceReplacementPending: false
+    property bool initialMediaLoad: false
+    readonly property bool subtitleOwnerMatches: subtitleOwner === appController.selectedVideoId
+    property string subtitleOwner: "clip-a"
+    property var subtitleTransformDraft: null
+    property var rendererSegments: [{start: 0.08, end: 4.8, text: "Caption"}]
+    property string overlayLayoutJson: "{}"
+    property string timelineOwner: previewVideoId
+    property var ocrLayers: []
+    property alias configuredOwner: renderer.owner
+    property alias configuredCount: renderer.count
+    property alias lastSeek: renderer.lastSeek
+
+    QtObject {
+        id: appController
+        property string selectedVideoId: "clip-a"
+        readonly property QtObject subtitleOverlayRenderer: renderer
+    }
+    QtObject {
+        id: renderer
+        property string owner: ""
+        property int count: 0
+        property real lastSeek: -1
+        function configureForVideo(videoId, segments, layout, fixed, preserve) {
+            owner = videoId;
+            count++;
+        }
+        function seek(seconds) { lastSeek = seconds; }
+    }
+    QtObject { id: comparePreview; property real positionSeconds: 1.1 }
+    function releaseRenderer() { renderer.owner = ""; renderer.lastSeek = -1; }
+    function openBeforeSubtitlesLoad() {
+        root.visible = false;
+        appController.selectedVideoId = "clip-b";
+        root.previewVideoId = "clip-b";
+    }
+    function showPreview() { root.visible = true; }
+    function finishLoadingSubtitles() { root.subtitleOwner = "clip-b"; }
+    function schedulePreview() {}
+    function refreshCompletedPreview(videoId) {}
+""" + reopen + overlay.replace("AppController.", "appController.") + "} }\n").encode(), QUrl())
+    host = component.create()
+    assert host is not None, component.errorString()
+    workspace = host.findChild(QObject, "manual")
+    assert workspace is not None
+
+    def wait_for_count(count):
+        for _ in range(100):
+            if workspace.property("configuredCount") == count:
+                return
+            QTest.qWait(10)
+        assert workspace.property("configuredCount") == count
+
+    try:
+        workspace.prepareOpenedPreview()
+        wait_for_count(1)
+        assert workspace.property("configuredOwner") == "clip-a"
+
+        # Leaving Manual releases the renderer, while reopening may leave all
+        # caption model and style bindings unchanged.
+        workspace.releaseRenderer()
+        assert workspace.property("configuredOwner") == ""
+        workspace.prepareOpenedPreview()
+        wait_for_count(2)
+        assert workspace.property("configuredOwner") == "clip-a"
+        assert workspace.property("lastSeek") == pytest.approx(1.1)
+
+        workspace.prepareOpenedPreview()  # A pending timer from the old project.
+        workspace.openBeforeSubtitlesLoad()
+        QTest.qWait(250)
+        assert workspace.property("configuredCount") == 2
+
+        workspace.showPreview()
+        workspace.prepareOpenedPreview()
+        QTest.qWait(250)
+        assert workspace.property("configuredCount") == 2  # Still clip-a's data.
+        workspace.finishLoadingSubtitles()
+        assert workspace.property("subtitlePreviewReady"), {
+            name: workspace.property(name)
+            for name in ("visible", "previewVideoId", "subtitleOwner", "subtitleOwnerMatches")
+        }
+        wait_for_count(3)
+        assert workspace.property("configuredOwner") == "clip-b"
+    finally:
+        host.deleteLater()
+        QTest.qWait(1)
 
 
 def test_same_caption_cache_survives_reconfigure_and_project_reopen():

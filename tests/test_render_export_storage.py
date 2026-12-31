@@ -849,6 +849,7 @@ class RenderExportStorageTests(unittest.TestCase):
     def test_shared_batch_apply_preserves_private_video_until_explicit_replace(self):
         from haizflow.desktop.project_commands_controller import ProjectCommandsController
         from haizflow.services import batch_settings
+        from haizflow.services.batch_feedback import batch_run_kind
         project, first = self.make_video(kind="batch")
         config = VideoConfig(project_type="batch", project_key=project["key"],
                              project_id=project["project_id"], project_name=project["project_name"],
@@ -873,7 +874,11 @@ class RenderExportStorageTests(unittest.TestCase):
         changed = dict(baseline, backgroundMusicLoop=False, audioDuckingEnabled=True, originalVolume=42,
                        subtitleStyle=subtitle_style)
         self.assertTrue(command.apply_batch_settings_values(project["key"], changed))
-        self.assertEqual(video_store.get_video(first.video_id).original_video_volume, 42)
+        refreshed = video_store.get_video(first.video_id)
+        self.assertEqual(refreshed.original_video_volume, 42)
+        self.assertEqual(batch_run_kind(refreshed), "update")
+        self.assertEqual(refreshed.checkpoints, first.checkpoints)
+        self.assertEqual(command.batch_results()["actions"]["resume"], [])
         self.assertFalse(video_store.get_video(first.video_id).background_music_loop)
         self.assertTrue(video_store.get_video(first.video_id).audio_ducking_enabled)
         subtitle_style = {**subtitle_style, "font_family": "Bangers"}

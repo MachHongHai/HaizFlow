@@ -28,12 +28,51 @@ Item {
     readonly property var removalBlockedIds: AppController.batchVideoRemovalBlockedIds
     readonly property bool preparingBatch: (AppController.videoExportJobs || []).some(job =>
         job.status === "preparing" && (AppController.videoExportScope || []).includes(job.videoId))
+    readonly property var runGroups: results.actions || ({})
+    readonly property var pausedIds: runGroups.resume || []
+    readonly property var newIds: runGroups.new || []
+    readonly property var updateIds: runGroups.update || []
+    readonly property var retryIds: runGroups.retry || []
+    readonly property var pausedSet: new Set(pausedIds)
+    readonly property var reviewIds: new Set((results.rows || [])
+        .filter(row => row.videoStatus === "awaiting_review").map(row => row.videoId))
+    readonly property var selectedPausedIds: selection.selectedIds.filter(id => root.pausedSet.has(id))
+    readonly property int selectedReviewCount: selection.selectedIds.filter(id => root.reviewIds.has(id)).length
+    readonly property int selectedRunCount: selection.selectedIds.length - selectedReviewCount
+    readonly property string nextAction: newIds.length ? "new" : updateIds.length ? "update" : retryIds.length ? "retry" : ""
+    readonly property bool canStart: !AppController.isBatchRunning && !AppController.videoExportBusy
+        && !AppController.mediaImportBusy
     readonly property string queueState: AppController.isBatchPausing ? qsTr("Đang tạm dừng")
-        : AppController.isBatchRunning ? qsTr("Đang xử lý")
+        : preparingBatch ? qsTr("Đang chuẩn bị %1 video").arg(results.activeCount || 0)
+        : AppController.isBatchRunning ? qsTr("Đang xử lý %1 video").arg(results.activeCount || 0)
+        : pausedIds.length > 0 ? qsTr("Đã tạm dừng")
         : (results.awaitingReview || 0) > 0 ? qsTr("%1 video cần duyệt phụ đề").arg(results.awaitingReview)
-        : AppController.batchPausedCount > 0 ? qsTr("Đã tạm dừng")
+        : retryIds.length > 0 && !newIds.length && !updateIds.length ? qsTr("Có video cần thử lại")
         : AppController.batchCount > 0 && (results.succeeded || 0) === AppController.batchCount
             ? qsTr("Đã hoàn tất") : qsTr("Sẵn sàng xử lý")
+    readonly property string queueSummary: {
+        const parts = [qsTr("%1/%2 hoàn tất").arg(results.succeeded || 0).arg(AppController.batchCount)];
+        if (pausedIds.length)
+            parts.push(qsTr("%1 tạm dừng").arg(pausedIds.length));
+        if (results.awaitingReview)
+            parts.push(qsTr("%1 cần duyệt").arg(results.awaitingReview));
+        if (results.failed)
+            parts.push(qsTr("%1 lỗi").arg(results.failed));
+        return parts.join(" · ");
+    }
+
+    function actionLabel(kind) {
+        switch (kind) {
+        case "new": return qsTr("Xử lý %1 video mới…").arg(newIds.length);
+        case "update": return qsTr("Cập nhật %1 kết quả…").arg(updateIds.length);
+        case "retry": return qsTr("Thử lại %1 video lỗi…").arg(retryIds.length);
+        default: return "";
+        }
+    }
+
+    function showOtherAction(kind, count) {
+        return count > 0 && (pausedIds.length > 0 || nextAction !== kind);
+    }
 
     function refreshOverrides() {
         settingOverrides = AppController.batchSettingOverrides();
@@ -51,6 +90,10 @@ Item {
         }
         function onBatchResultsChanged() { root.results = AppController.batchResults(); }
         function onBatchVideoRemovalChanged() { selection.refresh(); }
+        function onBatchProcessingAccepted(projectKey) {
+            if (projectKey === selection.scopeKey && selection.active)
+                selection.finish();
+        }
     }
 
     function importDrop(drop) {
@@ -140,9 +183,9 @@ Item {
                     idsProvider: () => AppController.removableBatchVideoIds()
                     removeTitle: qsTr("Xóa %1 video khỏi dự án?")
                     removeMessage: qsTr("Bản sao trong dự án và kết quả xử lý sẽ bị xóa. Tệp nguồn bên ngoài dự án được giữ nguyên.")
-                    secondaryText: qsTr("Xử lý mục đã chọn…")
-                    secondaryEnabled: selectedIds.length > 0 && !AppController.isBatchRunning
-                        && !AppController.mediaImportBusy && !AppController.videoExportBusy
+                    secondaryText: root.selectedRunCount > 0 ? qsTr("Xử lý và xuất %1 video…").arg(root.selectedRunCount)
+                        : qsTr("Xử lý và xuất…")
+                    secondaryEnabled: root.selectedRunCount > 0 && root.canStart
                     onSecondaryRequested: ids => AppController.requestSelectedBatchProcessing(selection.scopeKey, ids)
                     onRemovalConfirmed: (ids, scope) => {
                         if (AppController.removeBatchVideos(scope, ids))
@@ -209,6 +252,14 @@ Item {
         }
 
         BulkSelectionActions { selection: root.selectionState }
+        Text {
+            Layout.fillWidth: true
+            visible: selection.active && root.selectedReviewCount > 0
+            text: qsTr("%1 video đã chọn cần duyệt phụ đề trước khi chạy.").arg(root.selectedReviewCount)
+            color: Theme.textMuted
+            font.pixelSize: TypeScale.metadata
+            wrapMode: Text.WordWrap
+        }
 
         Rectangle {
             id: queuePanel
@@ -253,6 +304,8 @@ Item {
                     required property string videoId
                     required property var model
                     step: String(card.model.step || "")
+                    runKind: String(card.model.batchRunKind || "")
+                    pausePoint: String(card.model.batchPausePoint || "")
                     customSettings: root.settingOverrides.some(item => item.videoId === videoId)
                     selectionMode: selection.active
                     selectionAvailable: selection.canSelect(videoId)
@@ -268,6 +321,8 @@ Item {
                     width: queueList.cardWidth
                     height: queueList.cardHeight
                     onActivated: {
+                        if (AppController.batchVideoRemovalPending(videoId))
+                            return;
                         if (selection.active)
                             selection.toggle(videoId);
                         else {
@@ -346,24 +401,25 @@ Item {
             Layout.minimumHeight: 44
             spacing: Theme.space12
 
-            Text {
+            ColumnLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: root.queueState
-                color: Theme.text
-                font.pixelSize: Theme.body
-                font.weight: Font.DemiBold
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-            }
-            Text {
-                visible: !root.narrow
-                text: (root.results.failed || 0) > 0
-                    ? qsTr("%1 / %2 hoàn tất · %3 lỗi").arg(root.results.succeeded || 0).arg(AppController.batchCount).arg(root.results.failed)
-                    : qsTr("%1 / %2 hoàn tất").arg(root.results.succeeded || 0).arg(AppController.batchCount)
-                color: (root.results.failed || 0) > 0 ? Theme.warning : Theme.textMuted
-                font.pixelSize: Theme.caption
-                textFormat: Text.PlainText
+                spacing: Theme.space4
+                Text {
+                    Layout.fillWidth: true
+                    text: root.queueState
+                    color: Theme.text
+                    font.pixelSize: Theme.body
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: root.queueSummary
+                    color: Theme.textMuted
+                    font.pixelSize: Theme.caption
+                    wrapMode: Text.WordWrap
+                }
             }
             StudioButton {
                 objectName: "batchResultDetailsButton"
@@ -377,31 +433,80 @@ Item {
                 spacing: Theme.space8
                 DeferredActionButton {
                     objectName: "batchResumeButton"
-                    visible: !selection.active && !AppController.isBatchRunning && AppController.batchPausedCount > 0
-                    readyText: qsTr("Tiếp tục")
-                    variant: "secondary"
-                    actionEnabled: !AppController.videoExportBusy && !AppController.mediaImportBusy
-                    actionContext: ({projectKey: AppController.projectKey})
+                    visible: (selection.active ? root.selectedPausedIds.length : root.pausedIds.length) > 0
+                        && (!AppController.isBatchRunning || AppController.isBatchPausing)
+                    readyText: selection.active ? qsTr("Tiếp tục %1 video đã chọn").arg(root.selectedPausedIds.length)
+                        : qsTr("Tiếp tục %1 video").arg(root.pausedIds.length)
+                    variant: "primary"
+                    actionEnabled: root.canStart
+                    actionContext: ({projectKey: AppController.projectKey, selected: selection.active,
+                        ids: root.selectedPausedIds.slice()})
                     onExecute: context => {
-                        if (context && context.projectKey === AppController.projectKey
-                                && !AppController.isBatchRunning && AppController.batchPausedCount > 0)
+                        if (!context || context.projectKey !== AppController.projectKey
+                                || !root.canStart || context.selected !== selection.active)
+                            return;
+                        if (!context.selected)
                             AppController.resumeBatch();
+                        else if (AppController.resumeSelectedBatch(context.projectKey, context.ids))
+                            selection.finish();
                     }
                 }
                 DeferredActionButton {
                     objectName: "batchProcessButton"
-                    visible: !selection.active && !AppController.isBatchRunning
-                    readyText: AppController.batchPausedCount > 0 || (root.results.succeeded || 0) > 0
-                        || (root.results.failed || 0) > 0 ? qsTr("Xử lý lại") : qsTr("Xử lý")
+                    visible: !selection.active && !AppController.isBatchRunning && !root.pausedIds.length
+                        && root.nextAction.length > 0
+                    readyText: root.actionLabel(root.nextAction)
                     iconGlyph: "\uE768"
                     variant: "primary"
                     Layout.minimumWidth: 112
-                    actionEnabled: AppController.batchCount > (root.results.awaitingReview || 0)
-                        && !AppController.videoExportBusy && !AppController.mediaImportBusy
-                    actionContext: ({projectKey: AppController.projectKey})
+                    actionEnabled: root.canStart && root.nextAction.length > 0
+                    actionContext: ({projectKey: AppController.projectKey, kind: root.nextAction})
                     onExecute: context => {
-                        if (context && context.projectKey === AppController.projectKey && !AppController.isBatchRunning)
-                            AppController.requestBatchProcessing();
+                        if (context && context.projectKey === AppController.projectKey && root.canStart)
+                            AppController.requestScopedBatchProcessing(context.projectKey, context.kind);
+                    }
+                }
+                StudioButton {
+                    id: otherActions
+                    objectName: "batchOtherActionsButton"
+                    visible: !selection.active && !AppController.isBatchRunning
+                        && (root.showOtherAction("new", root.newIds.length)
+                            || root.showOtherAction("update", root.updateIds.length)
+                            || root.showOtherAction("retry", root.retryIds.length))
+                    enabled: root.canStart
+                    text: qsTr("Thao tác khác")
+                    variant: "secondary"
+                    onClicked: otherActionsMenu.open()
+
+                    Menu {
+                        id: otherActionsMenu
+                        width: 238
+                        x: otherActions.width - width
+                        y: -height - Theme.space4
+                        padding: Theme.space4
+                        onAboutToShow: projectKey = AppController.projectKey
+                        property string projectKey: ""
+                        background: Rectangle {
+                            radius: Theme.radiusSmall
+                            color: Theme.surfaceElevated
+                            border.color: Theme.outline
+                            border.width: 1
+                        }
+                        AppMenuItem {
+                            text: root.actionLabel("new")
+                            collapsed: !root.showOtherAction("new", root.newIds.length)
+                            onTriggered: AppController.requestScopedBatchProcessing(otherActionsMenu.projectKey, "new")
+                        }
+                        AppMenuItem {
+                            text: root.actionLabel("update")
+                            collapsed: !root.showOtherAction("update", root.updateIds.length)
+                            onTriggered: AppController.requestScopedBatchProcessing(otherActionsMenu.projectKey, "update")
+                        }
+                        AppMenuItem {
+                            text: root.actionLabel("retry")
+                            collapsed: !root.showOtherAction("retry", root.retryIds.length)
+                            onTriggered: AppController.requestScopedBatchProcessing(otherActionsMenu.projectKey, "retry")
+                        }
                     }
                 }
                 StudioButton {

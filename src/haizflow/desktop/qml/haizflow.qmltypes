@@ -700,6 +700,7 @@ Module {
             isReadonly: true
             isConstant: true
         }
+        Property { name: "isProcessingBatch"; type: "bool"; read: "isProcessingBatch"; notify: "processingChanged"; isReadonly: true }
         Property {
             name: "isBatchRunning"
             type: "bool"
@@ -1394,6 +1395,7 @@ Module {
             index: 92
             isReadonly: true
         }
+        Property { name: "selectedBatchRunKind"; type: "QString"; read: "selectedBatchRunKind"; notify: "selectedVideoChanged"; isReadonly: true }
         Property {
             name: "selectedFailureMessage"
             type: "QString"
@@ -2161,6 +2163,16 @@ Module {
         }
         Method { name: "startBatch" }
         Method { name: "resumeBatch" }
+        Method {
+            name: "resumeSelectedBatch"; type: "bool"
+            Parameter { name: "project_key"; type: "QString" }
+            Parameter { name: "video_ids"; type: "QVariantList" }
+        }
+        Method {
+            name: "requestScopedBatchProcessing"
+            Parameter { name: "project_key"; type: "QString" }
+            Parameter { name: "kind"; type: "QString" }
+        }
         Method { name: "batchSettings"; type: "QVariantMap" }
         Method { name: "batchResults"; type: "QVariantMap" }
         Method { name: "batchPreviewSources"; type: "QVariantList" }
@@ -2572,6 +2584,10 @@ Module {
         Signal { name: "videoExportStarted" }
         Signal { name: "videoExportCompleted"; Parameter { name: "a1"; type: "QString" } Parameter { name: "a2"; type: "QString" } }
         Signal { name: "projectRenameRequested"; Parameter { name: "a1"; type: "QString" } Parameter { name: "a2"; type: "QString" } }
+        Signal { name: "batchVideoRenameRequested"; Parameter { name: "videoId"; type: "QString" } Parameter { name: "name"; type: "QString" } }
+        Property { name: "selectedBatchVideoName"; type: "QString"; read: "selectedBatchVideoName"; notify: "selectedVideoChanged"; isReadonly: true }
+        Method { name: "requestBatchVideoRename"; Parameter { name: "projectKey"; type: "QString" } Parameter { name: "videoId"; type: "QString" } }
+        Method { name: "renameBatchVideo"; type: "bool"; Parameter { name: "videoId"; type: "QString" } Parameter { name: "name"; type: "QString" } }
         Method { name: "requestProjectRename"; Parameter { name: "a1"; type: "QString" } }
         Method { name: "renameProject"; type: "bool"; Parameter { name: "a1"; type: "QString" } Parameter { name: "a2"; type: "QString" } }
         Method { name: "prepareProjectCreationDirectory" }
@@ -2642,10 +2658,22 @@ Module {
         Method { name: "openVideoFolder" }
         Signal { name: "batchProcessingRequested"; Parameter { name: "processFirst"; type: "bool" } }
         Signal { name: "selectedBatchProcessingRequested"; Parameter { name: "videoIds"; type: "QVariantList" } }
+        Signal { name: "scopedBatchProcessingRequested"; Parameter { name: "videoIds"; type: "QVariantList" } }
+        Signal { name: "batchProcessingAccepted"; Parameter { name: "projectKey"; type: "QString" } }
         Method { name: "requestBatchProcessing" }
         Method { name: "batchExportSettings"; type: "QVariantMap" }
         Method { name: "chooseBatchExportDestination"; type: "QString" }
         Method { name: "chooseBatchExportFolder"; type: "QString" }
+        Method { name: "requestBatchExportConflicts"; type: "int"
+            Parameter { name: "projectKey"; type: "QString" }
+            Parameter { name: "videoIds"; type: "QVariantList" }
+            Parameter { name: "directory"; type: "QString" }
+        }
+        Signal { name: "batchExportConflictsReady"
+            Parameter { name: "token"; type: "int" }
+            Parameter { name: "conflicts"; type: "QVariantMap" }
+            Parameter { name: "error"; type: "QString" }
+        }
         Method { name: "batchExportConflicts"; type: "QVariantMap"
             Parameter { name: "projectKey"; type: "QString" }
             Parameter { name: "videoIds"; type: "QVariantList" }

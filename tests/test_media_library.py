@@ -216,6 +216,7 @@ def exercise_qml(sample_media, library_root):
     from PySide6.QtQuick import QQuickWindow
     from PySide6.QtTest import QTest
     from PySide6.QtMultimedia import QVideoSink
+    from haizflow.desktop import media_library_controller
     from haizflow.desktop.media_library_controller import MediaLibraryController
     from haizflow.desktop.models import DownloadProjectSourceListModel
     from haizflow.desktop.project_import_controller import ProjectImportController
@@ -542,6 +543,24 @@ ApplicationWindow {{
         assert Path(window.property("chosen")).suffix == ".mp4"
         wait_for(lambda: not dialog.property("opened"))
 
+        def click_library_add_entry(name):
+            click(add_button)
+            menu = add_button.findChild(QObject, "mediaSourceMenu")
+            wait_for(lambda: menu.property("opened"))
+            assert menu.property("count") == 3
+            entries = [add_button.findChild(QObject, f"mediaSourceFrom{source}")
+                       for source in ("File", "Link", "Downloads")]
+            rows = [item.mapToScene(QPointF()).y() for item in entries]
+            assert rows[1] - rows[0] == pytest.approx(rows[2] - rows[1])
+            click(add_button.findChild(QObject, name))
+            wait_for(lambda: not menu.property("opened"))
+
+        with patch.object(media_library_controller.QFileDialog, "getOpenFileNames",
+                          return_value=([str(sample_media[0])], "")) as browse:
+            click_library_add_entry("mediaSourceFromFile")
+            wait_for(lambda: host.library.summary.get("duplicates") == 1)
+            browse.assert_called_once()
+
         with patch.object(project_store, "PROJECT_INDEX_PATH", str(library_root.parent / "downloads-index.json")):
             project = project_store.create_project("Downloaded media", str(library_root.parent / "downloads"), "download")
             download_root = Path(project_store.project_downloads_dir_for_key(project["key"]))
@@ -549,8 +568,7 @@ ApplicationWindow {{
             shutil.copy2(sample_media[1], originals[0])
             subprocess.run([_binary("ffmpeg"), "-v", "error", "-i", str(sample_media[2]),
                             "-af", "volume=0.5", str(originals[1])], check=True, capture_output=True)
-            click(add_button)
-            add_button.findChild(QObject, "mediaSourceFromDownloads").triggered.emit()
+            click_library_add_entry("mediaSourceFromDownloads")
             def find_dialog(name):
                 found = window.findChild(QObject, name)
                 return found if found and found.property("opened") else None
@@ -579,8 +597,7 @@ ApplicationWindow {{
               patch.object(url_import, "download_video", side_effect=fake_video) as video,
               patch.object(url_import, "download_audio", side_effect=fake_audio) as audio):
             for audio_only in (False, True):
-                click(add_button)
-                add_button.findChild(QObject, "mediaSourceFromLink").triggered.emit()
+                click_library_add_entry("mediaSourceFromLink")
                 wait_for(lambda: find_dialog("urlImportDialog"))
                 link_dialog = find_dialog("urlImportDialog")
                 link_dialog.setProperty("audioOnly", audio_only)

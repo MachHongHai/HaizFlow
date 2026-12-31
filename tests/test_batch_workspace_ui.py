@@ -81,7 +81,9 @@ def exercise(width, height, state):
                         "Video_03.mp4",
                         "Tiếng Hàn · 한국어 자막 영상.mp4",
                     ][index % 4],
-                    status=state if state in ("done", "awaiting_review") else statuses[index % 8],
+                    status=state if state in ("done", "awaiting_review") else
+                    ("paused" if index == 0 else "awaiting_review") if state == "paused" and index < 2
+                    else statuses[index % 8],
                     progress=100 if state == "done" or index % 8 == 0 else 42 if index % 8 == 1 else 0,
                     thumbnailSource="",
                     videoSize="1080 × 1920" if index % 2 else "1920 × 1080",
@@ -111,6 +113,7 @@ def exercise(width, height, state):
         batchChanged = Signal()
         batchResultsChanged = Signal()
         batchVideoRemovalChanged = Signal()
+        batchProcessingAccepted = Signal(str)
         projectName = field("projectName", str)
         projectKey = Property(str, lambda self: self.values["projectKey"], notify=changed)
         hasOpenProject = field("hasOpenProject", bool)
@@ -133,6 +136,7 @@ def exercise(width, height, state):
         def __init__(self):
             super().__init__()
             self.calls = []
+            self.pending_removals = set()
             self.removal_blocks = ["video-1", "video-2"] if state in ("running", "pausing") else []
             self.values = dict(
                 projectName="work · Bộ video mới",
@@ -159,16 +163,26 @@ def exercise(width, height, state):
 
         @Slot(result="QVariantMap")
         def batchResults(self):
+            groups = {
+                "resume": ["video-0", "video-7"] if state == "paused" else [],
+                "new": ["video-2"] if state in ("ready", "paused", "large", "english", "importing") else [],
+                "update": ["video-4"] if state == "paused" else [],
+                "retry": ["video-3"] if state in ("ready", "paused", "large", "english") else [],
+            }
             return dict(
                 succeeded=len(model.rows) if state == "done" else 1,
                 failed=0 if state == "done" else 1,
                 awaitingReview=len(model.rows) if state == "awaiting_review" else 0,
-                rows=[dict(fileName="Example.mp4", status="failed", error="Example test error")],
+                actions=groups,
+                activeCount=2 if state in ("running", "pausing") else 0,
+                rows=[dict(videoId="video-1" if state == "paused" else "video-5",
+                           videoStatus="awaiting_review", fileName="Example.mp4",
+                           status="awaiting_review", error="")],
             )
 
         @Slot(str, result=bool)
         def batchVideoRemovalPending(self, video_id):
-            return False
+            return video_id in self.pending_removals
 
         @Slot(result="QVariantList")
         def removableBatchVideoIds(self):
@@ -179,17 +193,34 @@ def exercise(width, height, state):
             self.calls.append(("remove", project_key, video_id))
             return True
 
+        @Slot(str, "QVariantList", result=bool)
+        def removeBatchVideos(self, project_key, video_ids):
+            self.calls.append(("remove-many", project_key, video_ids))
+            self.pending_removals.update(video_ids)
+            self.removal_blocks.extend(video_ids)
+            self.batchVideoRemovalChanged.emit()
+            return True
+
         @Slot(int)
         def selectBatchVideo(self, index):
             self.calls.append(("select", index))
 
-        @Slot()
-        def requestBatchProcessing(self):
-            self.calls.append("process")
+        @Slot(str, str)
+        def requestScopedBatchProcessing(self, project_key, kind):
+            self.calls.append((kind, project_key))
+
+        @Slot(str, "QVariantList")
+        def requestSelectedBatchProcessing(self, project_key, ids):
+            self.calls.append(("process-selected", project_key, ids))
 
         @Slot()
         def resumeBatch(self):
             self.calls.append("resume")
+
+        @Slot(str, "QVariantList", result=bool)
+        def resumeSelectedBatch(self, project_key, ids):
+            self.calls.append(("resume-selected", project_key, ids))
+            return True
 
         @Slot()
         def stopBatch(self):
@@ -268,14 +299,14 @@ def exercise(width, height, state):
             assert 0 <= y1 < y2 <= height, (name, y1, y2, height)
     assert item("batchQueuePanel").height() >= 160
     if state != "empty":
-        assert item("batchCommandBar").height() == 44
+        assert item("batchCommandBar").height() >= 44
         assert bounds(item("batchQueuePanel"))[3] < bounds(item("batchCommandBar"))[1]
         for name in ("batchProcessButton", "batchResumeButton", "batchPauseButton"):
             target = item(name)
             if target.isVisible():
                 x1, y1, x2, y2 = bounds(target)
                 assert 0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height, (name, x1, y1, x2, y2)
-    assert item("batchProcessButton").isVisible() == (state not in ("empty", "running", "pausing"))
+    assert item("batchProcessButton").isVisible() == (state in ("ready", "large", "english", "importing"))
     assert item("batchPauseButton").isVisible() == (state in ("running", "pausing"))
     assert item("batchSettingsButton").isEnabled() == (state not in ("running", "pausing"))
     if state == "importing":
@@ -289,12 +320,36 @@ def exercise(width, height, state):
     if item("batchSettingsButton").isEnabled():
         click(item("batchSettingsButton"))
         assert settings_spy.count() == 1
-    if state in ("ready", "paused", "done", "english"):
+    if state in ("ready", "english"):
         click(item("batchProcessButton"))
-        assert "process" in backend.calls
+        assert ("new", "batch-test") in backend.calls
     if state == "paused":
+        assert item("batchResumeButton").property("readyText") == "Tiếp tục 2 video"
+        click(item("batchOtherActionsButton"))
+        update_entry = next(child for child in visual_items(window.contentItem()) if child.isVisible()
+                            and child.property("text") == "Cập nhật 1 kết quả…"
+                            and child.metaObject().indexOfSignal("triggered()") >= 0)
+        click(update_entry)
+        assert backend.calls[-1] == ("update", "batch-test")
         click(item("batchResumeButton"))
         assert "resume" in backend.calls
+        selection = item("bulkSelectionBar")
+        selection.setProperty("active", True)
+        click(item("batchVideoCard_0"))
+        click(item("batchVideoCard_1"))
+        assert item("bulkSelectionSecondary").property("text") == "Xử lý và xuất 1 video…"
+        click(item("bulkSelectionSecondary"))
+        assert backend.calls[-1] == ("process-selected", "batch-test", ["video-0", "video-1"])
+        backend.batchProcessingAccepted.emit("another-project")
+        assert selection.property("active")
+        backend.batchProcessingAccepted.emit("batch-test")
+        assert not selection.property("active")
+        selection.setProperty("active", True)
+        click(item("batchVideoCard_0"))
+        assert item("batchResumeButton").property("readyText") == "Tiếp tục 1 video đã chọn"
+        click(item("batchResumeButton"))
+        assert backend.calls[-1] == ("resume-selected", "batch-test", ["video-0"])
+        assert not selection.property("active")
     if state == "running":
         click(item("batchPauseButton"))
         assert "pause" in backend.calls
@@ -366,6 +421,18 @@ def exercise(width, height, state):
         QTest.qWait(100)
 
     if state == "ready":
+        detail_spy = QSignalSpy(page.openVideoDetail)
+        click(item("bulkSelectionStart"))
+        click(item("batchVideoCard_0"))
+        click(item("batchVideoCard_2"))
+        QTest.keyClick(window, Qt.Key_Delete)
+        QTest.qWait(80)
+        click(item("bulkRemovalConfirm"))
+        assert backend.calls[-1] == ("remove-many", "batch-test", ["video-0", "video-2"])
+        assert not item("batchVideoRemove_0").isEnabled()
+        click(item("batchVideoCard_0"))
+        assert detail_spy.count() == 0
+
         # Deferred actions captured on the previous project must not execute on the next one.
         before = backend.calls.count("process")
         target = item("batchProcessButton")

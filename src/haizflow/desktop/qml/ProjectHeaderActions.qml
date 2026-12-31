@@ -26,6 +26,8 @@ RowLayout {
     property bool deleteEnabled: true
     property string menuProjectKey: ""
     property string projectKey: AppController.projectKey
+    property bool renameBatchVideo: false
+    property bool renameVideoEnabled: true
 
     signal projectFolderRequested()
     signal inputVideoRequested()
@@ -142,10 +144,18 @@ RowLayout {
             }
 
             AppMenuItem {
-                text: qsTr("Đổi tên")
+                text: root.renameBatchVideo ? qsTr("Đổi tên video xuất…") : qsTr("Đổi tên")
                 iconGlyph: IconCatalog.glyph("edit")
-                enabled: root.menuProjectKey.length > 0
-                onTriggered: AppController.requestProjectRename(root.menuProjectKey)
+                enabled: root.menuProjectKey.length > 0 && (!root.renameBatchVideo
+                    || (root.renameVideoEnabled && root.menuVideoKey.length > 0))
+                onTriggered: {
+                    if (root.menuProjectKey !== root.projectKey)
+                        return;
+                    if (!root.renameBatchVideo)
+                        AppController.requestProjectRename(root.menuProjectKey);
+                    else if (root.menuVideoKey === root.videoKey)
+                        AppController.requestBatchVideoRename(root.menuProjectKey, root.menuVideoKey);
+                }
             }
 
             AppMenuItem {

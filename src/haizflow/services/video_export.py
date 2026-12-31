@@ -192,8 +192,22 @@ def legacy_render_owned(video, path) -> bool:
 
 
 def validate_export_destination(destination, *, audio_only=False) -> Path:
+    return _validate_export_destination(destination, ".wav" if audio_only else ".mp4")
+
+
+def validate_batch_export_destinations(destinations) -> list[Path]:
+    roots = _managed_export_roots()
+    return [_validate_export_destination(target, ".mp4", roots) for target in destinations]
+
+
+def _managed_export_roots() -> list[Path]:
+    roots = [Path(project_store.project_root_for_record(record)) for record in project_store.list_projects()]
+    roots.append(Path(video_store.LEGACY_VIDEO_WORKSPACES_DIR))
+    return [root.resolve() for root in roots]
+
+
+def _validate_export_destination(destination, extension: str, roots: list[Path] | None = None) -> Path:
     target = Path(str(destination))
-    extension = ".wav" if audio_only else ".mp4"
     if not target.is_absolute() or target.suffix.casefold() != extension:
         raise ValueError(f"Choose an absolute {extension[1:].upper()} destination.")
     project_store.validate_new_project_name(target.name)
@@ -201,11 +215,10 @@ def validate_export_destination(destination, *, audio_only=False) -> Path:
         raise FileNotFoundError("Export folder or drive is unavailable.")
     # Explicitly reject app-owned destinations, including another project's
     # root, junction aliases and legacy standalone video storage.
-    roots = [Path(project_store.project_root_for_key(record["key"])) for record in project_store.list_projects()]
-    roots.append(Path(video_store.LEGACY_VIDEO_WORKSPACES_DIR))
-    for root in roots:
+    resolved = target.resolve()
+    for root in _managed_export_roots() if roots is None else roots:
         try:
-            target.resolve().relative_to(root.resolve())
+            resolved.relative_to(root)
         except ValueError:
             continue
         raise ValueError("Choose an export location outside managed project storage. This keeps exports safe when deleting a project.")
@@ -678,7 +691,13 @@ def _render_range(source, output, range_ms, preset, token, progress, *, timeline
 
 
 def batch_filename(video) -> str:
+    if name := str(getattr(video, "export_name", "") or "").strip():
+        return export_filename(name)
     return export_filename(f"{project_store.safe_project_name(Path(video.original_filename).stem)[:70]}--{video.video_id[:12]}")
+
+
+def suggested_export_filename(video) -> str:
+    return batch_filename(video) if video.project_type == "batch" else export_filename(project_display_name(video))
 
 
 def output_dimensions(width: int, height: int, preset: str) -> tuple[int, int]:

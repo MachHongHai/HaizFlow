@@ -124,10 +124,14 @@ class McpEditorCommands:
     def _library_source(self, project_id: str, media_id: str) -> dict:
         from haizflow.services import media_library
 
-        self._current_project(project_id, "manual")
+        project = self._current_project(project_id)
+        if project["project_type"] not in {"manual", "single", "batch"}:
+            raise ValueError("Choose an Automatic, Manual or Batch project.")
         path = media_library.find_path(media_id, "source")
         if not path:
             raise ValueError("Choose a compatible source ID from library_items.")
+        if project["project_type"] == "batch":
+            return self._batch_import(project_id, [path])
         return self._import_video(project_id, path)
 
     def _layer_add(

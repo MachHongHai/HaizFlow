@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from queue import Queue
 from unittest.mock import Mock, patch
 
 import pytest
@@ -87,6 +88,110 @@ def test_batch_resume_is_atomic_when_one_videos_settings_changed():
     with patch("haizflow.desktop.project_commands_controller.video_store.get_video", side_effect=lambda key: video if key == video.video_id else other):
         ProjectCommandsController(host).resume_batch()
     host._enqueue_videos.assert_not_called()
+
+
+@pytest.mark.parametrize("legacy_error", [False, True])
+def test_batch_resume_uses_current_overrides_and_revalidates_checkpoint_signatures(monkeypatch, legacy_error):
+    from haizflow.services import project_store, video_store
+
+    host, video = fixture()
+    video.project_type = "batch"
+    video.manual_target_tool = ""
+    video.processing_configuration = configuration_snapshot(video, "cpu")
+    video.resume_step = "" if legacy_error else "creating_subtitle"
+    if legacy_error:
+        video.status = "failed"
+        video.translation_model = "gemini-3.5-flash-lite"
+        video.error = "Gemini 3.5 Flash-Lite: dịch vụ Google tạm thời không khả dụng (HTTP 503)."
+        monkeypatch.setattr("haizflow.services.gemini_translation.key_configured", lambda: True)
+    video.original_video_volume = 42
+    video.checkpoints = {"recognition": "cached", "translation": "cached"}
+    host._processing_queue = SimpleNamespace(contains=lambda _: False, enqueue=Mock(return_value=True),
+                                             pending_ids=lambda: [])
+    host._log_queue = Queue()
+    host.processingChanged = Mock()
+    host.selectedVideoChanged = Mock()
+    update = Mock()
+    monkeypatch.setattr(video_store, "get_video", lambda key: video)
+    monkeypatch.setattr(video_store, "update_video", update)
+    monkeypatch.setattr(video_store, "log_to_video", Mock())
+    monkeypatch.setattr(project_store, "touch_project_by_key", Mock())
+    assert ProcessingLifecycleController(host).enqueue_video(video.video_id)
+    assert update.call_args.kwargs["resume_step"] == "reuse_unchanged"
+    assert update.call_args.kwargs["processing_configuration"]["settings"]["original_video_volume"] == 42
+    assert video.checkpoints == {"recognition": "cached", "translation": "cached"}
+    host.appAlertRequested.emit.assert_not_called()
+
+
+def test_batch_resume_confirmation_cannot_affect_another_project(monkeypatch):
+    from haizflow.desktop.localization import QMessageBox
+    from haizflow.services import video_store
+
+    host, video = fixture()
+    video.project_type, video.project_key = "batch", "owned"
+    host._selected_project_key = "owned"
+    host._batch_video_ids = [video.video_id]
+    host._enqueue_videos = Mock(return_value=1)
+    host._processing_queue = SimpleNamespace(contains=lambda _: False)
+    host.batchChanged = Mock()
+    host.isBatchRunning = False
+    commands = ProjectCommandsController(host)
+    monkeypatch.setattr(video_store, "get_video", lambda _: video)
+    monkeypatch.setattr(commands, "_resources_ready_for_videos", Mock(return_value=True))
+
+    def navigated(*_args):
+        host._selected_project_key = "other"
+        return QMessageBox.StandardButton.Yes
+
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as prompt:
+        commands.resume_batch(confirm=True)
+        assert prompt.call_args.args[1] == "Tiếp tục xử lý hàng loạt?"
+    with patch.object(QMessageBox, "question", side_effect=navigated):
+        commands.resume_batch(confirm=True)
+    host._enqueue_videos.assert_not_called()
+    host._selected_project_key = "owned"
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+        commands.resume_batch(confirm=True)
+    host._enqueue_videos.assert_called_once_with([video.video_id])
+
+
+def test_resume_selected_members_never_adds_others_or_edited_completed_videos(monkeypatch):
+    from haizflow.desktop.localization import QMessageBox
+    from haizflow.services import video_store
+    from haizflow.services.batch_feedback import BATCH_UPDATE_STEP, BATCH_WAITING_PAUSE, results
+
+    host, video = fixture()
+    video.project_type, video.project_key = "batch", "owned"
+    video.step = "paused"
+    video.resume_step = "translating"
+    video.original_filename = "paused.mp4"
+    video.error = ""
+    waiting = dict(project_type="batch", project_key="owned", original_filename="sample.mp4", status="paused",
+                   step="paused", error="", step_detail=BATCH_WAITING_PAUSE)
+    other = SimpleNamespace(video_id="waiting", **waiting)
+    old = SimpleNamespace(video_id="old", **{**waiting, "status": "pending", "step": BATCH_UPDATE_STEP})
+    new = SimpleNamespace(video_id="new", **{**waiting, "status": "pending", "step": "pending"})
+    group = {item.video_id: item for item in (video, other, old, new)}
+    host._selected_project_key = "owned"
+    host._batch_video_ids = list(group)
+    host._processing_queue = SimpleNamespace(contains=lambda _: False)
+    host.isBatchRunning = False
+    host.batchChanged = Mock()
+    host._enqueue_videos = Mock(return_value=1)
+    commands = ProjectCommandsController(host)
+    monkeypatch.setattr(video_store, "get_video", group.get)
+    monkeypatch.setattr(video_store, "log_to_video", Mock())
+    monkeypatch.setattr(commands, "_resources_ready_for_videos", Mock(return_value=True))
+    counts = results(list(group.values()), jobs=[{"videoId": old.video_id, "status": "done"}])
+    assert counts["actions"] == {"resume": [video.video_id, other.video_id], "new": ["new"],
+                                  "update": ["old"], "retry": []}
+    assert counts["rows"][1]["pausePoint"] == "waiting"
+    assert counts["rows"][2]["status"] == "pending"
+    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+            patch.object(QMessageBox, "information", return_value=QMessageBox.StandardButton.Ok):
+        assert not commands.resume_batch(confirm=True, video_ids=[video.video_id, old.video_id])
+        assert commands.resume_batch(confirm=True, video_ids=[video.video_id])
+    host._enqueue_videos.assert_called_once_with([video.video_id])
 
 
 def test_input_changes_block_resume(tmp_path):

@@ -328,6 +328,9 @@ Item {
     }
 
     function prepareOpenedPreview() {
+        // The warm editor reuses its subtitle model, but leaving the workspace
+        // detached the renderer. No model-change signal is required to reopen it.
+        root.requestSubtitleOverlay();
         root.schedulePreview();
         const owner = root.timelineOwner;
         if (!root.ocrLayers.some(layer => layer.enabled && layer.mode === "blur"))
@@ -730,19 +733,23 @@ Item {
             Math.abs(Number(editorSubtitleStyle.shadow_offset_y || AppController.subtitleShadow))
         )
     })
+    readonly property bool subtitlePreviewReady: root.visible && !root.sourceReplacementPending
+        && root.previewVideoId.length > 0 && root.previewVideoId === AppController.selectedVideoId
+        && root.subtitleOwnerMatches
     function requestSubtitleOverlay() {
-        if (!visible || previewVideoId !== AppController.selectedVideoId)
+        if (!root.subtitlePreviewReady || !overlayTimer)
             return;
         if (!subtitleTransformDraft) overlayTimer.restart();
         else if (!overlayTimer.running) overlayTimer.start();
     }
+    onSubtitlePreviewReadyChanged: requestSubtitleOverlay()
     onOverlayLayoutJsonChanged: requestSubtitleOverlay()
     onRendererSegmentsChanged: requestSubtitleOverlay()
     Timer {
         id: overlayTimer
         interval: root.subtitleTransformDraft ? 90 : root.initialMediaLoad ? 300 : 160
         onTriggered: {
-            if (!root.visible || root.previewVideoId !== AppController.selectedVideoId || !root.subtitleOwnerMatches)
+            if (!root.subtitlePreviewReady)
                 return;
             AppController.subtitleOverlayRenderer.configureForVideo(
                 root.previewVideoId, JSON.stringify(root.rendererSegments), root.overlayLayoutJson, true,

@@ -50,7 +50,9 @@ Cấu hình MCP gọn mặc định giúp giảm thông tin lặp lại, không 
 
 ## Thư viện, lớp và xuất theo phạm vi
 
-- Agent có thể tìm tư liệu trong **Thư viện**, nhập nguồn vào dự án Thủ công trống hoặc thêm ảnh, video, âm thanh vào timeline. Chọn kiểu âm thanh với một video trong Thư viện để trích tiếng. Agent dùng ID tư liệu, không nhận đường dẫn lưu nội bộ của Thư viện.
+- Agent có thể tìm tư liệu trong **Thư viện**, nhập nguồn vào dự án Tự động/Thủ công còn trống, thêm vào Hàng loạt hoặc thêm lớp trên timeline. Chọn một video trong Thư viện để lấy tiếng làm lớp âm thanh hoặc nhạc nền. Agent dùng ID tư liệu, không nhận đường dẫn lưu nội bộ.
+- Trong nhóm `library`, dùng `library_add_files` để thêm tệp cục bộ; dùng `library_downloads` và `library_add_downloads` để chép video hoặc âm thanh từ dự án Tải xuống theo ID. Tệp gốc vẫn được giữ.
+- Với liên kết bạn có quyền sử dụng, gọi `library_link_inspect`, chờ trạng thái sẵn sàng trong `library_status`, rồi gọi `library_link_start` với đúng URL và chọn video hoặc chỉ âm thanh. Kiểm tra và tải cần quyền Online. `library_remove` cần quyền Xóa và chỉ xóa bản sao trong Thư viện.
 - `editor_layers` trả nhóm lớp và vị trí từ trên xuống (`stack_group`, `stack_index`). Dùng `layer_order` để đổi thứ tự trong cùng nhóm; Watermark và phụ đề dịch (`subtitle_track`) thuộc nhóm Hình & chữ; vùng nhận diện nguồn thuộc nhóm Che phụ đề. Dùng `layer_effects` để chỉnh hiệu ứng vào/ra cho chữ, ảnh và video chèn mà không đổi các thuộc tính khác.
 - Agent có thể thêm phụ đề, đặt chữ mở đầu theo mẫu, thêm và chỉnh vùng làm mờ/vá nền, xếp lớp và chỉnh điểm chuyển động hoặc âm lượng. Các thao tác dùng đúng dự án đang mở và từ chối lớp khóa hay bản dựng đã thay đổi. Vá nền vẫn cần áp dụng vùng; đổi độ mờ không tự chạy OCR.
 - Có thể xuất **MP4/WAV** toàn bản hoặc theo khoảng thời gian, và xử lý/xuất **Hàng loạt** theo các video đã chọn hay chỉ video chưa hoàn tất. Không tự ghi đè. Một yêu cầu được nhận không có nghĩa đã chạy xong; hãy kiểm tra tiến độ.

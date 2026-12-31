@@ -99,6 +99,12 @@ def start_core(layout: Layout, value: str, *, timeout: float = 90, popen=subproc
 def launch(root: Path, *, timeout: float = 90, popen=subprocess.Popen, command_for=None,
            wait_for_exit: bool = True, on_ready=None, on_starting=None):
     layout = Layout(root)
+
+    def start_selected(value):
+        if on_starting is not None:
+            on_starting(layout.versions / value)
+        return start_core(layout, value, timeout=timeout, popen=popen, command_for=command_for)
+
     # Keep this lock for the full Core lifetime in the real launcher.
     with file_lock(child(layout.state, "launcher.lock")):
         with layout.lock():
@@ -118,9 +124,7 @@ def launch(root: Path, *, timeout: float = 90, popen=subprocess.Popen, command_f
             if pending:
                 pending = layout.transition(pending, "pending_health", attempts=1)
         try:
-            if on_starting is not None:
-                on_starting()
-            process = start_core(layout, pointer["active"], timeout=timeout, popen=popen, command_for=command_for)
+            process = start_selected(pointer["active"])
         except CoreStillRunningError:
             raise
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -137,12 +141,12 @@ def launch(root: Path, *, timeout: float = 90, popen=subprocess.Popen, command_f
                     layout.validate_core(fallback)
                     pointer = {"schema": 1, "active": fallback, "previous": None, "known_good": [fallback]}
                     atomic_json(layout.active_path, pointer)
-                process = start_core(layout, fallback, timeout=timeout, popen=popen, command_for=command_for)
+                process = start_selected(fallback)
             else:
                 with layout.lock():
                     layout.rollback(pending, str(exc))
                 # Exactly one fallback, never recursive restart/rollback loops.
-                process = start_core(layout, pending["base"], timeout=timeout, popen=popen, command_for=command_for)
+                process = start_selected(pending["base"])
         else:
             if pending:
                 with layout.lock():

@@ -49,6 +49,20 @@ def provision(root: Path) -> None:
                          "runtime_layout": "runtime", "architecture": "x64"})
 
 
+def read_core_manifest(root: Path, value: str) -> Manifest:
+    """Read the completed inventory without rehashing the entire Core."""
+    no_links(root)
+    complete = read_json(child(root, "core-complete.json"))
+    manifest_path = child(root, "core-manifest.json")
+    if complete != {"product": "HaizFlow", "schema": 1, "version": value,
+                    "manifest_sha256": sha256(manifest_path)}:
+        raise UpdateError("Core chưa hoàn tất staging hoặc marker bị hỏng.")
+    manifest = Manifest.parse(read_json(manifest_path))
+    if manifest.data["target_version"] != value:
+        raise UpdateError("Core manifest không khớp thư mục phiên bản.")
+    return manifest
+
+
 class Layout:
     def __init__(self, root: Path):
         no_links(root)
@@ -74,15 +88,7 @@ class Layout:
 
     def validate_core(self, value: str, *, root: Path | None = None) -> Manifest:
         root = root if root is not None else self.core(value)
-        no_links(root)
-        complete = read_json(child(root, "core-complete.json"))
-        manifest_path = child(root, "core-manifest.json")
-        if complete != {"product": "HaizFlow", "schema": 1, "version": value,
-                        "manifest_sha256": sha256(manifest_path)}:
-            raise UpdateError("Core chưa hoàn tất staging hoặc marker bị hỏng.")
-        manifest = Manifest.parse(read_json(manifest_path))
-        if manifest.data["target_version"] != value:
-            raise UpdateError("Core manifest không khớp thư mục phiên bản.")
+        manifest = read_core_manifest(root, value)
         manifest.verify_tree(root)
         return manifest
 

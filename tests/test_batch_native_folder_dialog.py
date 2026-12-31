@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QObject, Property, QEvent, QMetaObject, QUrl, Slot
+from PySide6.QtCore import QObject, Property, QEvent, QMetaObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtTest import QTest
@@ -18,12 +18,16 @@ _APP = None
 
 
 class Backend(QObject):
+    batchExportConflictsReady = Signal(int, "QVariantMap", str)
+
     def __init__(self):
         super().__init__()
         self.project = "batch-1"
         self.conflict_checks = []
         self.starts = []
+        self.reuse_modes = []
         self.folder_calls = 0
+        self.defer_conflicts = False
         self.exporter = SimpleNamespace(
             text=lambda vi, en: vi,
             # Selection alone must not enumerate or validate batch videos.
@@ -38,7 +42,8 @@ class Backend(QObject):
     @Slot(result="QVariantMap")
     def batchExportSettings(self):
         return dict(projectKey=self.project, videos=[dict(videoId="a", name="a.mp4", status="failed"),
-                                                   dict(videoId="b", name="b.mp4", status="done")],
+                                                   dict(videoId="b", name="b.mp4", status="done"),
+                                                   dict(videoId="review", name="review.mp4", status="awaiting_review")],
                     presets=[dict(value="source", label="Original")], preset="source")
 
     @Slot(result="QVariantMap")
@@ -50,14 +55,20 @@ class Backend(QObject):
         self.folder_calls += 1
         return VideoExportController.choose_batch_folder(self.exporter)
 
-    @Slot(str, "QVariantList", str, result="QVariantMap")
-    def batchExportConflicts(self, project, videos, directory):
+    @Slot(str, "QVariantList", str, result=int)
+    def requestBatchExportConflicts(self, project, videos, directory):
         self.conflict_checks.append((project, videos, directory))
-        return {"b": "existing-identity"} if "b" in videos else {}
+        token = len(self.conflict_checks)
+        conflicts = {"b": "existing-identity"} if "b" in videos else {}
+        if not self.defer_conflicts:
+            QTimer.singleShot(0, lambda: self.batchExportConflictsReady.emit(token, conflicts, ""))
+        return token
 
     @Slot(str, "QVariantList", str, str, bool, bool, "QVariantMap", result=bool)
-    def processBatchTo(self, project, videos, _preset, directory, overwrite, _process, conflicts):
+    @Slot(str, "QVariantList", str, str, bool, bool, "QVariantMap", bool, result=bool)
+    def processBatchTo(self, project, videos, _preset, directory, overwrite, _process, conflicts, reuse=False):
         self.starts.append((project, videos, directory, overwrite, conflicts))
+        self.reuse_modes.append(reuse)
         return True
 
     @Slot(str, result=str)
@@ -190,6 +201,7 @@ ApplicationWindow {{ width: 970; height: 780; visible: true
         open_retry()
         click_start()
         assert backend.starts == [("batch-1", ["a"], folder, False, {})]
+        assert backend.reuse_modes == [True]
         assert not replace.property("visible")
 
         open_retry()
@@ -208,10 +220,44 @@ ApplicationWindow {{ width: 970; height: 780; visible: true
 
         open_retry()
         scope.setProperty("scope", "all")
+        backend.defer_conflicts = True
+        before = len(backend.starts)
+        click_start()
+        assert not start.property("enabled") and len(backend.starts) == before
+        scope.setProperty("scope", "unfinished")
+        backend.batchExportConflictsReady.emit(len(backend.conflict_checks), {"b": "existing-identity"}, "")
+        assert start.property("enabled") and len(backend.starts) == before
+        assert not replace.property("visible")
+        backend.defer_conflicts = False
+
+        open_retry()
+        scope.setProperty("scope", "all")
         click_start()
         assert replace.property("visible")
         assert QMetaObject.invokeMethod(accept_replace, "clicked")
         assert backend.starts[-1] == ("batch-1", ["a", "b"], folder, True, {"b": "existing-identity"})
+
+        dialog.openForBatch(True, ["a", "review"])
+        dialog.setProperty("destination", folder)
+        QTest.qWait(140)
+        assert not window.findChild(QObject, "batchVideoScope").property("visible")
+        assert scope.property("reviewCount") == 1
+        assert scope.property("targetIds").toVariant() == ["a"]
+        mode = window.findChild(QObject, "exportProcessingMode")
+        mode.setProperty("currentIndex", 0)
+        restart = window.findChild(QObject, "confirmBatchRestartDialog")
+        checks_before = len(backend.conflict_checks)
+        starts_before = len(backend.starts)
+        click_start()
+        assert restart.property("visible")
+        assert len(backend.starts) == starts_before and len(backend.conflict_checks) == checks_before
+        restart.close()
+        QTest.qWait(120)
+        click_start()
+        assert QMetaObject.invokeMethod(window.findChild(QObject, "confirmBatchRestart"), "clicked")
+        QTest.qWait(100)
+        assert backend.starts[-1] == ("batch-1", ["a"], folder, False, {})
+        assert backend.reuse_modes[-1] is False
     finally:
         window.close()
         window.deleteLater()

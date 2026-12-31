@@ -10,6 +10,8 @@ GridLayout {
     property bool musicEditable: editable
     property bool extractingMusic: false
     property bool compactWorkspace: false
+    property string sectionFilter: ""
+    readonly property bool sectioned: sectionFilter.length > 0
     property string workspaceOwner: ""
     property string openSection: ""
     onWorkspaceOwnerChanged: openSection = ""
@@ -102,7 +104,7 @@ GridLayout {
     signal watermarkKindEdited(string value)
     signal watermarkRequested()
 
-    columns: !compactWorkspace && width >= 650 ? 2 : 1
+    columns: !sectioned && !compactWorkspace && width >= 650 ? 2 : 1
     columnSpacing: Theme.space20
     rowSpacing: compactWorkspace ? 0 : Theme.space16
 
@@ -121,7 +123,7 @@ GridLayout {
     }
 
     Item {
-        visible: !root.compactWorkspace || root.openSection === "voice"
+        visible: root.sectioned ? root.sectionFilter === "voice" : !root.compactWorkspace || root.openSection === "voice"
         Layout.fillWidth: true
         Layout.fillHeight: root.columns === 2
         Layout.alignment: Qt.AlignTop
@@ -138,7 +140,7 @@ GridLayout {
             spacing: root.voiceSpacing
 
             Text {
-                visible: !root.compactWorkspace
+                visible: !root.compactWorkspace && !root.sectioned
                 text: qsTr("Ngôn ngữ và giọng")
                 color: Theme.text
                 font.pixelSize: Theme.body
@@ -147,7 +149,7 @@ GridLayout {
             }
 
             Rectangle {
-                visible: !root.compactWorkspace
+                visible: !root.compactWorkspace && !root.sectioned
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
                 color: Theme.divider
@@ -155,7 +157,7 @@ GridLayout {
 
             Text {
                 Layout.fillWidth: true
-                visible: !root.compactWorkspace
+                visible: !root.compactWorkspace && !root.sectioned
                 text: AppController.processingDevice === "gpu"
                 ? qsTr("Chế độ GPU: có thể chọn model GPU hoặc CPU.")
                     : qsTr("Chế độ CPU: model GPU chưa khả dụng. Đổi bộ xử lý trong Cài đặt → Chung để sử dụng GPU.")
@@ -284,6 +286,7 @@ GridLayout {
     }
 
     Item {
+        visible: root.sectionFilter !== "voice"
         Layout.fillWidth: true
         Layout.fillHeight: root.columns === 2
         Layout.alignment: Qt.AlignTop
@@ -314,11 +317,11 @@ GridLayout {
                 id: visualBody
                 Layout.fillWidth: true
                 Layout.margins: root.compactWorkspace ? Theme.space12 : 0
-                visible: !root.compactWorkspace || root.openSection === "visual"
-                spacing: root.compactWorkspace ? Theme.space12 : root.mediaSpacing
+                visible: root.sectioned ? root.sectionFilter === "visual" : !root.compactWorkspace || root.openSection === "visual"
+                spacing: root.compactWorkspace || root.sectioned ? Theme.space12 : root.mediaSpacing
 
                 Text {
-                    visible: !root.compactWorkspace
+                    visible: !root.compactWorkspace && !root.sectioned
                     text: qsTr("Hình ảnh và âm thanh")
                     color: Theme.text
                     font.pixelSize: Theme.body
@@ -327,7 +330,7 @@ GridLayout {
                 }
 
                 Rectangle {
-                    visible: !root.compactWorkspace
+                    visible: !root.compactWorkspace && !root.sectioned
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
                     color: Theme.divider
@@ -341,6 +344,9 @@ GridLayout {
                 OutputFrameSettings {
                     parent: root.compactWorkspace ? compactOutput : legacyOutput
                     Layout.fillWidth: true
+                    compact: root.sectioned && width >= 540
+                    showFormatExamples: root.sectioned || !compact
+                    compactSpeedLabel: !root.sectioned && compact
                     editable: root.editable
                     outputFormat: root.outputFormat
                     showSpeed: true
@@ -355,9 +361,12 @@ GridLayout {
                 }
                 Loader {
                     Layout.fillWidth: true
-                    active: !root.compactWorkspace || root.openSection === "visual"
+                    active: root.sectioned ? root.sectionFilter === "visual"
+                                           : !root.compactWorkspace || root.openSection === "visual"
                     sourceComponent: SubtitleCoverPicker {
                         enabled: root.editable
+                        neutralSelection: root.sectioned
+                        showSampleCaption: !root.sectioned
                         currentMode: root.coverMode
                         onModeSelected: mode => {
                             if (mode !== root.coverMode)
@@ -367,7 +376,8 @@ GridLayout {
                 }
                 StudioButton {
                     objectName: "sourceCoverButton"
-                    Layout.fillWidth: true
+                    Layout.alignment: root.sectioned ? Qt.AlignLeft : Qt.AlignHCenter
+                    Layout.fillWidth: !root.sectioned
                     visible: root.removeOriginalSubtitles
                     enabled: root.editable && root.hasSource
                     text: qsTr("Chỉnh vùng che")
@@ -393,7 +403,7 @@ GridLayout {
             }
 
             Rectangle {
-                visible: !root.compactWorkspace
+                visible: !root.compactWorkspace && !root.sectioned
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
                 color: Theme.divider
@@ -415,8 +425,8 @@ GridLayout {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.margins: root.compactWorkspace ? Theme.space12 : 0
-                visible: !root.compactWorkspace || root.openSection === "audio"
-                spacing: root.compactWorkspace ? Theme.space12 : root.mediaSpacing
+                visible: root.sectioned ? root.sectionFilter === "audio" : !root.compactWorkspace || root.openSection === "audio"
+                spacing: root.compactWorkspace || root.sectioned ? Theme.space12 : root.mediaSpacing
                 SettingLabel {
                     Layout.fillWidth: true
                     text: qsTr("Nguồn âm thanh")
@@ -529,7 +539,7 @@ GridLayout {
             }
 
             ColumnLayout {
-                parent: root.compactWorkspace ? visualBody : mediaColumn
+                parent: root.compactWorkspace || root.sectioned ? visualBody : mediaColumn
                 Layout.fillWidth: true
                 spacing: root.mediaSpacing
                 RowLayout {

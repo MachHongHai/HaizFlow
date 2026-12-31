@@ -1,6 +1,7 @@
 """Button acknowledgement is immediate; model retirement stays off Qt slots."""
 
 from pathlib import Path
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,6 +12,8 @@ from PySide6.QtQuick import QQuickWindow
 from PySide6.QtTest import QSignalSpy, QTest
 
 from haizflow.desktop.qml_controller import HaizFlowController
+from haizflow.desktop.processing_lifecycle_controller import ProcessingLifecycleController
+from haizflow.services import project_store, video_store
 
 QML_DIR = Path(__file__).parents[1] / "src/haizflow/desktop/qml"
 _APP = None
@@ -88,6 +91,39 @@ def test_queue_click_never_retires_models_or_probes_runtime(monkeypatch):
     assert HaizFlowController._enqueue_video(host, "video-a")
     enqueue.assert_called_once_with("video-a")
     warmup.foreground_work_requested.assert_not_called()
+
+
+def test_batch_admission_writes_queue_positions_and_notifies_once(monkeypatch):
+    ids = [f"clip-{number:02}" for number in range(50)]
+    pending = []
+    queue = SimpleNamespace(contains=lambda key: key in pending, pending_ids=lambda: list(pending),
+                            enqueue=lambda key: not pending.append(key))
+    host = SimpleNamespace(_processing_queue=queue, _log_queue=Queue(), _deleted_video_ids=set(),
+                           processingChanged=Mock(), selectedVideoChanged=Mock())
+    videos = {key: SimpleNamespace(video_id=key, project_type="batch", project_key="batch", status="pending")
+              for key in ids}
+
+    def update(key, **fields):
+        for field, value in fields.items():
+            setattr(videos[key], field, value)
+        return videos[key]
+
+    write = Mock(side_effect=update)
+    touch = Mock()
+    monkeypatch.setattr(video_store, "get_video", videos.get)
+    monkeypatch.setattr(video_store, "update_video", write)
+    monkeypatch.setattr(video_store, "log_to_video", Mock())
+    monkeypatch.setattr(project_store, "touch_project_by_key", touch)
+    lifecycle = ProcessingLifecycleController(host)
+    assert lifecycle.enqueue_videos(ids) == 50
+    assert pending == ids
+    assert videos[ids[-1]].step_detail == "Queued: position 50"
+    assert write.call_count == 50, f"Wrote metadata {write.call_count} times for 50 queued videos"
+    touch.assert_called_once_with("batch")
+    host.processingChanged.emit.assert_called_once()
+    host.selectedVideoChanged.emit.assert_called_once()
+    assert host._log_queue.get_nowait() == "__QUEUE_CHANGED__"
+    assert host._log_queue.empty()
 
 
 def test_manual_click_only_peeks_large_published_media():

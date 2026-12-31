@@ -20,6 +20,7 @@ class ProcessingLifecycleController:
         self._wake_lock = threading.Lock()
         self._wake_pending = False
         self._previewed_translation = None
+        self._notified_gemini_batches: set[str] = set()
 
     def _wake_ui(self) -> None:
         """One queued Qt wake-up for a burst of control events, not log lines."""
@@ -37,21 +38,27 @@ class ProcessingLifecycleController:
                 self._wake_pending = False
 
     def enqueue_video(self, video_id: str) -> bool:
+        return bool(self.enqueue_videos((video_id,)))
+
+    def _admit_video(self, video_id: str):
         host = self._host
         if video_id in getattr(host, "_deleted_video_ids", ()):
-            return False
+            return None
         if getattr(host, "_model_setup_state", "ready") != "ready":
             host._status_message = "Finish model setup before starting a video."
             host.statusMessageChanged.emit()
-            return False
+            return None
         video = video_store.get_video(video_id)
         if not video or video.status == "processing" or host._processing_queue.contains(video_id):
-            return False
-        from haizflow.services.processing_resume import can_resume, configuration_snapshot
+            return None
+        from haizflow.services.processing_resume import (
+            can_resume, configuration_snapshot, legacy_batch_gemini_failure, resume_configuration_matches,
+        )
 
-        resuming = video.status == "paused"
+        legacy_gemini = legacy_batch_gemini_failure(video)
+        resuming = video.status == "paused" or legacy_gemini
         if not can_resume(host, video):
-            return False
+            return None
         manual_tool = (
             str(getattr(video, "manual_target_tool", "") or "")
             if getattr(video, "project_type", "single") == "manual"
@@ -67,7 +74,7 @@ class ProcessingLifecycleController:
                 resolve(video.translation_model, with_key=True)
             except (OSError, ValueError) as exc:
                 host.appAlertRequested.emit("Kết nối dịch", str(exc), "warning")
-                return False
+                return None
         if needs_translation and str(getattr(video, "translation_model", "")).startswith("gemini-"):
             from haizflow.services.gemini_translation import key_configured
 
@@ -76,15 +83,23 @@ class ProcessingLifecycleController:
 
                 title, message = gemini_key_notice(getattr(host, "_settings_language", "vi"))
                 host.appAlertRequested.emit(title, message, "warning")
-                return False
+                return None
         # Fresh retries and resumed jobs both start a new queue ownership
         # interval. Only here may old stop flags be cleared; the worker must
         # preserve requests received while it was queued/preparing models.
         prepare_video_resume(video_id)
+        position = len(host._processing_queue.pending_ids()) + 1
+        current = None
+        changed_batch = False
+        batch_resume = resuming and getattr(video, "project_type", "") == "batch"
+        if batch_resume:
+            current = configuration_snapshot(video, getattr(host, "_settings_processing_device", "cpu"))
+            changed_batch = legacy_gemini or not resume_configuration_matches(host, video, current=current, check_draft=False)
         video_store.update_video(
             video_id,
             status="pending",
-            processing_configuration=(getattr(video, "processing_configuration", {}) if resuming else configuration_snapshot(
+            processing_configuration=(getattr(video, "processing_configuration", {}) if resuming and not changed_batch
+                                      else current or configuration_snapshot(
                 video, getattr(host, "_settings_processing_device", "cpu"))),
             progress=0 if manual_tool and not resuming else getattr(video, "progress", 0),
             current_item=0 if manual_tool and not resuming else getattr(video, "current_item", 0),
@@ -93,27 +108,40 @@ class ProcessingLifecycleController:
                 None if manual_tool else getattr(video, "estimated_remaining_seconds", None)
             ),
             step="queued",
-            step_detail="Đang chờ xử lý" if manual_tool else "Queued for processing",
+            step_detail="Đang chờ xử lý" if manual_tool else f"Queued: position {position}",
+            **({"error": None} if batch_resume else {}),
+            **({"resume_step": "reuse_unchanged", "runtime_recovery_step": "", "gpu_recovery_attempted": False}
+               if changed_batch else {}),
         )
         if not host._processing_queue.enqueue(video_id):
-            return False
-        project_store.touch_project_by_key(str(getattr(video, "project_key", "") or ""))
-        video_store.log_to_video(video_id, "Added to the processing queue.")
-        self.update_queue_positions()
-        host.processingChanged.emit()
-        host.selectedVideoChanged.emit()
-        host._log_queue.put("__QUEUE_CHANGED__")
-        return True
+            return None
+        return video
 
     def enqueue_videos(self, video_ids) -> int:
-        return sum(1 for video_id in video_ids if self.enqueue_video(video_id))
+        host = self._host
+        admitted = []
+        try:
+            for video_id in dict.fromkeys(video_ids):
+                if video := self._admit_video(video_id):
+                    admitted.append(video)
+                    video_store.log_to_video(video_id, "Added to the processing queue.")
+        finally:
+            if admitted:
+                for project_key in dict.fromkeys(str(getattr(video, "project_key", "") or "") for video in admitted):
+                    project_store.touch_project_by_key(project_key)
+                self.update_queue_positions()
+                host.processingChanged.emit()
+                host.selectedVideoChanged.emit()
+                host._log_queue.put("__QUEUE_CHANGED__")
+        return len(admitted)
 
     def update_queue_positions(self) -> None:
         host = self._host
         for position, video_id in enumerate(host._processing_queue.pending_ids(), start=1):
             video = video_store.get_video(video_id)
-            if video and video.status == "pending":
-                video_store.update_video(video_id, step="queued", step_detail=f"Queued: position {position}")
+            label = f"Queued: position {position}"
+            if video and video.status == "pending" and (video.step != "queued" or video.step_detail != label):
+                video_store.update_video(video_id, step="queued", step_detail=label)
 
     def on_queue_video_started(self, video_id: str) -> None:
         host = self._host
@@ -153,8 +181,14 @@ class ProcessingLifecycleController:
         host._log_queue.put(f"__QUEUE_STARTED__:{video_id}")
 
     def on_queue_video_finished(self, video_id: str) -> None:
+        host = self._host
         video = video_store.get_video(video_id)
         if video:
+            if (getattr(video, "project_type", "") == "batch" and video.status == "paused"
+                    and video.step_detail == "Gemini service unavailable"
+                    and video.project_key not in self._notified_gemini_batches):
+                self._notified_gemini_batches.add(video.project_key)
+                host._log_queue.put(("batch_gemini_warning", video.project_key, video.error))
             project_store.touch_project_by_key(str(getattr(video, "project_key", "") or ""))
         self.update_queue_positions()
         self._host._log_queue.put(f"__QUEUE_FINISHED__:{video_id}")
@@ -213,6 +247,7 @@ class ProcessingLifecycleController:
             return False
 
     def on_processing_queue_idle(self) -> None:
+        self._notified_gemini_batches.clear()
         warmup = getattr(self._host, "_smart_warmup", None)
         if warmup is not None:
             warmup.resume_after_foreground()
@@ -409,6 +444,13 @@ class ProcessingLifecycleController:
                 if video_id == host._selected_video_id:
                     pending_lines.append(line)
                 continue
+            if isinstance(item, tuple) and len(item) == 3 and item[0] == "batch_gemini_warning":
+                vi = getattr(host, "_settings_language", "vi") == "vi"
+                title = "Gemini chưa xử lý được yêu cầu" if vi else "Gemini could not process the request"
+                message = ("Video gặp lỗi đã tạm dừng. Các video còn lại vẫn tiếp tục. Hãy kiểm tra kết nối hoặc hạn mức Gemini trước khi thử lại."
+                           if vi else "The affected video is paused. The remaining videos will continue. Check your connection or usage limit before trying again.")
+                host.appAlertRequested.emit(title, message, "warning")
+                continue
             if not isinstance(item, str):
                 # The queue is shared by worker callbacks.  Ignore malformed
                 # payloads instead of crashing the GUI timer.
@@ -461,6 +503,8 @@ class ProcessingLifecycleController:
                 if self._previewed_translation and self._previewed_translation[0] == finished_video_id:
                     self._previewed_translation = None
                 if finished_video_id == str(host._selected_video_id or ""):
+                    if getattr(finished_video, "project_type", "") == "batch":
+                        host._selected_video_snapshot = None
                     host.selectedVideoChanged.emit()
                 host._refresh_batch_model()
                 host.batchChanged.emit()

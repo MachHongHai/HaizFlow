@@ -24,9 +24,12 @@ WORDMARK_SIZE, STATUS_SIZE = 38, 16
 
 
 class StartupSplash:
-    def __init__(self, *, language="vi", icon_path: Path | None = None):
+    def __init__(self, *, language="vi", icon_path: Path | None = None, artwork_path: Path | None = None):
         self.language = language
         self.icon_path = icon_path
+        self.artwork_path = artwork_path if artwork_path is not None else (
+            icon_path.with_name("startup-splash.bmp") if icon_path else None
+        )
         self._hwnd = None
         self._stop = threading.Event()
         self._ready = threading.Event()
@@ -147,7 +150,7 @@ class StartupSplash:
         font_family = "Segoe UI Variable" if (Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/SegUIVar.ttf").is_file() else "Segoe UI"
         fonts = [gdi.CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0,
                                 font_family) for size, weight in ((WORDMARK_SIZE, 600), (STATUS_SIZE, 400))]
-        artwork_path = self.icon_path.with_name("startup-splash.bmp") if self.icon_path else None
+        artwork_path = self.artwork_path
         background_bitmap = user.LoadImageW(None, str(artwork_path), 0, 0, 0, 0x2010) if artwork_path and artwork_path.is_file() else None
         background_dc = gdi.CreateCompatibleDC(None) if background_bitmap else None
         previous_background = gdi.SelectObject(background_dc, background_bitmap) if background_dc else None
@@ -267,15 +270,85 @@ def settings_language(path: Path) -> str:
         return "vi"
 
 
+def verified_startup_artwork(core: Path) -> Path | None:
+    """Use only a fixed bitmap listed in the completed Core inventory."""
+    from haizflow.update.filesystem import child, sha256, version
+    from haizflow.update.state import read_core_manifest
+
+    try:
+        value = version(core.name)
+        name = f"bootstrap-update/HaizFlow/_bootstrap-{value}/startup-splash.bmp"
+        manifest = read_core_manifest(core, value)
+        entry = next((entry for entry in manifest.data["target_files"] if entry["path"] == name), None)
+        if entry is None or not 0 < entry["size"] <= 4 * 1024**2:
+            return None
+        bitmap = child(core, name)
+        if bitmap.is_file() and bitmap.stat().st_size == entry["size"] and sha256(bitmap) == entry["sha256"]:
+            return bitmap
+    except (OSError, ValueError):
+        pass  # Splash artwork never decides whether a Core can boot.
+    return None
+
+
+def _close_legacy_splash(launcher_pid: int):
+    if sys.platform != "win32" or launcher_pid <= 0:
+        return
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    user = c.windll.user32
+    callback_type = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    user.EnumWindows.argtypes = [callback_type, w.LPARAM]
+    user.EnumWindows.restype = w.BOOL
+    user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+    user.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+    user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+    name = c.create_unicode_buffer(96)
+
+    @callback_type
+    def visit(window, _):
+        pid = w.DWORD()
+        user.GetWindowThreadProcessId(window, c.byref(pid))
+        if (pid.value == launcher_pid and user.GetClassNameW(window, name, len(name))
+                and name.value.startswith("HaizFlowStartup-")):
+            user.PostMessageW(window, 0x0010, 0, 0)  # Close only the parent's HaizFlow splash.
+            return False
+        return True
+
+    user.EnumWindows(visit, 0)
+
+
 _active: StartupSplash | None = None
 
 
-def start(*, settings_path: Path, icon_path: Path | None = None):
+def start(*, settings_path: Path, icon_path: Path | None = None, artwork_path: Path | None = None,
+          core_version: str | None = None):
     global _active
-    _active = StartupSplash(language=settings_language(settings_path), icon_path=icon_path).show()
+    finish()
+    _active = StartupSplash(language=settings_language(settings_path), icon_path=icon_path,
+                            artwork_path=artwork_path).show()
     if _active._hwnd:
         os.environ["HAIZFLOW_STARTUP_SPLASH"] = "1"
+        if core_version is not None:
+            os.environ["HAIZFLOW_STARTUP_SPLASH_CORE"] = core_version
     return _active
+
+
+def start_for_core(*, settings_path: Path, icon_path: Path):
+    if os.getenv("HAIZFLOW_STARTUP_SPLASH") != "1":
+        start(settings_path=settings_path, icon_path=icon_path)
+        return
+    if (os.getenv("HAIZFLOW_STARTUP_SPLASH_CORE") or not getattr(sys, "frozen", False)
+            or os.getenv("HAIZFLOW_STARTUP_HEALTH_PENDING") != "1"):
+        return
+    root = os.getenv("HAIZFLOW_BOOTSTRAP_ROOT")
+    core = Path(sys.executable).absolute().parent
+    if not root or core.parent != Path(root).absolute() / "versions":
+        return
+    artwork = verified_startup_artwork(core)
+    if artwork is not None and start(settings_path=settings_path, icon_path=icon_path,
+                                     artwork_path=artwork, core_version=core.name)._hwnd:
+        _close_legacy_splash(os.getppid())
 
 
 def finish():
@@ -284,6 +357,7 @@ def finish():
         _active.close()
         _active = None
         os.environ.pop("HAIZFLOW_STARTUP_SPLASH", None)
+        os.environ.pop("HAIZFLOW_STARTUP_SPLASH_CORE", None)
 
 
 def opening_interface():

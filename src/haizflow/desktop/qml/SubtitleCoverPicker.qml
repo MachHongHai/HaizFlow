@@ -11,12 +11,15 @@ ColumnLayout {
     required property string currentMode
     property bool showKeep: true
     property bool compact: false
+    property bool neutralSelection: false
+    property bool showSampleCaption: true
     property string itemPrefix: "autoCover"
     signal modeSelected(string mode)
     spacing: Theme.space8
 
     Text {
         Layout.fillWidth: true
+        visible: root.showSampleCaption
         text: qsTr("Cùng một khung hình mẫu")
         font.pixelSize: Theme.caption
         color: Theme.textMuted
@@ -56,8 +59,9 @@ ColumnLayout {
                 onClicked: root.modeSelected(modelData.mode)
 
                 background: Rectangle {
-                    color: choice.checked ? Theme.interactiveMuted : choice.hovered ? Theme.surfaceMuted : Theme.surfaceElevated
-                    border.color: choice.visualFocus || choice.checked ? Theme.controlFocus : Theme.outline
+                    color: choice.checked ? (root.neutralSelection ? Theme.surfaceStrong : Theme.interactiveMuted)
+                        : choice.hovered ? Theme.surfaceMuted : Theme.surfaceElevated
+                    border.color: choice.visualFocus || (choice.checked && !root.neutralSelection) ? Theme.controlFocus : Theme.outline
                     border.width: choice.visualFocus ? 2 : 1
                     radius: Theme.radiusSmall
                 }
@@ -93,7 +97,7 @@ ColumnLayout {
                             Layout.preferredHeight: 12
                             glyph: "\uE73E"
                             iconSize: 12
-                            iconColor: Theme.interactive
+                            iconColor: root.neutralSelection ? Theme.text : Theme.interactive
                             Accessible.ignored: true
                         }
                     }

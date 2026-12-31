@@ -75,20 +75,28 @@ def configuration_snapshot(video, device: str, config=None) -> dict:
             "settings": settings, "inputs": inputs}
 
 
-def can_resume(host, video) -> bool:
-    if getattr(video, "status", "") != "paused":
-        return True
+def resume_configuration_matches(host, video, *, current=None, check_draft=True) -> bool:
     original = getattr(video, "processing_configuration", {}) or {}
     device = str(getattr(host, "_settings_processing_device", "cpu") or "cpu")
-    current = configuration_snapshot(video, device)
+    current = configuration_snapshot(video, device) if current is None else current
     if original and "original_subtitle_region_override" in current["settings"]:
         original = {**original, "settings": {"original_subtitle_region_override": {}, **original.get("settings", {})}}
     build = getattr(host, "_build_config", None)
     selected = str(getattr(host, "_selected_video_id", "") or "") == video.video_id
     owner = str(getattr(host, "_settings_owner_video_id", video.video_id) or "") == video.video_id
-    draft_matches = not (selected and owner and callable(build)) or configuration_snapshot(video, device, build()) == original
-    if original and current == original and draft_matches:
+    draft_matches = (not check_draft or not (selected and owner and callable(build))
+                     or configuration_snapshot(video, device, build()) == original)
+    return bool(original and current == original and draft_matches)
+
+
+def can_resume(host, video) -> bool:
+    if getattr(video, "status", "") != "paused" or getattr(video, "project_type", "") == "batch":
+        # Batch restarts from the verified source and revalidates every stage's
+        # signature when its saved configuration changed (including legacy jobs).
         return True
+    if resume_configuration_matches(host, video):
+        return True
+    original = getattr(video, "processing_configuration", {}) or {}
     vi = getattr(host, "_settings_language", "vi") == "vi"
     title = "Không thể tiếp tục" if vi else "Cannot resume"
     detail = ("Cài đặt hoặc dữ liệu đầu vào đã thay đổi từ lúc chạy tác vụ. Chọn Chạy lại để dùng cài đặt mới, hoặc khôi phục cài đặt cũ rồi Tiếp tục."
@@ -97,3 +105,16 @@ def can_resume(host, video) -> bool:
         if original else "This older task has no saved configuration to verify. Choose Run again to start safely.")
     host.appAlertRequested.emit(title, detail, "warning")
     return False
+
+
+def legacy_batch_gemini_failure(video) -> bool:
+    """1.0.9 stored provider outages as failed rather than resumable pauses."""
+    if getattr(video, "project_type", "") != "batch" or getattr(video, "status", "") != "failed":
+        return False
+    detail = str(getattr(video, "error", "") or "").casefold()
+    if not detail.startswith("gemini") and not str(getattr(video, "translation_model", "") or "").startswith("gemini-"):
+        return False
+    return any(marker in detail for marker in (
+        "dịch vụ google tạm thời không khả dụng", "không kết nối được gemini",
+        "gemini đã hết quota", "không có hạn mức miễn phí cho key này",
+    ))

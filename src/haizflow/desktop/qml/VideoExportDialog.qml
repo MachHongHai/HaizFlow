@@ -13,27 +13,39 @@ AppDialog {
     property bool processBeforeExport: false
     property bool batchMode: false
     property var timelineRange: null
+    property var batchConflictRequest: null
+    property string batchConflictError: ""
     readonly property bool reuseUnchanged: processBeforeExport && processingMode.currentValue === "reuse"
+    readonly property bool lockedBatchScope: batchMode && batchScope.lockedSet !== null
     readonly property bool canExportAudio: !root.batchMode && !root.processBeforeExport && !!root.configuration.audioAvailable
     readonly property bool audioOnly: root.canExportAudio && exportFormat.currentValue === "wav"
     readonly property bool targetExportActive: (root.controller.videoExportJobs || []).some(job =>
         job.videoId === (root.configuration.videoId || "") &&
         (["pending", "rendering", "exporting"].indexOf(job.status) >= 0
          || root.controller.videoExportBusy && ["paused", "awaiting_review"].indexOf(job.status) >= 0))
-    title: batchMode ? qsTr("Xử lý và xuất hàng loạt") : processBeforeExport ? qsTr("Xử lý và xuất video")
+    title: batchMode ? (!processBeforeExport ? qsTr("Xuất hàng loạt")
+        : lockedBatchScope ? qsTr("Xử lý và xuất video đã chọn") : qsTr("Xử lý và xuất hàng loạt"))
+        : processBeforeExport ? qsTr("Xử lý và xuất video")
         : audioOnly ? qsTr("Xuất âm thanh") : qsTr("Xuất video")
     subtitle: ""
     preferredWidth: batchMode ? 680 : 600
     bodySpacing: Theme.space12
+    onClosed: resetBatchConflictCheck()
+
+    function resetBatchConflictCheck() {
+        batchConflictRequest = null;
+        batchConflictError = "";
+    }
 
     function openConfigured(processFirst, requestedRange) {
+        resetBatchConflictCheck();
         const settings = controller.manualExportSettings();
         if (requestedRange && (settings.videoId !== requestedRange.videoId
                 || Number(settings.sourceGeneration || 0) !== requestedRange.generation))
             return;
         batchMode = false;
         processBeforeExport = processFirst;
-        processingMode.currentIndex = 0;
+        processingMode.currentIndex = processFirst && settings.batchVideo ? 1 : 0;
         configuration = settings;
         exportFormat.currentIndex = 0;
         timelineRange = requestedRange || null;
@@ -49,9 +61,10 @@ AppDialog {
     }
     function openForProcessing() { openForSelection(true); }
     function openForBatch(processFirst = true, selectedIds = []) {
+        resetBatchConflictCheck();
         batchMode = true;
         processBeforeExport = processFirst;
-        processingMode.currentIndex = 0;
+        processingMode.currentIndex = processFirst ? 1 : 0;
         configuration = controller.batchExportSettings();
         exportFormat.currentIndex = 0;
         timelineRange = null;
@@ -59,6 +72,7 @@ AppDialog {
         destinationExists = false;
         exportRange.currentIndex = 0;
         batchScope.scope = selectedIds.length > 0 ? "selection" : processFirst ? "unfinished" : "all";
+        batchScope.lockedIds = selectedIds.length > 0 ? selectedIds.slice() : null;
         batchScope.selectedIds = selectedIds;
         batchScope.searchText = "";
         quality.currentIndex = Math.max(0, (configuration.presets || []).findIndex(item => item.value === configuration.preset));
@@ -91,6 +105,37 @@ AppDialog {
             root.close();
         }
     }
+    function checkBatchDestination(context) {
+        if (!root.matchesBatchRequest(context))
+            return;
+        root.batchConflictError = "";
+        const token = root.controller.requestBatchExportConflicts(context.projectKey,
+            context.videoIds, context.destination);
+        if (token > 0)
+            root.batchConflictRequest = {token: token, context: context};
+        else
+            root.batchConflictError = qsTr("Chưa thể kiểm tra tệp đích. Hãy thử lại.");
+    }
+    Connections {
+        target: root.controller
+        function onBatchExportConflictsReady(token, conflicts, error) {
+            const request = root.batchConflictRequest;
+            if (!request || request.token !== token)
+                return;
+            root.batchConflictRequest = null;
+            if (!root.matchesBatchRequest(request.context))
+                return;
+            if (error.length > 0) {
+                root.batchConflictError = error;
+            } else if (Object.keys(conflicts).length > 0) {
+                replaceBatchFiles.request = request.context;
+                replaceBatchFiles.conflicts = conflicts;
+                replaceBatchFiles.open();
+            } else {
+                root.startBatchRequest(request.context, conflicts);
+            }
+        }
+    }
     DialogScrollBody {
         maximumBodyHeight: root.availableBodyHeight
         spacing: Theme.space12
@@ -113,8 +158,46 @@ AppDialog {
                 textRole: "label"
                 valueRole: "value"
                 model: [{value: "fresh", label: qsTr("Chạy lại từ đầu")},
-                        {value: "reuse", label: qsTr("Chỉ xử lý phần thay đổi")}]
+                        {value: "reuse", label: root.batchMode || root.configuration.batchVideo
+                            ? qsTr("Dùng lại tiến độ đã lưu") : qsTr("Chỉ xử lý phần thay đổi")}]
             }
+            Text {
+                Layout.fillWidth: true
+                visible: root.batchMode
+                text: root.reuseUnchanged
+                    ? qsTr("Tiếp tục từ phần còn dùng được; video chưa chạy sẽ bắt đầu từ đầu.")
+                    : qsTr("Bỏ tiến độ xử lý đã lưu của các video trong phạm vi trên.")
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                font.pixelSize: TypeScale.metadata
+            }
+        }
+        AppDialog {
+            id: restartBatch
+            objectName: "confirmBatchRestartDialog"
+            property var request: null
+            title: qsTr("Chạy lại %1 video từ đầu?").arg(request ? request.videoIds.length : 0)
+            onClosed: request = null
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("Tiến độ xử lý đã lưu của các video này sẽ bị bỏ. Video nguồn và video ngoài phạm vi đã chọn không thay đổi.")
+                color: Theme.text
+                font.pixelSize: TypeScale.control
+                wrapMode: Text.WordWrap
+            }
+            footerActions: [
+                StudioButton { text: qsTr("Hủy"); onClicked: restartBatch.close() },
+                StudioButton {
+                    text: qsTr("Chạy lại từ đầu")
+                    objectName: "confirmBatchRestart"
+                    variant: "danger"
+                    onClicked: {
+                        const request = restartBatch.request;
+                        restartBatch.close();
+                        root.checkBatchDestination(request);
+                    }
+                }
+            ]
         }
         AppDialog {
             id: replaceBatchFiles
@@ -283,15 +366,28 @@ AppDialog {
                     }
                 }
             }
+            Text {
+                Layout.fillWidth: true
+                visible: root.batchMode && root.batchConflictError.length > 0
+                text: root.batchConflictError
+                textFormat: Text.PlainText
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+                font.pixelSize: TypeScale.metadata
+            }
         }
     }
     footerActions: [
         StudioButton { text: qsTr("Hủy"); variant: "ghost"; onClicked: root.close() },
         DeferredActionButton {
             objectName: "confirmVideoExport"
-            readyText: root.processBeforeExport ? qsTr("Xử lý và xuất") : qsTr("Xuất")
+            readyText: root.batchConflictRequest ? qsTr("Đang kiểm tra tệp…")
+                : root.processBeforeExport ? (root.batchMode && batchScope.targetIds.length > 0
+                    ? qsTr("Xử lý và xuất %1 video").arg(batchScope.targetIds.length)
+                    : qsTr("Xử lý và xuất")) : qsTr("Xuất")
             variant: "primary"
             actionEnabled: root.destination.length > 0
+                && !root.batchConflictRequest
                 && (!root.batchMode || batchScope.targetIds.length > 0)
                 && (root.processBeforeExport && !root.batchMode
                     ? !root.targetExportActive : !root.controller.videoExportBusy)
@@ -313,14 +409,11 @@ AppDialog {
                 if (context.batch) {
                     if (!root.matchesBatchRequest(context))
                         return;
-                    const conflicts = root.controller.batchExportConflicts(context.projectKey,
-                        context.videoIds, context.destination);
-                    if (Object.keys(conflicts).length > 0) {
-                        replaceBatchFiles.request = context;
-                        replaceBatchFiles.conflicts = conflicts;
-                        replaceBatchFiles.open();
+                    if (context.process && !context.reuseUnchanged) {
+                        restartBatch.request = context;
+                        restartBatch.open();
                     } else {
-                        root.startBatchRequest(context, conflicts);
+                        root.checkBatchDestination(context);
                     }
                     return;
                 }

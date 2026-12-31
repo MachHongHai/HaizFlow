@@ -10,17 +10,25 @@ ColumnLayout {
     property var videos: []
     property string scope: "unfinished"
     property var selectedIds: []
+    property var lockedIds: null
     property alias searchText: searchField.text
     property bool preserveReview: false
-    readonly property var eligibleVideos: preserveReview ? videos.filter(video => video.status !== "awaiting_review") : videos
+    readonly property var lockedSet: lockedIds === null ? null : new Set(lockedIds)
+    readonly property var scopedVideos: lockedSet === null ? videos : videos.filter(video => lockedSet.has(video.videoId))
+    readonly property var eligibleVideos: preserveReview
+        ? scopedVideos.filter(video => video.status !== "awaiting_review") : scopedVideos
+    readonly property var eligibleIds: new Set(eligibleVideos.map(video => video.videoId))
+    readonly property int reviewCount: scopedVideos.length - eligibleVideos.length
     readonly property var visibleVideos: searchField.text.trim().length === 0 ? eligibleVideos
         : eligibleVideos.filter(video => normalise(String(video.name || "")).includes(normalise(searchField.text.trim())))
-    readonly property var targetIds: scope === "selection" ? (preserveReview
-        ? selectedIds.filter(id => eligibleVideos.some(video => video.videoId === id)) : selectedIds)
+    readonly property var targetIds: scope === "selection" ? (preserveReview || lockedSet !== null
+        ? selectedIds.filter(id => eligibleIds.has(id)) : selectedIds)
         : eligibleVideos.filter(video => scope === "all" || video.status !== "done").map(video => video.videoId)
     spacing: Theme.space8
 
     function toggleVideo(videoId, checked) {
+        if (!eligibleIds.has(videoId))
+            return;
         root.selectedIds = checked ? [...new Set([...root.selectedIds, videoId])]
             : root.selectedIds.filter(id => id !== videoId);
     }
@@ -29,10 +37,11 @@ ColumnLayout {
         return value.toLowerCase().replace(/đ/g, "d").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     }
 
-    SettingLabel { text: qsTr("Phạm vi") }
+    SettingLabel { text: qsTr("Phạm vi"); visible: root.lockedSet === null }
     StudioComboBox {
         objectName: "batchVideoScope"
         Layout.fillWidth: true
+        visible: root.lockedSet === null
         model: [{value: "unfinished", label: qsTr("Video chưa hoàn tất")},
             {value: "all", label: qsTr("Toàn bộ")},
             {value: "selection", label: qsTr("Chọn video…")}]
@@ -46,7 +55,7 @@ ColumnLayout {
         id: searchField
         objectName: "batchScopeSearch"
         Layout.fillWidth: true
-        visible: root.scope === "selection" && (root.videos.length >= 8 || text.length > 0)
+        visible: root.scope === "selection" && (root.scopedVideos.length >= 8 || text.length > 0)
         placeholderText: qsTr("Tìm video")
         accessibleName: placeholderText
     }
@@ -61,7 +70,8 @@ ColumnLayout {
         id: selectionControls
         Layout.fillWidth: true
         visible: root.scope === "selection"
-        countText: qsTr("%1 / %2 video").arg(root.targetIds.length).arg(root.videos.length)
+        countText: root.lockedSet === null ? qsTr("%1 / %2 video").arg(root.targetIds.length).arg(root.videos.length)
+            : qsTr("%1 video trong lượt này").arg(root.targetIds.length)
         readonly property var visibleIds: root.visibleVideos.map(video => video.videoId)
         allSelected: visibleIds.length > 0 && visibleIds.every(id => root.selectedIds.includes(id))
         selectEnabled: visibleIds.length > 0
@@ -83,8 +93,8 @@ ColumnLayout {
     }
     Text {
         Layout.fillWidth: true
-        visible: root.eligibleVideos.length < root.videos.length
-        text: qsTr("Không chạy lại %1 video đang chờ duyệt phụ đề.").arg(root.videos.length - root.eligibleVideos.length)
+        visible: root.reviewCount > 0
+        text: qsTr("%1 video cần duyệt phụ đề, không nằm trong lượt xử lý này.").arg(root.reviewCount)
         color: Theme.textMuted
         font.pixelSize: TypeScale.metadata
         wrapMode: Text.WordWrap
@@ -113,9 +123,9 @@ ColumnLayout {
             required property int index
             required property var modelData
             readonly property string videoId: String(modelData.videoId)
-            badgeState: modelData.status === "pending" && modelData.step === "queued" ? "queued"
-                : String(modelData.status || "pending")
-            badgeLabel: TaskPresentation.label(badgeState)
+            badgeState: TaskPresentation.batchState(modelData.status || "pending", modelData.step, modelData.runKind,
+                modelData.pausePoint)
+            badgeLabel: TaskPresentation.batchLabel(badgeState, modelData.pausePoint)
             label: String(modelData.name || "")
             selected: root.selectedIds.includes(videoId)
             thumbnailSource: modelData.thumbnailSource || ""

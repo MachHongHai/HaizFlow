@@ -2,6 +2,8 @@
 
 // Backend status messages; static UI text uses the Qt translation catalog.
 var vietnamese = {
+        "Gemini service unavailable": "Đã tạm dừng · Dịch vụ Gemini chưa khả dụng",
+        "Paused while waiting in the processing queue": "Đã tạm dừng khi đang chờ trong hàng đợi",
         "Retrying voice synthesis on CPU": "Đang tạo tiếp các câu còn thiếu bằng CPU",
         "Install the Douyin browser in Resource Packs before creating a session.": "Hãy cài Trình duyệt Douyin (Chromium) trong Gói tài nguyên trước khi tạo phiên.",
         "Wait for the Douyin browser resource operation to finish.": "Hãy chờ thao tác với gói trình duyệt Douyin hoàn tất.",

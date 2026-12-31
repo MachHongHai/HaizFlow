@@ -503,14 +503,14 @@ class InterruptedVideoRecoveryTests(unittest.TestCase):
         video_store.LEGACY_VIDEO_WORKSPACES_DIR = self.original_videos
         self.temp.cleanup()
 
-    def _create_video(self, status: str, step: str):
+    def _create_video(self, status: str, step: str, kind: str = "single"):
         project_name = f"Recovery-{uuid.uuid4().hex}"
         project_directory = self.root / "projects"
-        project_store.ensure_project(project_name, str(project_directory), "single")
+        project_store.ensure_project(project_name, str(project_directory), kind)
         video = video_store.create_video(
             uuid.uuid4().hex,
             "source.mp4",
-            VideoConfig(project_name=project_name, project_directory=str(project_directory)),
+            VideoConfig(project_name=project_name, project_directory=str(project_directory), project_type=kind),
         )
         return video_store.update_video(video.video_id, status=status, step=step, error="stale error")
 
@@ -544,6 +544,24 @@ class InterruptedVideoRecoveryTests(unittest.TestCase):
         restored = video_store.get_video(interrupted.video_id)
         self.assertEqual(restored.processing_elapsed_seconds, 75.0)
         self.assertIsNone(restored.started_at)
+
+    def test_interrupted_batch_recovers_its_waiting_queue_without_including_new_or_completed_work(self):
+        from haizflow.services.batch_feedback import BATCH_UPDATE_STEP, batch_pause_point, batch_run_kind
+
+        waiting = self._create_video("pending", "queued", "batch")
+        standalone = self._create_video("pending", "queued")
+        new = self._create_video("pending", "pending", "batch")
+        update = self._create_video("pending", BATCH_UPDATE_STEP, "batch")
+        completed = self._create_video("done", "done", "batch")
+
+        self.assertEqual(video_store.recover_interrupted_videos(), [waiting.video_id])
+        restored = video_store.get_video(waiting.video_id)
+        self.assertEqual(batch_run_kind(restored), "resume")
+        self.assertEqual(batch_pause_point(restored), "waiting")
+        self.assertEqual(video_store.get_video(standalone.video_id).status, "pending")
+        self.assertEqual(batch_run_kind(video_store.get_video(new.video_id)), "new")
+        self.assertEqual(batch_run_kind(video_store.get_video(update.video_id)), "update")
+        self.assertEqual(video_store.get_video(completed.video_id).status, "done")
 
 
 if __name__ == "__main__":

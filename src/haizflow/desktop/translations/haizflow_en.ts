@@ -1017,6 +1017,22 @@
 </context>
 <context>
     <name>BatchPage</name>
+    <message><source>Đang chuẩn bị %1 video</source><translation>Preparing %1 videos</translation></message>
+    <message><source>Đang xử lý %1 video</source><translation>Processing %1 videos</translation></message>
+    <message><source>Có video cần thử lại</source><translation>Some videos need a retry</translation></message>
+    <message><source>%1/%2 hoàn tất</source><translation>%1/%2 finished</translation></message>
+    <message><source>%1 tạm dừng</source><translation>%1 paused</translation></message>
+    <message><source>%1 cần duyệt</source><translation>%1 need review</translation></message>
+    <message><source>%1 lỗi</source><translation>%1 failed</translation></message>
+    <message><source>Xử lý %1 video mới…</source><translation>Process %1 new videos…</translation></message>
+    <message><source>Cập nhật %1 kết quả…</source><translation>Update %1 results…</translation></message>
+    <message><source>Thử lại %1 video lỗi…</source><translation>Retry %1 failed videos…</translation></message>
+    <message><source>Xử lý và xuất %1 video…</source><translation>Process and export %1 videos…</translation></message>
+    <message><source>Xử lý và xuất…</source><translation>Process and export…</translation></message>
+    <message><source>%1 video đã chọn cần duyệt phụ đề trước khi chạy.</source><translation>%1 selected videos need subtitle review before processing.</translation></message>
+    <message><source>Tiếp tục %1 video đã chọn</source><translation>Resume %1 selected videos</translation></message>
+    <message><source>Tiếp tục %1 video</source><translation>Resume %1 videos</translation></message>
+    <message><source>Thao tác khác</source><translation>More actions</translation></message>
     <message><source>Xóa %1 video khỏi dự án?</source><translation>Remove %1 video(s) from the project?</translation></message>
     <message><source>Bản sao trong dự án và kết quả xử lý sẽ bị xóa. Tệp nguồn bên ngoài dự án được giữ nguyên.</source><translation>Project copies and processing results will be deleted. Source files outside the project will be kept.</translation></message>
     <message><source>Xử lý mục đã chọn…</source><translation>Process selection…</translation></message>
@@ -1173,6 +1189,12 @@
     <name>BatchSettingsDialog</name>
     <message><source>Video xem trước</source><translation>Preview video</translation></message>
     <message><source>Chi tiết</source><translation>Details</translation></message>
+    <message><source>Dịch &amp; giọng</source><translation>Translation &amp; voice</translation></message>
+    <message><source>Hình ảnh &amp; phụ đề</source><translation>Picture &amp; subtitles</translation></message>
+    <message><source>Âm thanh</source><translation>Audio</translation></message>
+    <message><source>%1 video có cài đặt riêng</source><translation>Individual settings: %1</translation></message>
+    <message><source>Áp dụng sẽ giữ cài đặt riêng.</source><translation>Apply keeps individual settings.</translation></message>
+    <message><source>Áp dụng cho tất cả</source><translation>Apply to all</translation></message>
     <message>
         <location filename="../qml/BatchSettingsDialog.qml" line="+14"/>
         <source>Cài đặt hàng loạt</source>
@@ -1997,6 +2019,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>Main</name>
+    <message><source>Đang xử lý hàng loạt</source><translation>Processing batch</translation></message>
     <message><source>Đang xuất âm thanh</source><translation>Exporting audio</translation></message>
     <message><source>Đang dựng video</source><translation>Rendering video</translation></message>
     <message><source>Đang hoàn thiện và lưu video</source><translation>Finalizing and saving video</translation></message>
@@ -3467,6 +3490,7 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ProjectHeaderActions</name>
+    <message><source>Đổi tên video xuất…</source><translation>Rename exported video…</translation></message>
     <message><source>Xử lý lại</source><translation>Process again</translation></message>
     <message><source>Chất lượng xem trước…</source><translation>Preview quality…</translation></message>
     <message><source>Mở phụ đề bản trước</source><translation>Open previous captions</translation></message>
@@ -3513,6 +3537,9 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>ProjectRenameDialog</name>
+    <message><source>Đổi tên video xuất</source><translation>Rename exported video</translation></message>
+    <message><source>Tên video xuất</source><translation>Export filename</translation></message>
+    <message><source>Tên mới dùng cho lần xuất sau. Không đổi tên dự án, tệp gốc hay tệp đã xuất.</source><translation>The new name applies to future exports. The project, source, and previous exports keep their names.</translation></message>
     <message>
         <location filename="../qml/ProjectRenameDialog.qml" line="+12"/>
         <source>Đổi tên dự án</source>
@@ -5080,6 +5107,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>VideoCommandBar</name>
+    <message><source>Cần cập nhật kết quả</source><translation>Result needs updating</translation></message>
+    <message><source>Cập nhật kết quả…</source><translation>Update result…</translation></message>
     <message><source>Đang lấy âm thanh từ video…</source><translation>Extracting audio from the video…</translation></message>
     <message><source>Xem kết quả</source><translation>View result</translation></message>
     <message><source>Video đã xuất</source><translation>Video exported</translation></message>
@@ -5181,6 +5210,16 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>VideoExportDialog</name>
+    <message><source>Xuất hàng loạt</source><translation>Batch export</translation></message>
+    <message><source>Xử lý và xuất video đã chọn</source><translation>Process and export selected videos</translation></message>
+    <message><source>Dùng lại tiến độ đã lưu</source><translation>Reuse saved progress</translation></message>
+    <message><source>Tiếp tục từ phần còn dùng được; video chưa chạy sẽ bắt đầu từ đầu.</source><translation>Reuse matching work. Videos that have not started will start from the beginning.</translation></message>
+    <message><source>Bỏ tiến độ xử lý đã lưu của các video trong phạm vi trên.</source><translation>Discard saved processing progress for the videos above.</translation></message>
+    <message><source>Chạy lại %1 video từ đầu?</source><translation>Start over on %1 videos?</translation></message>
+    <message><source>Tiến độ xử lý đã lưu của các video này sẽ bị bỏ. Video nguồn và video ngoài phạm vi đã chọn không thay đổi.</source><translation>Saved processing progress for these videos will be discarded. Source videos and unselected videos will not change.</translation></message>
+    <message><source>Xử lý và xuất %1 video</source><translation>Process and export %1 videos</translation></message>
+    <message><source>Đang kiểm tra tệp…</source><translation>Checking files…</translation></message>
+    <message><source>Chưa thể kiểm tra tệp đích. Hãy thử lại.</source><translation>Could not check the destination files. Try again.</translation></message>
     <message><source>Cách xử lý</source><translation>Processing mode</translation></message>
     <message><source>Chạy lại từ đầu</source><translation>Start over</translation></message>
     <message><source>Chỉ xử lý phần thay đổi</source><translation>Process only changes</translation></message>
@@ -6179,6 +6218,16 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>TaskPresentation</name>
+    <message><source>Chưa bắt đầu · đã tạm dừng</source><translation>Not started · paused</translation></message>
+    <message><source>Cần cập nhật kết quả</source><translation>Result needs updating</translation></message>
+    <message><source>Đã tạm dừng · lỗi dịch vụ Gemini</source><translation>Paused · Gemini service error</translation></message>
+    <message><source>Tạm dừng ở bước dịch</source><translation>Paused at translation</translation></message>
+    <message><source>Tạm dừng ở bước nhận dạng</source><translation>Paused at speech recognition</translation></message>
+    <message><source>Tạm dừng ở bước tách âm</source><translation>Paused at audio separation</translation></message>
+    <message><source>Tạm dừng ở bước phụ đề</source><translation>Paused at subtitle preparation</translation></message>
+    <message><source>Tạm dừng ở bước tạo giọng</source><translation>Paused at voice generation</translation></message>
+    <message><source>Tạm dừng ở bước phối âm</source><translation>Paused at audio mixing</translation></message>
+    <message><source>Tạm dừng ở bước dựng video</source><translation>Paused at video rendering</translation></message>
     <message><source>Chưa chạy</source><translation>Not started</translation></message>
     <message><source>Đang chờ lượt</source><translation>Queued</translation></message>
     <message><source>Đang chuẩn bị</source><translation>Preparing</translation></message>
@@ -6217,6 +6266,8 @@ Author and owner of HaizFlow.</translation>
 </context>
 <context>
     <name>BatchVideoScope</name>
+    <message><source>%1 video trong lượt này</source><translation>%1 videos in this run</translation></message>
+    <message><source>%1 video cần duyệt phụ đề, không nằm trong lượt xử lý này.</source><translation>%1 videos need subtitle review and will not run.</translation></message>
     <message><source>Bỏ chọn kết quả</source><translation>Deselect results</translation></message>
     <message><source>Bỏ chọn tất cả</source><translation>Deselect all</translation></message>
     <message><source>Không chạy lại %1 video đang chờ duyệt phụ đề.</source><translation>Videos awaiting subtitle review are skipped (%1).</translation></message>

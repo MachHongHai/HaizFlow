@@ -13,6 +13,8 @@ QtObject {
         case "exporting": return qsTr("Đang xuất");
         case "awaiting_review": return qsTr("Cần duyệt phụ đề");
         case "paused": return qsTr("Đã tạm dừng");
+        case "paused_waiting": return qsTr("Chưa bắt đầu · đã tạm dừng");
+        case "batch_update": return qsTr("Cần cập nhật kết quả");
         case "done": case "success": return qsTr("Hoàn tất");
         case "failed": case "error": return qsTr("Có lỗi");
         case "cancelled": return qsTr("Đã hủy");
@@ -23,7 +25,8 @@ QtObject {
     function tone(state) {
         if (["done", "success"].includes(state)) return "success";
         if (["failed", "error"].includes(state)) return "danger";
-        if (["queued", "preparing", "processing", "active", "rendering", "exporting", "paused", "awaiting_review"].includes(state))
+        if (["queued", "preparing", "processing", "active", "rendering", "exporting", "paused",
+                "paused_waiting", "batch_update", "awaiting_review"].includes(state))
             return "warning";
         return "neutral";
     }
@@ -42,5 +45,29 @@ QtObject {
 
     function exportState(status, queued) {
         return status === "pending" || (status === "rendering" && queued) ? "queued" : status;
+    }
+
+    function batchState(status, step, runKind, pausePoint) {
+        if (runKind === "resume" && (status === "paused" || status === "failed"))
+            return pausePoint === "waiting" ? "paused_waiting" : "paused";
+        if (runKind === "update" && status === "pending")
+            return "batch_update";
+        return status === "pending" && step === "queued" ? "queued" : status;
+    }
+
+    function batchLabel(state, pausePoint) {
+        if (state !== "paused")
+            return label(state);
+        switch (pausePoint) {
+        case "gemini_unavailable": return qsTr("Đã tạm dừng · lỗi dịch vụ Gemini");
+        case "translating": return qsTr("Tạm dừng ở bước dịch");
+        case "transcribing": return qsTr("Tạm dừng ở bước nhận dạng");
+        case "extracting_audio": case "separating_audio": return qsTr("Tạm dừng ở bước tách âm");
+        case "detecting_original_subtitles": case "creating_subtitle": return qsTr("Tạm dừng ở bước phụ đề");
+        case "creating_voice": return qsTr("Tạm dừng ở bước tạo giọng");
+        case "building_audio_timeline": return qsTr("Tạm dừng ở bước phối âm");
+        case "rendering": return qsTr("Tạm dừng ở bước dựng video");
+        default: return label(state);
+        }
     }
 }
